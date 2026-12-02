@@ -102,7 +102,7 @@ fun HinaTbcBookApp() {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Đang nạp dữ liệu Cat, Combo & Enemy...")
+                        Text("Đang nạp dữ liệu Cat, Combo, Orb & Enemy...")
                     }
                 }
             }
@@ -182,9 +182,9 @@ fun CatViewerScreen(
     var level by remember { mutableIntStateOf(30) }
     var fullEocTreasure by remember { mutableStateOf(true) }
     var chapterTier by remember { mutableIntStateOf(1) }
-    var orbRankIdx by remember { mutableIntStateOf(0) }
 
     val talentLevelsByCat = remember { mutableStateMapOf<Int, Map<Int, Int>>() }
+    val orbSlotsByCat = remember { mutableStateMapOf<Int, Map<Int, EquippedOrb>>() }
 
     val rarityOptions = listOf(
         -1 to "Tất cả",
@@ -195,7 +195,6 @@ fun CatViewerScreen(
         4 to "Uber",
         5 to "Legend"
     )
-    val orbLabels = listOf("Không", "D (+100%)", "C (+200%)", "B (+300%)", "A (+400%)", "S (+500%)")
     val formLabels = listOf("Form 1", "Form 2", "Form 3 (TF)", "Form 4 (UF)")
 
     val filtered = remember(catGroups, searchQuery, rarityFilter, onlyWithTalents) {
@@ -219,30 +218,52 @@ fun CatViewerScreen(
     } else 0
     val cat = activeGroup?.forms?.getOrNull(safeFormIdx)
 
-    // Tổng hợp các Cat Combo áp dụng riêng cho Cat đang chọn (lọc chuẩn category = 10)
     val unitCombo = remember(activeCombos, cat?.id) {
         CatComboScheme.aggregateForUnit(activeCombos, cat?.id)
     }
 
     val currentTalents = if (cat != null) talentLevelsByCat[cat.id] ?: emptyMap() else emptyMap()
+    val currentOrbSlotMap = if (cat != null) orbSlotsByCat[cat.id] ?: emptyMap() else emptyMap()
+
     val ctx = CatStatContext(
         level = level,
         treasureHpPct = if (fullEocTreasure) 150 else 0,
         treasureAtkPct = if (fullEocTreasure) 150 else 0,
         chapterCostTier = chapterTier,
-        talentLevels = currentTalents,
-        attackUpOrbPct = orbRankIdx * 100
+        talentLevels = currentTalents
     )
 
+    val coreEffectFlags = if (cat != null) {
+        EffectCalculator.detectCoreEffectFlags(cat, ctx)
+    } else Triple(false, false, false)
+
+    val equippedOrbList = if (cat != null && cat.orbCount > 0) {
+        (0 until cat.orbCount).mapNotNull { currentOrbSlotMap[it] }
+    } else emptyList()
+
+    val unitOrb = if (cat != null) {
+        TalentOrbScheme.aggregate(
+            orbs = equippedOrbList,
+            formIndex = cat.formIndex,
+            maxSlots = cat.orbCount,
+            hasStrongAgainst = coreEffectFlags.first,
+            hasMassiveDamage = coreEffectFlags.second,
+            hasResistant = coreEffectFlags.third
+        )
+    } else OrbAggregate()
+
     val stats = if (cat != null) {
-        StatCalculator.computeCat(cat, ctx, unitCombo)
+        StatCalculator.computeCat(cat, ctx, unitCombo, unitOrb)
     } else null
+
+    val ccEffects = if (cat != null && stats != null) {
+        StatCalculator.computeCatCcEffects(cat, ctx, stats, unitCombo, unitOrb)
+    } else emptyList()
 
     val effectProfile = if (cat != null && stats != null) {
-        EffectCalculator.extractCatProfile(cat, ctx, stats, unitCombo)
+        EffectCalculator.extractCatProfile(cat, ctx, stats, unitCombo, unitOrb)
     } else null
 
-    // Đặt remember bên ngoài LazyColumn
     var effectToggle by remember(cat?.id, cat?.formIndex) {
         mutableStateOf(
             EffectToggleState(
@@ -259,8 +280,8 @@ fun CatViewerScreen(
             attackCycleFrames = stats.attackCycleFrames,
             profile = effectProfile,
             toggle = effectToggle,
-            includeAttackOrbBonus = cat.formIndex >= 2 && orbRankIdx > 0,
-            combo = unitCombo
+            combo = unitCombo,
+            orb = unitOrb
         )
     } else null
 
@@ -275,7 +296,7 @@ fun CatViewerScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                label = { Text("Tìm tên hoặc ID Cat (vd: Courier, Bahamut, Balrog, Kasli)") },
+                label = { Text("Tìm tên hoặc ID Cat (vd: Lunacia, Balrog, Bahamut, Courier)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -287,7 +308,7 @@ fun CatViewerScreen(
                     FilterChip(
                         selected = onlyWithTalents,
                         onClick = { onlyWithTalents = !onlyWithTalents },
-                        label = { Text("Có Talent") }
+                        label = { Text("Có Talent / Orb") }
                     )
                 }
                 items(rarityOptions) { (code, label) ->
@@ -300,7 +321,6 @@ fun CatViewerScreen(
             }
         }
 
-        // Thanh trạng thái Cat Combo đang bật
         item {
             ActiveComboBanner(
                 allSelectedCombos = activeCombos,
@@ -358,6 +378,7 @@ fun CatViewerScreen(
                         if (cat.isLongDistance) append(" • LD")
                         if (cat.isOmniStrike) append(" • Omni")
                         append(" • ${cat.hits.size}-Hit")
+                        if (cat.orbCount > 0) append(" • ${cat.orbCount} ô Orb")
                     }
                     Text("ID #${cat.id} • ${cat.rarityLabel} • $targetMode • Curve #${cat.curveId}")
 
@@ -403,18 +424,21 @@ fun CatViewerScreen(
                             )
                         }
                     }
-
-                    if (cat.formIndex >= 2) {
-                        Text("Attack Up Orb (Form >= 2): ${orbLabels[orbRankIdx]}", fontWeight = FontWeight.SemiBold)
-                        Slider(
-                            value = orbRankIdx.toFloat(),
-                            onValueChange = { orbRankIdx = it.toInt() },
-                            valueRange = 0f..5f,
-                            steps = 4
-                        )
-                    }
                 }
             }
+        }
+
+        // Khung gắn 1-2 ô Talent Orb (Effect Orb / Trait Stat Orb / Ability Orb)
+        item {
+            TalentOrbEditorCard(
+                cat = cat,
+                slotMap = currentOrbSlotMap,
+                hasStrongAgainst = coreEffectFlags.first,
+                hasMassiveDamage = coreEffectFlags.second,
+                hasResistant = coreEffectFlags.third,
+                orbAggregate = unitOrb,
+                onUpdateSlotMap = { updated -> orbSlotsByCat[cat.id] = updated }
+            )
         }
 
         // Bảng bật/tắt Effect & Ability nhân sát thương / HP thực chiến
@@ -423,8 +447,19 @@ fun CatViewerScreen(
                 profile = effectProfile,
                 toggle = effectToggle,
                 combo = unitCombo,
+                orb = unitOrb,
                 onToggleChange = { effectToggle = it }
             )
+        }
+
+        // Bảng thời gian Hiệu ứng khống chế (Freeze / Slow / Weaken / Curse / Dodge / Knockback)
+        if (ccEffects.isNotEmpty()) {
+            item {
+                CcEffectsCard(
+                    ccEffects = ccEffects,
+                    effectiveTraits = stats.effectiveTraits
+                )
+            }
         }
 
         // Bảng cấu hình Talent / Ultra Talent riêng cho từng Unit
@@ -436,17 +471,20 @@ fun CatViewerScreen(
             )
         }
 
+        // Bảng tổng hợp chỉ số thực chiến
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val modifiers = buildList {
+                        if (anyEffectActive) add("Effect")
+                        if (!unitCombo.isEmpty) add("Combo")
+                        if (!unitOrb.isEmpty) add("Orb")
+                    }
                     Text(
-                        text = buildString {
-                            append(if (anyEffectActive) "Chỉ số thực chiến (đã áp Effect" else "Chỉ số gốc (")
-                            if (!unitCombo.isEmpty) {
-                                append(if (anyEffectActive) " + Combo)" else "đã áp Combo)")
-                            } else {
-                                append(if (anyEffectActive) ")" else "chưa bật Effect)")
-                            }
+                        text = if (modifiers.isEmpty()) {
+                            "Chỉ số gốc (chưa bật Effect)"
+                        } else {
+                            "Chỉ số thực chiến (${modifiers.joinToString(" + ")})"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
@@ -462,9 +500,6 @@ fun CatViewerScreen(
                     }
 
                     StatRow("Tổng Damage gốc", formatInt(stats.totalDamage))
-                    if (cat.formIndex >= 2 && orbRankIdx > 0 && !anyEffectActive) {
-                        StatRow("Tổng Damage (có Orb)", formatInt(stats.totalDamageWithOrb))
-                    }
                     StatRow("DPS gốc", formatInt(stats.dps))
 
                     if (anyEffectActive) {
@@ -495,12 +530,13 @@ fun CatViewerScreen(
                     StatRow("Speed", "${stats.speed}")
                     StatRow("Knockbacks", "${stats.knockbacks}")
                     StatRow("Deploy Cost", "${formatInt(stats.deployCost)}¢")
-                    StatRow("Recharge", "${stats.rechargeFrames}f (${formatSec(stats.rechargeFrames)})")
-                    StatRow("Attack Cycle", "${stats.attackCycleFrames}f (${formatSec(stats.attackCycleFrames)})")
+                    StatRow("Recharge", StatCalculator.formatSecFrames(stats.rechargeFrames))
+                    StatRow("Attack Cycle", StatCalculator.formatSecFrames(stats.attackCycleFrames))
                     StatRow(
                         "Backswing / TBA",
-                        "${cat.backswingFrames}f / " +
-                            if (stats.effectiveTbaFrames == 0) "Không có TBA" else "${stats.effectiveTbaFrames}f"
+                        StatCalculator.formatSecFrames(cat.backswingFrames) + " / " +
+                            if (stats.effectiveTbaFrames == 0) "Không có TBA"
+                            else StatCalculator.formatSecFrames(stats.effectiveTbaFrames)
                     )
 
                     if (unitCombo.grantsWaveImmune || unitCombo.grantsSurgeImmune) {
@@ -511,23 +547,31 @@ fun CatViewerScreen(
                         HighlightStatRow("Combo cấp miễn nhiễm", grants.joinToString(", "))
                     }
 
+                    val passiveOrbs = summarizePassiveOrbs(unitOrb)
+                    if (passiveOrbs.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Hiệu ứng bổ trợ từ Ability Orb", color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold)
+                        passiveOrbs.forEach { line ->
+                            Text("• $line", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(6.dp))
                     Text("Chi tiết Multi-Hit (${stats.hits.size} đòn)", fontWeight = FontWeight.SemiBold)
                     stats.hits.forEachIndexed { idx, baseHit ->
                         val effHit = effectiveStats.hits.getOrNull(idx)
                         val procTag = if (baseHit.canProc) "Proc" else "No Proc"
                         val ldTag = formatLdRange(baseHit.ldStart, baseHit.ldWidth)
+                        val timingTag = "${StatCalculator.formatSec(baseHit.hitFrame)} (${baseHit.hitFrame}f)"
                         val dmgText = when {
                             anyEffectActive && effHit != null && effHit.averageDamage != effHit.maxDamage ->
                                 "Max ${formatLong(effHit.maxDamage)} • Avg ${formatLong(effHit.averageDamage)}"
                             anyEffectActive && effHit != null ->
                                 "${formatInt(baseHit.damage)} -> ${formatLong(effHit.maxDamage)}"
-                            cat.formIndex >= 2 && orbRankIdx > 0 ->
-                                "${formatInt(baseHit.damage)} (Orb: ${formatInt(baseHit.damageWithOrb)})"
                             else ->
                                 formatInt(baseHit.damage)
                         }
-                        StatRow("Hit ${idx + 1} (${baseHit.hitFrame}f • $procTag$ldTag)", dmgText)
+                        StatRow("Hit ${idx + 1} ($timingTag • $procTag$ldTag)", dmgText)
                     }
 
                     if (stats.effectiveTraits.isNotEmpty()) {
@@ -547,6 +591,344 @@ fun CatViewerScreen(
                         stats.activeTalentEffects.forEach { effect ->
                             Text("• $effect", style = MaterialTheme.typography.bodyMedium)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TalentOrbEditorCard(
+    cat: CatForm,
+    slotMap: Map<Int, EquippedOrb>,
+    hasStrongAgainst: Boolean,
+    hasMassiveDamage: Boolean,
+    hasResistant: Boolean,
+    orbAggregate: OrbAggregate,
+    onUpdateSlotMap: (Map<Int, EquippedOrb>) -> Unit
+) {
+    var editingSlotIdx by remember(cat.id, cat.formIndex) { mutableStateOf<Int?>(null) }
+
+    if (cat.orbCount <= 0) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Unit này chưa có ô Talent Orb.",
+                modifier = Modifier.padding(16.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Talent Orbs (${orbAggregate.equipped.size}/${cat.orbCount} ô)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                if (slotMap.isNotEmpty() && cat.formIndex >= 2) {
+                    TextButton(
+                        onClick = { onUpdateSlotMap(emptyMap()) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Tháo hết")
+                    }
+                }
+            }
+
+            if (cat.formIndex < 2) {
+                Text(
+                    text = "Talent Orb chỉ mở khóa từ Form 3 (True Form) trở lên. Hãy chọn Form 3 để gắn Orb.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+                return@Column
+            }
+
+            for (slotIdx in 0 until cat.orbCount) {
+                val equipped = slotMap[slotIdx]
+                val isEligible = equipped == null || equipped.type.isEligibleFor(
+                    hasStrongAgainst = hasStrongAgainst,
+                    hasMassiveDamage = hasMassiveDamage,
+                    hasResistant = hasResistant
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Ô Orb ${slotIdx + 1}: " + (equipped?.shortLabel() ?: "Trống"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (equipped != null && isEligible) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (equipped != null) {
+                                Text(
+                                    text = if (isEligible) {
+                                        equipped.type.formatEffect(equipped.rank)
+                                    } else {
+                                        "⚠ Không có tác dụng (unit thiếu Effect tương ứng)"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isEligible) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FilledTonalButton(
+                                onClick = { editingSlotIdx = slotIdx },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text(if (equipped == null) "Gắn" else "Đổi", style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (equipped != null) {
+                                OutlinedButton(
+                                    onClick = { onUpdateSlotMap(slotMap - slotIdx) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Text("Gỡ", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (orbAggregate.attackUpPct > 0 || orbAggregate.defenseUpReducePct > 0 ||
+                orbAggregate.berserkerAtkPct > 0 || orbAggregate.hasColossusOrb
+            ) {
+                Text(
+                    text = "Mẹo: Bạn có thể bật/tắt mô phỏng Attack Up, Defense Up, Berserker và Colossus Slayer Orb ở khung Mô phỏng Effect ngay bên dưới.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    val targetSlot = editingSlotIdx
+    if (targetSlot != null) {
+        OrbPickerDialog(
+            slotNumber = targetSlot + 1,
+            current = slotMap[targetSlot],
+            hasStrongAgainst = hasStrongAgainst,
+            hasMassiveDamage = hasMassiveDamage,
+            hasResistant = hasResistant,
+            onDismiss = { editingSlotIdx = null },
+            onConfirm = { chosen ->
+                val next = slotMap.toMutableMap()
+                if (chosen != null) next[targetSlot] = chosen else next.remove(targetSlot)
+                onUpdateSlotMap(next)
+                editingSlotIdx = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun OrbPickerDialog(
+    slotNumber: Int,
+    current: EquippedOrb?,
+    hasStrongAgainst: Boolean,
+    hasMassiveDamage: Boolean,
+    hasResistant: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (EquippedOrb?) -> Unit
+) {
+    var selectedCategory by remember { mutableStateOf(current?.type?.category ?: OrbCategory.ABILITY_ORB) }
+    var selectedRank by remember { mutableStateOf(current?.rank ?: OrbRank.S) }
+
+    val typesInCategory = remember(selectedCategory) {
+        OrbType.entries.filter { it.category == selectedCategory }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chọn Talent Orb — Ô $slotNumber", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Hạng Orb:", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OrbRank.entries.reversed().forEach { rank ->
+                        FilterChip(
+                            selected = selectedRank == rank,
+                            onClick = { selectedRank = rank },
+                            label = { Text(rank.label) }
+                        )
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(OrbCategory.entries) { catItem ->
+                        FilterChip(
+                            selected = selectedCategory == catItem,
+                            onClick = { selectedCategory = catItem },
+                            label = {
+                                val short = when (catItem) {
+                                    OrbCategory.EFFECT_ONLY -> "Effect Orb"
+                                    OrbCategory.TRAIT_STAT -> "ATK / DEF"
+                                    OrbCategory.ABILITY_ORB -> "Ability Orb"
+                                }
+                                Text(short)
+                            }
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(typesInCategory) { orbType ->
+                        val eligible = orbType.isEligibleFor(
+                            hasStrongAgainst = hasStrongAgainst,
+                            hasMassiveDamage = hasMassiveDamage,
+                            hasResistant = hasResistant
+                        )
+                        val isCurrent = current?.type == orbType && current.rank == selectedRank
+
+                        Surface(
+                            onClick = { if (eligible) onConfirm(EquippedOrb(orbType, selectedRank)) },
+                            enabled = eligible,
+                            color = when {
+                                isCurrent -> MaterialTheme.colorScheme.primaryContainer
+                                eligible -> MaterialTheme.colorScheme.surfaceVariant
+                                else -> MaterialTheme.colorScheme.surface
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "${orbType.displayName} (${selectedRank.label})",
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (eligible) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = if (eligible) {
+                                        orbType.formatEffect(selectedRank)
+                                    } else {
+                                        "Cần unit sở hữu hiệu ứng tương ứng"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (eligible) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Đóng")
+            }
+        },
+        dismissButton = {
+            if (current != null) {
+                TextButton(onClick = { onConfirm(null) }) {
+                    Text("Gỡ Orb")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun CcEffectsCard(
+    ccEffects: List<ComputedCcEffect>,
+    effectiveTraits: List<String>
+) {
+    val fruitSet = setOf("Red", "Floating", "Black", "Metal", "Angel", "Alien", "Zombie")
+    val noTreasureSet = setOf("Aku", "Relic", "Traitless")
+    val fruitTargets = effectiveTraits.filter { it in fruitSet }
+    val noTreasureTargets = effectiveTraits.filter { it in noTreasureSet }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Hiệu ứng khống chế (đã áp Fruit Treasure & Combo)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Fruit Treasure tăng +20% thời gian (Freeze/Slow/Weaken/Curse/Dodge) và +30% khoảng đẩy Knockback; Aku / Relic / Traitless không có Treasure.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider()
+
+            ccEffects.forEach { cc ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val header = buildString {
+                        append("${cc.name} ${cc.chancePct}%")
+                        if (cc.extraDetail.isNotEmpty()) append(" • ${cc.extraDetail}")
+                        if (cc.comboBonusPct > 0) append(" • Combo +${cc.comboBonusPct}%")
+                    }
+                    Text(
+                        text = header,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    if (cc.isDistanceEffect) {
+                        val tLabel = if (fruitTargets.isNotEmpty()) {
+                            "Có Treasure (${fruitTargets.joinToString("/")})"
+                        } else {
+                            "Có Treasure (Red/Float/...)"
+                        }
+                        val ntLabel = if (noTreasureTargets.isNotEmpty()) {
+                            "Không Treasure (${noTreasureTargets.joinToString("/")})"
+                        } else {
+                            "Aku / Relic / Traitless"
+                        }
+                        StatRow(tLabel, "Khoảng đẩy ${formatMult(cc.treasureDistanceMult)}")
+                        StatRow(ntLabel, "Khoảng đẩy ${formatMult(cc.noTreasureDistanceMult)}")
+                    } else if (cc.treasureFrames == cc.noTreasureFrames) {
+                        StatRow("Thời gian hiệu lực", StatCalculator.formatSecFrames(cc.treasureFrames))
+                    } else {
+                        val tLabel = if (fruitTargets.isNotEmpty()) {
+                            "Có Treasure (${fruitTargets.joinToString("/")})"
+                        } else {
+                            "Có Treasure (Red/Float/...)"
+                        }
+                        val ntLabel = if (noTreasureTargets.isNotEmpty()) {
+                            "Không Treasure (${noTreasureTargets.joinToString("/")})"
+                        } else {
+                            "Aku / Relic / Traitless"
+                        }
+                        val tUptime = if (cc.uptimeTreasurePct > 0.0) {
+                            " • Uptime ${String.format(Locale.US, "%.1f%%", cc.uptimeTreasurePct)}"
+                        } else ""
+                        val ntUptime = if (cc.uptimeNoTreasurePct > 0.0) {
+                            " • Uptime ${String.format(Locale.US, "%.1f%%", cc.uptimeNoTreasurePct)}"
+                        } else ""
+
+                        StatRow(tLabel, "${StatCalculator.formatSecFrames(cc.treasureFrames)}$tUptime")
+                        StatRow(ntLabel, "${StatCalculator.formatSecFrames(cc.noTreasureFrames)}$ntUptime")
                     }
                 }
             }
@@ -653,8 +1035,9 @@ fun ComboSelectorScreen(
         2 to "ATK/HP/SPD",
         3 to "Research/Cost",
         4 to "Strong/Massive/Resist",
-        5 to "Crit/Str/Killer",
-        6 to "Khác"
+        5 to "Khống chế (CC)",
+        6 to "Crit/Str/Killer",
+        7 to "Khác"
     )
 
     val activeCombos = remember(combos, selectedIds) {
@@ -672,8 +1055,9 @@ fun ComboSelectorScreen(
                 2 -> combo.typeId in setOf(0, 1, 2)
                 3 -> combo.typeId in setOf(11, 27)
                 4 -> combo.typeId in setOf(14, 15, 16)
-                5 -> combo.typeId in setOf(21, 22, 23, 24, 25)
-                6 -> combo.typeId !in setOf(0, 1, 2, 11, 14, 15, 16, 21, 22, 23, 24, 25, 27)
+                5 -> combo.typeId in setOf(17, 18, 19, 20)
+                6 -> combo.typeId in setOf(21, 22, 23, 24, 25)
+                7 -> combo.typeId !in setOf(0, 1, 2, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27)
                 else -> true
             }
             val matchQuery = q.isEmpty() ||
@@ -693,7 +1077,7 @@ fun ComboSelectorScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                label = { Text("Tìm tên Combo, hiệu ứng hoặc tên mèo (vd: Biohazard, Cool Japan, Research)") },
+                label = { Text("Tìm tên Combo, hiệu ứng hoặc tên mèo (vd: Biohazard, Freeze, Slow)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -806,6 +1190,7 @@ private fun EffectSimulatorCard(
     profile: UnitEffectProfile,
     toggle: EffectToggleState,
     combo: ComboAggregate = ComboAggregate(),
+    orb: OrbAggregate = OrbAggregate(),
     onToggleChange: (EffectToggleState) -> Unit
 ) {
     val available = profile.availableEffects
@@ -874,7 +1259,7 @@ private fun EffectSimulatorCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = EffectCalculator.effectLabel(kind, profile, toggle, combo),
+                        text = EffectCalculator.effectLabel(kind, profile, toggle, combo, orb),
                         modifier = Modifier.weight(1f).padding(end = 8.dp),
                         fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
@@ -1258,11 +1643,12 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
                     StatRow("Speed", "${enemy.speed}")
                     StatRow("Knockbacks", "${enemy.knockbacks}")
                     StatRow("Bounty (Tiền rơi)", "${formatInt(enemy.earnMoney)}¢")
-                    StatRow("Attack Cycle", "${stats.attackCycleFrames}f (${formatSec(stats.attackCycleFrames)})")
+                    StatRow("Attack Cycle", StatCalculator.formatSecFrames(stats.attackCycleFrames))
                     StatRow(
                         "Backswing / TBA",
-                        "${enemy.backswingFrames}f / " +
-                            if (enemy.tbaFrames == 0) "Không có TBA" else "${enemy.tbaFrames}f"
+                        StatCalculator.formatSecFrames(enemy.backswingFrames) + " / " +
+                            if (enemy.tbaFrames == 0) "Không có TBA"
+                            else StatCalculator.formatSecFrames(enemy.tbaFrames)
                     )
 
                     if (stats.barrierHp > 0) {
@@ -1278,6 +1664,7 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
                         val effHit = enemyEffective.hits.getOrNull(idx)
                         val procTag = if (baseHit.canProc) "Proc" else "No Proc"
                         val ldTag = formatLdRange(baseHit.ldStart, baseHit.ldWidth)
+                        val timingTag = "${StatCalculator.formatSec(baseHit.hitFrame)} (${baseHit.hitFrame}f)"
                         val dmgText = when {
                             anyEffectActive && effHit != null && effHit.averageDamage != effHit.maxDamage ->
                                 "Max ${formatLong(effHit.maxDamage)} • Avg ${formatLong(effHit.averageDamage)}"
@@ -1286,7 +1673,7 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
                             else ->
                                 formatInt(baseHit.damage)
                         }
-                        StatRow("Hit ${idx + 1} (${baseHit.hitFrame}f • $procTag$ldTag)", dmgText)
+                        StatRow("Hit ${idx + 1} ($timingTag • $procTag$ldTag)", dmgText)
                     }
 
                     if (enemy.traits.isNotEmpty()) {
@@ -1315,6 +1702,10 @@ private fun summarizeComboAggregate(agg: ComboAggregate): List<String> = buildLi
     if (agg.strongEffectUpPct > 0) add("Strong +${agg.strongEffectUpPct}%")
     if (agg.massiveEffectUpPct > 0) add("Massive +${agg.massiveEffectUpPct}%")
     if (agg.resistantEffectUpPct > 0) add("Resist +${agg.resistantEffectUpPct}%")
+    if (agg.knockbackEffectUpPct > 0) add("KB +${agg.knockbackEffectUpPct}%")
+    if (agg.slowEffectUpPct > 0) add("Slow +${agg.slowEffectUpPct}%")
+    if (agg.freezeEffectUpPct > 0) add("Freeze +${agg.freezeEffectUpPct}%")
+    if (agg.weakenEffectUpPct > 0) add("Weaken +${agg.weakenEffectUpPct}%")
     if (agg.strengthenEffectUpPct > 0) add("Strengthen +${agg.strengthenEffectUpPct}%")
     if (agg.criticalRateUpPct > 0) add("Crit +${agg.criticalRateUpPct}%")
     if (agg.witchKillerEffectUpPct > 0) add("Witch +${agg.witchKillerEffectUpPct}%")
@@ -1325,6 +1716,26 @@ private fun summarizeComboAggregate(agg: ComboAggregate): List<String> = buildLi
     if (agg.startingMoney > 0) add("Start +${agg.startingMoney}¢")
     if (agg.workerStartLevel > 0) add("Worker Lv+${agg.workerStartLevel}")
     if (agg.accountingPowerUpPct > 0) add("Bounty +${agg.accountingPowerUpPct}%")
+}
+
+private fun summarizePassiveOrbs(orb: OrbAggregate): List<String> = buildList {
+    if (orb.legendBoostPct > 0) add("Boost Legend (SoL/UL): +${orb.legendBoostPct}% HP & AP (đã cộng vào chỉ số gốc)")
+    if (orb.shortenedCooldownPct > 0) add("Shortened Cooldown: -${orb.shortenedCooldownPct}% thời gian hồi (đã áp)")
+    if (orb.productionCostDownPct > 0) add("Production Cost Down: -${orb.productionCostDownPct}% giá xuất quân (đã áp)")
+    if (orb.miniDeathsurgePct > 0) add("Mini-Deathsurge: ${orb.miniDeathsurgePct}% sát thương")
+    if (orb.singleSurgeCounterPct > 0) add("Single Surge Counter: ${orb.singleSurgeCounterPct}% (1 lần)")
+    if (orb.cannonChargeFrames > 0) add("Cat Cannon Charge: giảm ${StatCalculator.formatSecFrames(orb.cannonChargeFrames)}")
+    if (orb.cashBackPct > 0) add("Cash Back: hoàn ${orb.cashBackPct}% tiền khi chết")
+    if (orb.firstBountyUpPct > 0) add("First Bounty Up: +${orb.firstBountyUpPct}% tiền kill đầu")
+    if (orb.resistWavePct > 0) add("Resist Waves: -${orb.resistWavePct}% sát thương Wave")
+    if (orb.resistSurgePct > 0) add("Resist Surge: -${orb.resistSurgePct}% sát thương Surge")
+    if (orb.resistExplosionPct > 0) add("Resists Explosions: -${orb.resistExplosionPct}% sát thương Explosion")
+    if (orb.resistToxicPct > 0) add("Resist Toxic: -${orb.resistToxicPct}% sát thương Toxic")
+    if (orb.resistKnockbackPct > 0) add("Resist Knockback: -${orb.resistKnockbackPct}% khoảng KB")
+    if (orb.resistFreezePct > 0) add("Resist Freeze: -${orb.resistFreezePct}% thời gian Freeze")
+    if (orb.resistSlowPct > 0) add("Resist Slow: -${orb.resistSlowPct}% thời gian Slow")
+    if (orb.resistWeakenPct > 0) add("Resist Weaken: -${orb.resistWeakenPct}% thời gian Weaken")
+    if (orb.resistCursePct > 0) add("Resist Curse: -${orb.resistCursePct}% thời gian Curse")
 }
 
 @Composable
@@ -1352,7 +1763,6 @@ private fun formatLdRange(start: Int?, width: Int?): String {
 
 private fun formatInt(value: Int): String = String.format(Locale.US, "%,d", value)
 private fun formatLong(value: Long): String = String.format(Locale.US, "%,d", value)
-private fun formatSec(frames: Int): String = String.format(Locale.US, "%.2fs", frames / 30.0)
 private fun formatMult(value: Double): String {
     val trimmed = String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
     return "x$trimmed"
