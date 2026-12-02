@@ -45,6 +45,7 @@ data class CatForm(
     val curve: List<Int>,
     val maxBaseLevel: Int = 50,
     val maxPlusLevel: Int = 0,
+    val orbCount: Int = 0,       // Đọc từ cột `orb_count` trong cat.tsv (0, 1 hoặc 2 ô Orb)
     val baseHp: Int,
     val hits: List<AttackHit>,
     val speed: Int,
@@ -127,8 +128,7 @@ data class CatStatContext(
     val comboSpeedUpPct: Int = 0,
     val comboResearchUpPct: Int = 0,
     val comboCostDownPcts: List<Int> = emptyList(),
-    val talentLevels: Map<Int, Int> = emptyMap(), // Map<talentId, level> cho unit hiện tại
-    // Ghi đè thủ công (nếu muốn test không cần bảng talent)
+    val talentLevels: Map<Int, Int> = emptyMap(),
     val talHealthBuffPct: Int = 0,
     val talHealthBuffPlusPct: Int = 0,
     val talAttackBuffPct: Int = 0,
@@ -139,7 +139,7 @@ data class CatStatContext(
     val talCostDown: Int = 0,
     val legendOrbHpPct: Int = 0,
     val legendOrbAtkPct: Int = 0,
-    val attackUpOrbPct: Int = 0           // D=100, C=200, B=300, A=400, S=500
+    val attackUpOrbPct: Int = 0
 )
 
 data class ComputedHit(
@@ -180,4 +180,23 @@ data class ComputedEnemyStats(
     val akuShieldHp: Int,
     val akuShieldRegenPct: Int,
     val attackCycleFrames: Int
+)
+
+/**
+ * Kết quả tính thời gian / khoảng đẩy lùi của 1 hiệu ứng khống chế (Freeze, Slow, Weaken, Curse, Dodge, Knockback)
+ * sau khi áp Fruit Treasure (+20% thời gian / +30% đẩy lùi) và Cat Combo khống chế.
+ */
+data class ComputedCcEffect(
+    val name: String,
+    val chancePct: Int,
+    val extraDetail: String = "",        // vd: "xuống 50% ATK" cho Weaken
+    val isDistanceEffect: Boolean = false,
+    val baseFrames: Int = 0,
+    val treasureFrames: Int = 0,         // Hệ có Fruit Treasure (Red/Float/Black/Metal/Angel/Alien/Zombie) + Combo
+    val noTreasureFrames: Int = 0,       // Hệ không Treasure (Aku/Relic/Traitless) + Combo
+    val treasureDistanceMult: Double = 1.0,
+    val noTreasureDistanceMult: Double = 1.0,
+    val comboBonusPct: Int = 0,
+    val uptimeTreasurePct: Double = 0.0,
+    val uptimeNoTreasurePct: Double = 0.0
 )
