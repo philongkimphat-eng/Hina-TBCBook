@@ -30,10 +30,11 @@ jobs:
           python-version: "3.11"
 
       - name: Install tbcml
-        run: python3 -m pip install -U tbcml
+        run: python3 -m pip install -U tbcml PyQt5
 
       - name: Download & extract unit animations
         env:
+          QT_QPA_PLATFORM: offscreen
           CC_STR: ${{ inputs.country_code }}
           CAT_IDS: ${{ inputs.cat_ids }}
           ENEMY_IDS: ${{ inputs.enemy_ids }}
@@ -68,7 +69,6 @@ jobs:
           os.makedirs("out_anim", exist_ok=True)
           zip_path = "out_anim/anim_sample.zip"
 
-          # Regex nhận diện 4 loại tệp animation của Cat (000_f...) và Enemy (000_e...)
           cat_re = re.compile(r"^(\d{3})_([fcsu])(\d{2})?\.(png|imgcut|mamodel|maanim)$")
           enemy_re = re.compile(r"^(\d{3})_e(\d{2})?\.(png|imgcut|mamodel|maanim)$")
 
