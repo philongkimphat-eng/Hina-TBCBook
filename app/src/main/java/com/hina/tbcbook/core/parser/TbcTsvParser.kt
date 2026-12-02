@@ -5,10 +5,11 @@ import com.hina.tbcbook.core.stats.CatForm
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.CatTalent
 import com.hina.tbcbook.core.stats.EnemyUnit
+import java.util.Locale
 
 /**
  * Bộ đọc 5 file TSV từ battlecatsinfo đặt trong app/src/main/assets/data/:
- * - cat.tsv (gồm cả bảng Talent & Ultra Talent), catstat.tsv, tcat.tsv
+ * - cat.tsv (gồm cả bảng Talent, Ultra Talent và cột orb_count), catstat.tsv, tcat.tsv
  * - enemy.tsv, tenemy.tsv
  */
 object TbcTsvParser {
@@ -37,6 +38,7 @@ object TbcTsvParser {
         val rarity: Int,
         val maxBaseLevel: Int,
         val maxPlusLevel: Int,
+        val orbCount: Int,
         val curveId: Int,
         val nameFandom: String,
         val talents: List<CatTalent>
@@ -50,6 +52,7 @@ object TbcTsvParser {
                     rarity = cols.intAt(0),
                     maxBaseLevel = cols.intAt(4, 50),
                     maxPlusLevel = cols.intAt(5, 0),
+                    orbCount = cols.intAt(11, 0),
                     curveId = cols.intAt(15, 2),
                     nameFandom = cols.strAt(18).replace('_', ' '),
                     talents = parseTalents(cols.strAt(9))
@@ -111,6 +114,7 @@ object TbcTsvParser {
                     curve = curve,
                     maxBaseLevel = meta?.maxBaseLevel ?: 50,
                     maxPlusLevel = meta?.maxPlusLevel ?: 0,
+                    orbCount = meta?.orbCount ?: 0,
                     baseHp = cols.intAt(5),
                     hits = hits,
                     speed = cols.intAt(7),
@@ -368,12 +372,12 @@ object TbcTsvParser {
                     15 -> "Surge ${p.at(0)}% Lv.${p.at(3)} [${p.at(1)}..${p.at(2)}]"
                     16 -> "Wave Blocker"
                     17 -> "Colossus Slayer"
-                    18 -> "Behemoth Slayer (Dodge ${p.at(0)}% / ${p.at(1)}f)"
+                    18 -> "Behemoth Slayer (Dodge ${p.at(0)}% / ${fmtSecFrames(p.at(1))})"
                     19 -> "Witch Killer"
                     20 -> "EVA Angel Killer"
-                    21 -> "Weaken ${p.at(0)}% -> ${p.at(1)}% (${p.at(2)}f)"
-                    22 -> "Freeze ${p.at(0)}% (${p.at(1)}f)"
-                    23 -> "Slow ${p.at(0)}% (${p.at(1)}f)"
+                    21 -> "Weaken ${p.at(0)}% -> ${p.at(1)}% (${fmtSecFrames(p.at(2))})"
+                    22 -> "Freeze ${p.at(0)}% (${fmtSecFrames(p.at(1))})"
+                    23 -> "Slow ${p.at(0)}% (${fmtSecFrames(p.at(1))})"
                     24 -> "Target Only"
                     25 -> "Strong Against"
                     26 -> "Resistant"
@@ -381,9 +385,9 @@ object TbcTsvParser {
                     28 -> "Massive Damage"
                     29 -> "Insane Damage"
                     30 -> "Knockback ${p.at(0)}%"
-                    31 -> "Warp ${p.at(0)}% (${p.at(1)}f)"
-                    32 -> "Dodge ${p.at(0)}% (${p.at(1)}f)"
-                    33 -> "Curse ${p.at(0)}% (${p.at(1)}f)"
+                    31 -> "Warp ${p.at(0)}% (${fmtSecFrames(p.at(1))})"
+                    32 -> "Dodge ${p.at(0)}% (${fmtSecFrames(p.at(1))})"
+                    33 -> "Curse ${p.at(0)}% (${fmtSecFrames(p.at(1))})"
                     34 -> "Burrow x${p.at(0)} (${p.at(1)})"
                     35 -> "Revive x${p.at(0)} (${p.at(2)}% HP)"
                     36 -> "Toxic ${p.at(0)}% (${p.at(1)}% HP)"
@@ -402,6 +406,9 @@ object TbcTsvParser {
             }
         }
     }
+
+    private fun fmtSecFrames(frames: Int): String =
+        String.format(Locale.US, "%.2fs (%df)", frames / 30.0, frames)
 
     private fun splitAbilityToken(token: String): Pair<Int, List<Int>>? {
         val trimmed = token.trim()
