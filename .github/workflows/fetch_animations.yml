@@ -75,6 +75,30 @@ jobs:
                           pass
               return None
 
+          def to_raw_bytes(obj):
+              if obj is None:
+                  return None
+              if isinstance(obj, (bytes, bytearray)):
+                  return bytes(obj)
+              for attr in ("dec_data", "data"):
+                  inner = getattr(obj, attr, None)
+                  if inner is not None and inner is not obj:
+                      res = to_raw_bytes(inner)
+                      if res is not None:
+                          return res
+              for method in ("to_bytes", "get_bytes", "to_bytes_io"):
+                  fn = getattr(obj, method, None)
+                  if callable(fn):
+                      try:
+                          val = fn()
+                          if isinstance(val, (bytes, bytearray)):
+                              return bytes(val)
+                          if hasattr(val, "getvalue"):
+                              return val.getvalue()
+                      except Exception:
+                          pass
+              return None
+
           CountryCode = find_symbol("CountryCode")
           Apk = find_symbol("Apk")
           GamePacks = find_symbol("GamePacks")
@@ -86,46 +110,36 @@ jobs:
 
           if gv_input:
               gv = GameVersion.from_string(gv_input)
-              print(f"Using manual GameVersion: {gv.to_string()} ({cc})", flush=True)
           else:
-              print(f"Fetching latest version via v2 for {cc}...", flush=True)
               gv = Apk.get_latest_version_v2(cc)
               if gv is None:
                   all_v2 = Apk.get_all_versions_v2(cc)
-                  print("get_all_versions_v2 returned:", all_v2, flush=True)
                   if not all_v2:
-                      raise SystemExit("v2 khong tra ve phien ban nao. Hay thu doi country_code sang jp hoac nhap game_version thu cong.")
+                      raise SystemExit("v2 khong tra ve phien ban nao.")
                   gv = all_v2[-1]
-              print(f"Latest v2 GameVersion: {gv.to_string()}", flush=True)
 
+          print(f"Target version: {gv.to_string()} ({cc})", flush=True)
           apk = Apk(gv, cc)
-          print("Downloading APK via v2...", flush=True)
-          ok = apk.download_v2(force=False)
-          print(f"download_v2 returned: {ok}", flush=True)
-          if not ok:
-              print("Trying fallback apk.download()...", flush=True)
-              ok = apk.download(force=False)
-              print(f"download returned: {ok}", flush=True)
-          if not ok:
-              raise SystemExit("Khong tai duoc file APK tu nguon tbcml.")
 
-          print("Extracting APK (decode_resources=False)...", flush=True)
+          ok = apk.download_v2(force=False)
+          if not ok:
+              ok = apk.download(force=False)
+          if not ok:
+              raise SystemExit("Khong tai duoc file APK.")
+
+          print("Extracting APK...", flush=True)
           apk.extract(decode_resources=False, force=False)
 
-          print("Downloading server files...", flush=True)
+          print("Downloading & copying server files...", flush=True)
           try:
               apk.download_server_files(copy=True)
+              if hasattr(apk, "copy_server_files"):
+                  apk.copy_server_files()
           except Exception as e:
-              print(f"Warning: download_server_files failed ({e}), continuing with base APK packs...", flush=True)
+              print(f"Warning server files: {e}", flush=True)
 
           print("Loading GamePacks...", flush=True)
-          if hasattr(GamePacks, "from_apk"):
-              game_packs = GamePacks.from_apk(apk)
-          elif hasattr(GamePacks, "from_pkg"):
-              game_packs = GamePacks.from_pkg(apk)
-          else:
-              print("GamePacks methods:", [m for m in dir(GamePacks) if not m.startswith("_")], flush=True)
-              raise SystemExit("Khong tim thay ham tao GamePacks tu Apk.")
+          game_packs = GamePacks.from_apk(apk)
 
           cat_filter = os.environ.get("CAT_IDS", "0,1").strip().lower()
           enemy_filter = os.environ.get("ENEMY_IDS", "0").strip().lower()
@@ -137,57 +151,128 @@ jobs:
               int(x.strip()) for x in enemy_filter.split(",") if x.strip().isdigit()
           }
 
-          os.makedirs("out_anim", exist_ok=True)
-          zip_path = "out_anim/anim_sample.zip"
-
           cat_re = re.compile(r"^(\d{3})_([fcsu])(\d{2})?\.(png|imgcut|mamodel|maanim)$")
           enemy_re = re.compile(r"^(\d{3})_e(\d{2})?\.(png|imgcut|mamodel|maanim)$")
 
-          packs_raw = getattr(game_packs, "packs", {})
-          pack_iter = packs_raw.values() if isinstance(packs_raw, dict) else packs_raw
+          def match_target(fname):
+              mc = cat_re.match(fname)
+              if mc:
+                  uid = int(mc.group(1))
+                  if cat_id_set is None or uid in cat_id_set:
+                      return f"cats/{mc.group(1)}_{mc.group(2)}/{fname}"
+              me = enemy_re.match(fname)
+              if me:
+                  eid = int(me.group(1))
+                  if enemy_id_set is None or eid in enemy_id_set:
+                      return f"enemies/{me.group(1)}_e/{fname}"
+              return None
 
-          saved = []
-          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-              for pack in pack_iter:
-                  if hasattr(pack, "get_file_names"):
-                      fnames = pack.get_file_names()
-                  elif hasattr(pack, "files") and isinstance(pack.files, dict):
-                      fnames = pack.files.keys()
-                  else:
+          os.makedirs("out_anim", exist_ok=True)
+          zip_path = "out_anim/anim_sample.zip"
+
+          saved = {}
+
+          # Cach 1: Tra cuu truc tiep qua find_file / get_file cua GamePacks
+          lookup_fn = getattr(game_packs, "find_file", None) or getattr(game_packs, "get_file", None)
+          if callable(lookup_fn) and cat_id_set is not None and enemy_id_set is not None:
+              print(f"Trying direct lookup via {lookup_fn.__name__}...", flush=True)
+              candidates = []
+              for uid in sorted(cat_id_set):
+                  for form in ("f", "c", "s", "u"):
+                      prefix = f"{uid:03d}_{form}"
+                      candidates.extend([f"{prefix}.png", f"{prefix}.imgcut", f"{prefix}.mamodel"])
+                      for i in range(6):
+                          candidates.append(f"{prefix}{i:02d}.maanim")
+              for eid in sorted(enemy_id_set):
+                  prefix = f"{eid:03d}_e"
+                  candidates.extend([f"{prefix}.png", f"{prefix}.imgcut", f"{prefix}.mamodel"])
+                  for i in range(6):
+                      candidates.append(f"{prefix}{i:02d}.maanim")
+
+              for fname in candidates:
+                  folder = match_target(fname)
+                  if not folder or folder in saved:
                       continue
+                  try:
+                      obj = lookup_fn(fname)
+                      raw = to_raw_bytes(obj)
+                      if raw:
+                          saved[folder] = raw
+                  except Exception:
+                      pass
+              print(f"Direct lookup found {len(saved)} files.", flush=True)
 
-                  for fname in fnames:
-                      mc = cat_re.match(fname)
-                      me = enemy_re.match(fname)
-                      folder = None
-                      if mc:
-                          uid = int(mc.group(1))
-                          if cat_id_set is None or uid in cat_id_set:
-                              folder = f"cats/{mc.group(1)}_{mc.group(2)}/{fname}"
-                      elif me:
-                          eid = int(me.group(1))
-                          if enemy_id_set is None or eid in enemy_id_set:
-                              folder = f"enemies/{me.group(1)}_e/{fname}"
+          # Cach 2: Quet toan bo PackFile ben trong GamePacks.__dict__
+          if not saved or cat_id_set is None or enemy_id_set is None:
+              print("Scanning pack objects inside GamePacks...", flush=True)
+              pack_objs = []
+              for k, v in vars(game_packs).items():
+                  if isinstance(v, dict) and v:
+                      pack_objs.extend(v.values())
+                  elif isinstance(v, (list, tuple)) and v:
+                      pack_objs.extend(v)
+              print(f"Found {len(pack_objs)} candidate pack entries in GamePacks.__dict__", flush=True)
 
-                      if folder:
-                          data = pack.get_file(fname) if hasattr(pack, "get_file") else pack.files.get(fname)
-                          if data is not None:
-                              if isinstance(data, (bytes, bytearray)):
-                                  raw_bytes = bytes(data)
-                              elif hasattr(data, "get_bytes"):
-                                  raw_bytes = data.get_bytes()
-                              elif hasattr(data, "to_bytes"):
-                                  raw_bytes = data.to_bytes()
-                              elif hasattr(data, "data"):
-                                  raw_bytes = bytes(data.data)
-                              else:
-                                  continue
-                              zf.writestr(folder, raw_bytes)
-                              saved.append(folder)
+              sample_names = []
+              for pack in pack_objs:
+                  entries = []
+                  if hasattr(pack, "get_files") and callable(pack.get_files):
+                      try:
+                          gf = pack.get_files()
+                          if isinstance(gf, dict):
+                              entries = list(gf.items())
+                          elif isinstance(gf, (list, tuple)):
+                              for item in gf:
+                                  fn = getattr(item, "file_name", None) or getattr(item, "name", None)
+                                  if fn:
+                                      entries.append((fn, item))
+                      except Exception:
+                          pass
+
+                  if not entries and hasattr(pack, "get_file_names") and callable(pack.get_file_names):
+                      try:
+                          for fn in pack.get_file_names():
+                              entries.append((fn, None))
+                      except Exception:
+                          pass
+
+                  if not entries and hasattr(pack, "__dict__"):
+                      for pk, pv in vars(pack).items():
+                          if isinstance(pv, dict) and pv:
+                              first_k = next(iter(pv.keys()))
+                              if isinstance(first_k, str):
+                                  entries = list(pv.items())
+                                  break
+
+                  for fn, fobj in entries:
+                      if len(sample_names) < 20:
+                          sample_names.append(fn)
+                      folder = match_target(fn)
+                      if not folder or folder in saved:
+                          continue
+                      if fobj is None and hasattr(pack, "get_file"):
+                          try:
+                              fobj = pack.get_file(fn)
+                          except Exception:
+                              fobj = None
+                      raw = to_raw_bytes(fobj)
+                      if raw:
+                          saved[folder] = raw
+
+              print("Sample filenames in packs:", sample_names[:15], flush=True)
+
+          if not saved:
+              print("DEBUG GamePacks vars:", {k: type(v).__name__ for k, v in vars(game_packs).items()}, flush=True)
+              print("DEBUG GamePacks methods:", [m for m in dir(game_packs) if not m.startswith("_")], flush=True)
+              raise SystemExit("0 files extracted! Xem log DEBUG o tren de biet ten thuoc tinh chinh xac.")
+
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for folder, raw in sorted(saved.items()):
+                  zf.writestr(folder, raw)
 
           size_kb = os.path.getsize(zip_path) / 1024
-          print(f"Extracted {len(saved)} files into {zip_path} ({size_kb:.1f} KB)", flush=True)
-          for s in sorted(saved)[:40]:
+          print(f"SUCCESS: Extracted {len(saved)} files into {zip_path} ({size_kb:.1f} KB)", flush=True)
+          for s in sorted(saved.keys())[:40]:
               print("  +", s, flush=True)
           EOF
 
