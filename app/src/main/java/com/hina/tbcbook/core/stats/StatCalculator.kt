@@ -1,5 +1,7 @@
 package com.hina.tbcbook.core.stats
 
+import java.util.Locale
+
 object StatCalculator {
 
     /**
@@ -109,10 +111,10 @@ object StatCalculator {
                     val ch = nativeWeaken.getOrElse(0) { 0 } + p0
                     val dur = nativeWeaken.getOrElse(2) { 0 } + p1
                     val toPct = maxOf(nativeWeaken.getOrElse(1) { 100 } - p2, 0)
-                    "$name: $ch% xuống $toPct% (${dur}f)"
+                    "$name:$ch% xuống $toPct\% (${dur}f)"
                 } else {
                     val toPct = maxOf(100 - p2, 0)
-                    "$name: $p0% xuống $toPct% (${p1}f)"
+                    "$name:$p0% xuống $toPct\% (${p1}f)"
                 }
             }
             2, 3, 51, 60 -> {
@@ -120,7 +122,7 @@ object StatCalculator {
                     if (p0 > 0) add("+$p0%")
                     if (p1 > 0) add("+${p1}f")
                 }
-                if (parts.isEmpty()) "$name: Bật" else "$name: ${parts.joinToString(" / ")}"
+                if (parts.isEmpty()) "$name: Bật" else "$name:${parts.joinToString(" / ")}"
             }
             8, 11, 13, 15, 58 -> "$name: +$p0%"
             10 -> {
@@ -128,23 +130,23 @@ object StatCalculator {
                 val t0 = nativeStr?.getOrElse(0) { 0 }?.takeIf { it > 0 } ?: 100
                 val threshold = maxOf(t0 - p0, 0)
                 val boost = (nativeStr?.getOrElse(1) { 0 } ?: 0) + p1
-                "$name: +$boost% ATK (khi <= $threshold% HP)"
+                "$name: +$boost\% ATK (khi <=$threshold% HP)"
             }
-            17, 62 -> "$name: $p0% Lv.$p1"
+            17, 62 -> "$name: $p0\% Lv.$p1"
             18, 19, 20, 21, 22, 30, 52, 54 -> {
-                if (p0 >= 100) "$name: Miễn nhiễm (100%)" else "$name: $p0%"
+                if (p0 >= 100) "$name: Miễn nhiễm (100%)" else "$name:$p0%"
             }
             25 -> "$name: -${p0}¢ (Ch1) / -${(p0 * 3) / 2}¢ (Ch2/SoL)"
-            26 -> "$name: -${p0}f (${String.format(java.util.Locale.US, "%.2fs", p0 / 30.0)})"
+            26 -> "$name: -${p0}f (${String.format(Locale.US, "%.2fs", p0 / 30.0)})"
             27 -> "$name: +$p0 Speed"
             28 -> "$name: +$p0 KB"
             31, 32, 71, 72 -> "$name: +$p0%"
-            50 -> "$name: $p0% (+$p1% DMG)"
-            56, 65 -> "$name: $p0% Lv.$p1 [${p2 / 4}..${(p2 + p3) / 4}]"
+            50 -> "$name: $p0\% (+$p1% DMG)"
+            56, 65 -> "$name: $p0\% Lv.$p1 [${p2 / 4}..${(p2 + p3) / 4}]"
             61 -> "$name: -$p0% TBA"
-            64 -> "$name: Bật (Dodge $p0% / ${p1}f)"
-            67 -> "$name: $p0% (tại khoảng cách ${p1 / 4})"
-            73 -> "$name: ${p0}f"
+            64 -> "$name: Bật (Dodge $p0\% /${p1}f)"
+            67 -> "$name:$p0% (tại khoảng cách ${p1 / 4})"
+            73 -> "$name:${p0}f"
             else -> "$name: Đã bật"
         }
     }
@@ -156,12 +158,13 @@ object StatCalculator {
         rawCol: Int,
         unit: CatForm,
         ctx: CatStatContext,
+        totalComboAtkPct: Int,
         atkBuffPct: Int,
         atkBuffPlusPct: Int
     ): Pair<Int, Int> {
         val a1 = scaleStat(rawCol, ctx.level, unit.curve)
         val a2 = (ctx.treasureAtkPct.toLong() * a1) / 100L + a1
-        val a3 = ((ctx.comboAtkUpPct.toLong() + 100L) * a2) / 100L
+        val a3 = ((totalComboAtkPct.toLong() + 100L) * a2) / 100L
         val bAtk = atkBuffPct + if (unit.formIndex >= 2) ctx.legendOrbAtkPct else 0
         val a4 = if (bAtk > 0) (a3 * (bAtk.toLong() + 100L)) / 100L else a3
         val dmg = (if (atkBuffPlusPct > 0) (a4 * (atkBuffPlusPct.toLong() + 100L)) / 100L else a4).toInt()
@@ -175,7 +178,11 @@ object StatCalculator {
         return dmg to dmgWithOrb
     }
 
-    fun computeCat(unit: CatForm, ctx: CatStatContext): ComputedCatStats {
+    fun computeCat(
+        unit: CatForm,
+        ctx: CatStatContext,
+        combo: ComboAggregate = ComboAggregate()
+    ): ComputedCatStats {
         // Mục 1 stats.pdf: Talent chỉ có hiệu lực khi form >= 2 và level > 0
         val talentsActive = unit.formIndex >= 2
         val activeTalentsById = if (talentsActive) {
@@ -191,6 +198,13 @@ object StatCalculator {
             return t.evalParam(talLevel(id), p)
         }
 
+        // Gộp thông số Cat Combo (từ cả ctx ghi đè lẫn ComboAggregate)
+        val totalComboDefPct = ctx.comboDefUpPct + combo.unitDefenseUpPct
+        val totalComboAtkPct = ctx.comboAtkUpPct + combo.unitAttackUpPct
+        val totalComboSpeedPct = ctx.comboSpeedUpPct + combo.unitSpeedUpPct
+        val totalComboResearchPct = ctx.comboResearchUpPct + combo.researchPowerUpPct
+        val allComboCostDowns = ctx.comboCostDownPcts + combo.deployCostDownPcts
+
         // Gộp Talent từ bảng unit với các giá trị ghi đè thủ công trong ctx (nếu có)
         val totalHealthBuffPct = ctx.talHealthBuffPct + talParam(32, 0)
         val totalHealthBuffPlusPct = ctx.talHealthBuffPlusPct + talParam(72, 0)
@@ -202,10 +216,10 @@ object StatCalculator {
         val totalCostDown = ctx.talCostDown + talParam(25, 0)
         val totalKnockbacks = unit.knockbacks + talParam(28, 0)
 
-        // 1. HP (Mục 4 stats.pdf: 64-bit -> lo32, tách riêng HealthBuff và HealthBuffPlus)
+        // 1. HP (Mục 4 stats.pdf: 64-bit -> lo32)
         val v1 = scaleStat(unit.baseHp, ctx.level, unit.curve)
         val v2 = (ctx.treasureHpPct.toLong() * v1) / 100L + v1
-        val v3 = ((ctx.comboDefUpPct.toLong() + 100L) * v2) / 100L
+        val v3 = ((totalComboDefPct.toLong() + 100L) * v2) / 100L
         val bHp = totalHealthBuffPct + if (unit.formIndex >= 2) ctx.legendOrbHpPct else 0
         val v4 = if (bHp > 0) (v3 * (bHp.toLong() + 100L)) / 100L else v3
         val hpMax = (if (totalHealthBuffPlusPct > 0) {
@@ -220,6 +234,7 @@ object StatCalculator {
                 rawCol = hit.baseDamage,
                 unit = unit,
                 ctx = ctx,
+                totalComboAtkPct = totalComboAtkPct,
                 atkBuffPct = totalAttackBuffPct,
                 atkBuffPlusPct = totalAttackBuffPlusPct
             )
@@ -233,12 +248,11 @@ object StatCalculator {
             )
         }
 
-        // 3. Speed (Mục 6.1 stats.pdf):
-        // Trong nội bộ game speed lưu hệ số x2 so với cột speed hiển thị của catstat.tsv.
+        // 3. Speed (Mục 6.1 stats.pdf)
         val speed = if (unit.speed == 0 && totalMoveSpeedUp == 0) {
             0
         } else {
-            val internalSpeed = ((ctx.comboSpeedUpPct + 100) * (unit.speed * 2 + 2 * totalMoveSpeedUp)) / 100
+            val internalSpeed = ((totalComboSpeedPct + 100) * (unit.speed * 2 + 2 * totalMoveSpeedUp)) / 100
             internalSpeed / 2
         }
 
@@ -261,15 +275,15 @@ object StatCalculator {
         // 5. Cooldown & Recharge (Mục 6.3 & 6.4 stats.pdf: sàn 60 frame)
         val cooldown = maxOf(unit.baseCooldownFrames - totalRecoverSpeedUp, 0)
         val r = ctx.treasureRechargeFrames + 6 * ctx.researchLevel
-        val w = cooldown - r - (ctx.comboResearchUpPct * r) / 100
+        val w = cooldown - r - (totalComboResearchPct * r) / 100
         val recharge = if (w >= 61) w else 60
 
-        // 6. Deploy Cost (Mục 6.5 stats.pdf: trừ Cost Down trước hệ số Chapter)
+        // 6. Deploy Cost (Mục 6.5 stats.pdf: trừ Cost Down trước hệ số Chapter, sau đó nhân từng Combo Cost Down)
         val rawCostCents = unit.baseCostCh1 * 100
         val bCost = maxOf(rawCostCents - 100 * totalCostDown, 0) / 100
         val tCost = (ctx.chapterCostTier + 2) * bCost
         var costCents = (tCost / 2) * 100
-        for (comboDown in ctx.comboCostDownPcts) {
+        for (comboDown in allComboCostDowns) {
             costCents = ((100 - comboDown) * costCents / 10000) * 100
         }
         val deployCost = maxOf(costCents, 0) / 100
@@ -278,7 +292,7 @@ object StatCalculator {
         val totalDamageWithOrb = computedHits.sumOf { it.damageWithOrb }
         val dps = ((totalDamage.toLong() * 30L) / attackCycle.toLong()).toInt()
 
-        // 7. Strengthen (Mục 7.2 & Mục 11 d3 stats.pdf)
+        // 7. Strengthen (Mục 7.2 & Mục 11 d3 stats.pdf: cộng thêm combo Strengthen Effects Up nếu có Strengthen)
         val nativeStr = parseNativeAbility(unit.rawAbilities, 1)
         val nativeThreshold = nativeStr?.getOrElse(0) { 0 } ?: 0
         val nativeBoost = nativeStr?.getOrElse(1) { 0 } ?: 0
@@ -289,7 +303,12 @@ object StatCalculator {
             else -> 0
         }
         val strengthenThreshold = if (hasStrTal) maxOf(t0 - talParam(10, 0), 0) else maxOf(t0, 0)
-        val strengthenBoost = nativeBoost + talParam(10, 1)
+        val baseStrengthenBoost = nativeBoost + talParam(10, 1)
+        val strengthenBoost = if (baseStrengthenBoost > 0 && strengthenThreshold > 0) {
+            baseStrengthenBoost + combo.strengthenEffectUpPct
+        } else {
+            0
+        }
         val strengthenedTotalDamage = if (strengthenBoost > 0 && strengthenThreshold > 0) {
             computedHits.sumOf { hit ->
                 ((hit.damage.toLong() * (strengthenBoost + 100).toLong()) / 100L).toInt()
