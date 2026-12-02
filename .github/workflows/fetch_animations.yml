@@ -27,12 +27,15 @@ on:
 jobs:
   extract-animations:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
-      - name: Install system tools (apktool)
+      - name: Install apktool (2s direct download)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq apktool
+          sudo curl -fsSL -o /usr/local/bin/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar
+          printf '#!/usr/bin/env bash\nexec java -Xmx2g -jar /usr/local/bin/apktool.jar "$@"\n' | sudo tee /usr/local/bin/apktool > /dev/null
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -40,7 +43,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install tbcml
-        run: python3 -m pip install -U tbcml PyQt5
+        run: python3 -m pip install -q -U tbcml PyQt5
 
       - name: Download & extract unit animations
         env:
@@ -52,7 +55,6 @@ jobs:
         run: |
           python3 - << 'EOF'
           import importlib
-          import inspect
           import os
           import pkgutil
           import re
@@ -84,51 +86,45 @@ jobs:
 
           if gv_input:
               gv = GameVersion.from_string(gv_input)
-              print(f"Using manual GameVersion: {gv.to_string()} ({cc})")
+              print(f"Using manual GameVersion: {gv.to_string()} ({cc})", flush=True)
           else:
-              print(f"Fetching latest version via v2 (skipping broken v1 scraper) for {cc}...")
-              try:
-                  gv = Apk.get_latest_version_v2(cc)
-              except Exception as e:
-                  print(f"get_latest_version_v2 failed: {e}")
-                  print("--- get_latest_version_v2 source ---")
-                  print(inspect.getsource(Apk.get_latest_version_v2))
-                  raise
+              print(f"Fetching latest version via v2 for {cc}...", flush=True)
+              gv = Apk.get_latest_version_v2(cc)
               if gv is None:
                   all_v2 = Apk.get_all_versions_v2(cc)
-                  print("get_all_versions_v2 returned:", all_v2)
+                  print("get_all_versions_v2 returned:", all_v2, flush=True)
                   if not all_v2:
                       raise SystemExit("v2 khong tra ve phien ban nao. Hay thu doi country_code sang jp hoac nhap game_version thu cong.")
                   gv = all_v2[-1]
-              print(f"Latest v2 GameVersion: {gv.to_string()}")
+              print(f"Latest v2 GameVersion: {gv.to_string()}", flush=True)
 
           apk = Apk(gv, cc)
-          print("Downloading APK via v2...")
+          print("Downloading APK via v2...", flush=True)
           ok = apk.download_v2(force=False)
-          print(f"download_v2 returned: {ok}")
+          print(f"download_v2 returned: {ok}", flush=True)
           if not ok:
-              print("Trying fallback apk.download()...")
+              print("Trying fallback apk.download()...", flush=True)
               ok = apk.download(force=False)
-              print(f"download returned: {ok}")
+              print(f"download returned: {ok}", flush=True)
           if not ok:
               raise SystemExit("Khong tai duoc file APK tu nguon tbcml.")
 
-          print("Extracting APK (decode_resources=False)...")
+          print("Extracting APK (decode_resources=False)...", flush=True)
           apk.extract(decode_resources=False, force=False)
 
-          print("Downloading server files...")
+          print("Downloading server files...", flush=True)
           try:
               apk.download_server_files(copy=True)
           except Exception as e:
-              print(f"Warning: download_server_files failed ({e}), continuing with base APK packs...")
+              print(f"Warning: download_server_files failed ({e}), continuing with base APK packs...", flush=True)
 
-          print("Loading GamePacks...")
+          print("Loading GamePacks...", flush=True)
           if hasattr(GamePacks, "from_apk"):
               game_packs = GamePacks.from_apk(apk)
           elif hasattr(GamePacks, "from_pkg"):
               game_packs = GamePacks.from_pkg(apk)
           else:
-              print("GamePacks methods:", [m for m in dir(GamePacks) if not m.startswith("_")])
+              print("GamePacks methods:", [m for m in dir(GamePacks) if not m.startswith("_")], flush=True)
               raise SystemExit("Khong tim thay ham tao GamePacks tu Apk.")
 
           cat_filter = os.environ.get("CAT_IDS", "0,1").strip().lower()
@@ -190,9 +186,9 @@ jobs:
                               saved.append(folder)
 
           size_kb = os.path.getsize(zip_path) / 1024
-          print(f"Extracted {len(saved)} files into {zip_path} ({size_kb:.1f} KB)")
+          print(f"Extracted {len(saved)} files into {zip_path} ({size_kb:.1f} KB)", flush=True)
           for s in sorted(saved)[:40]:
-              print("  +", s)
+              print("  +", s, flush=True)
           EOF
 
       - name: Upload animation sample artifact
