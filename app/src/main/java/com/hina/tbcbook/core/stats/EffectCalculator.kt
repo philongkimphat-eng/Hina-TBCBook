@@ -4,7 +4,7 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 enum class EffectKind {
-    // Hiệu ứng phụ thuộc Trait (có Treasure vs Aku/Relic/Traitless)
+    // Hiệu ứng phụ thuộc Trait (có Fruit Treasure vs Aku/Relic/Traitless)
     STRONG_AGAINST,
     MASSIVE_DAMAGE,
     INSANE_DAMAGE,
@@ -28,7 +28,12 @@ enum class EffectKind {
     MINI_WAVE,
     SURGE,
     MINI_SURGE,
-    EXPLOSION
+    EXPLOSION,
+
+    // Talent Orb có thể bật/tắt mô phỏng riêng
+    BERSERKER_ORB,
+    DEFENSE_UP_ORB,
+    ATTACK_UP_ORB
 }
 
 enum class ExplosionMode {
@@ -38,7 +43,7 @@ enum class ExplosionMode {
 
 /**
  * Hồ sơ toàn bộ Effect & Ability gây sát thương / tăng độ trâu mà 1 unit sở hữu
- * (đã tự động gộp giữa chỉ số gốc, Talent đang bật ở Form >= 3 và Cat Combo đang chọn).
+ * (đã tự động gộp chỉ số gốc, Talent ở Form >= 3, Cat Combo và Talent Orb đang gắn).
  */
 data class UnitEffectProfile(
     val hasStrongAgainst: Boolean = false,
@@ -50,16 +55,19 @@ data class UnitEffectProfile(
     val hasBehemothSlayer: Boolean = false,
     val hasSageSlayer: Boolean = false,
     val hasColossusSlayer: Boolean = false,
+    val colossusAtkPct: Int = 160,         // Gốc/Talent = 160; nếu nhận từ Orb thì theo hạng D..S (105..160)
+    val colossusDefPct: Int = 70,          // Gốc/Talent = 70; nếu nhận từ Orb thì theo hạng D..S (95..70)
+    val colossusFromOrb: Boolean = false,
     val hasWitchKiller: Boolean = false,
     val hasEvaAngelKiller: Boolean = false,
-    val kaijinSlayerPct: Int = 0, // Từ Combo Cat Rangers (type 25: 2500 -> x2.5 DMG / x2.5 HP)
+    val kaijinSlayerPct: Int = 0,
     val hasBaseDestroyer: Boolean = false,
 
     val strengthenThresholdPct: Int = 0,
     val strengthenBoostPct: Int = 0,
     val critChancePct: Int = 0,
     val savageBlowChancePct: Int = 0,
-    val savageBlowBoostPct: Int = 0, // 200 -> x3, 500 -> x6 (Malevolent Jamiera / Silver Nyanko)
+    val savageBlowBoostPct: Int = 0,
     val waveChancePct: Int = 0,
     val waveLevel: Int = 0,
     val miniWaveChancePct: Int = 0,
@@ -69,6 +77,10 @@ data class UnitEffectProfile(
     val miniSurgeChancePct: Int = 0,
     val miniSurgeLevel: Int = 0,
     val explosionChancePct: Int = 0,
+
+    val berserkerOrbAtkPct: Int = 0,       // +3% .. +20% AP (sau 10 kill)
+    val defenseUpOrbReducePct: Int = 0,    // -4% .. -20% sát thương nhận (đúng hệ Orb)
+    val attackUpOrbPct: Int = 0,           // +100% .. +500% IS cộng thẳng bước cuối
     val defaultUseFruitTreasure: Boolean = true
 ) {
     val availableEffects: List<EffectKind>
@@ -95,6 +107,10 @@ data class UnitEffectProfile(
             if (surgeChancePct > 0 && surgeLevel > 0) add(EffectKind.SURGE)
             if (miniSurgeChancePct > 0 && miniSurgeLevel > 0) add(EffectKind.MINI_SURGE)
             if (explosionChancePct > 0) add(EffectKind.EXPLOSION)
+
+            if (berserkerOrbAtkPct > 0) add(EffectKind.BERSERKER_ORB)
+            if (defenseUpOrbReducePct > 0) add(EffectKind.DEFENSE_UP_ORB)
+            if (attackUpOrbPct > 0) add(EffectKind.ATTACK_UP_ORB)
         }
 
     val hasTraitDependentEffect: Boolean
@@ -106,16 +122,16 @@ data class UnitEffectProfile(
  */
 data class EffectToggleState(
     val enabledEffects: Set<EffectKind> = emptySet(),
-    val useFruitTreasure: Boolean = true, // true = có Treasure; false = Aku / Relic / Traitless
-    val witchComboActive: Boolean = false, // Combo "My Very Best Friend" (x25 DMG / x50 HP)
-    val evaComboActive: Boolean = false,   // Combo "You Will Find Happiness" (x25 DMG / x25 HP)
+    val useFruitTreasure: Boolean = true,
+    val witchComboActive: Boolean = false,
+    val evaComboActive: Boolean = false,
     val explosionMode: ExplosionMode = ExplosionMode.CENTER_ONLY
 )
 
 data class EffectiveHitResult(
     val baseDamage: Int,
-    val maxDamage: Long,     // Sát thương tối đa khi mọi hiệu ứng đang bật đều nổ
-    val averageDamage: Long, // Sát thương trung bình có tính tỉ lệ % kích hoạt
+    val maxDamage: Long,
+    val averageDamage: Long,
     val hitFrame: Int,
     val canProc: Boolean
 )
@@ -141,14 +157,30 @@ object EffectCalculator {
     private val FRUIT_TREASURE_TRAITS = setOf("Red", "Floating", "Black", "Metal", "Angel", "Alien", "Zombie")
 
     /**
+     * Kiểm tra unit có sở hữu 3 Effect chính (gốc + Talent ở Form >= 3) để lọc Effect Orb hợp lệ.
+     */
+    fun detectCoreEffectFlags(unit: CatForm, ctx: CatStatContext): Triple<Boolean, Boolean, Boolean> {
+        val native = parseAbilityMap(unit.rawAbilities)
+        val talentsActive = unit.formIndex >= 2
+        val talentsById = if (talentsActive) unit.talents.associateBy { it.id } else emptyMap()
+        fun hasTal(id: Int): Boolean = talentsById.containsKey(id) && (ctx.talentLevels[id] ?: 0) > 0
+
+        val hasStrong = native.containsKey(25) || hasTal(5)
+        val hasMassive = native.containsKey(28) || hasTal(7)
+        val hasResist = native.containsKey(26) || hasTal(6)
+        return Triple(hasStrong, hasMassive, hasResist)
+    }
+
+    /**
      * Trích xuất toàn bộ hồ sơ Effect/Ability cho phe Cat
-     * (gộp chỉ số gốc + Talent đang bật ở Form >= 3 + Cat Combo đang bật).
+     * (gộp chỉ số gốc + Talent đang bật ở Form >= 3 + Cat Combo + Talent Orb).
      */
     fun extractCatProfile(
         unit: CatForm,
         ctx: CatStatContext,
         computed: ComputedCatStats,
-        combo: ComboAggregate = ComboAggregate()
+        combo: ComboAggregate = ComboAggregate(),
+        orb: OrbAggregate = OrbAggregate()
     ): UnitEffectProfile {
         val native = parseAbilityMap(unit.rawAbilities)
         val talentsActive = unit.formIndex >= 2
@@ -166,12 +198,16 @@ object EffectCalculator {
 
         val hasBehemoth = native.containsKey(18) || hasTal(64)
         val hasSage = native.containsKey(42) || hasTal(66)
-        val hasColossus = native.containsKey(17) || hasTal(63)
+        val hasNativeColossus = native.containsKey(17) || hasTal(63)
+        val hasColossus = hasNativeColossus || orb.hasColossusOrb
+        val colossusAtk = if (hasNativeColossus) 160 else orb.colossusAtkPct
+        val colossusDef = if (hasNativeColossus) 70 else orb.colossusDefPct
+
         val hasWitch = native.containsKey(19)
         val hasEva = native.containsKey(20)
         val hasBaseDest = native.containsKey(3)
 
-        // Mục 7 stats.pdf: Combo Critical Rate Up (type 24) chỉ cộng khi unit đã có sẵn Crit > 0
+        // Quy tắc stats.pdf: Combo Critical Rate Up (type 24) chỉ cộng khi unit đã có sẵn Crit > 0
         val baseCritChance = (native[4]?.at(0) ?: 0) + talParam(13, 0)
         val critChance = if (baseCritChance > 0) {
             (baseCritChance + combo.criticalRateUpPct).coerceIn(0, 100)
@@ -202,6 +238,8 @@ object EffectCalculator {
         val nativeExplosion = native[45]
         val explosionChance = ((nativeExplosion?.at(0) ?: 0) + talParam(67, 0)).coerceIn(0, 100)
 
+        val totalAttackUpOrbPct = if (unit.formIndex >= 2) ctx.attackUpOrbPct + orb.attackUpPct else 0
+
         val effectiveTraits = computed.effectiveTraits
         val useTreasureDefault = effectiveTraits.isEmpty() || effectiveTraits.any { it in FRUIT_TREASURE_TRAITS }
 
@@ -214,6 +252,9 @@ object EffectCalculator {
             hasBehemothSlayer = hasBehemoth,
             hasSageSlayer = hasSage,
             hasColossusSlayer = hasColossus,
+            colossusAtkPct = if (hasColossus) colossusAtk else 160,
+            colossusDefPct = if (hasColossus) colossusDef else 70,
+            colossusFromOrb = !hasNativeColossus && orb.hasColossusOrb,
             hasWitchKiller = hasWitch,
             hasEvaAngelKiller = hasEva,
             kaijinSlayerPct = combo.kaijinSlayerPct,
@@ -232,6 +273,9 @@ object EffectCalculator {
             miniSurgeChancePct = miniSurgeChance,
             miniSurgeLevel = miniSurgeLevel,
             explosionChancePct = explosionChance,
+            berserkerOrbAtkPct = if (unit.formIndex >= 2) orb.berserkerAtkPct else 0,
+            defenseUpOrbReducePct = if (unit.formIndex >= 2) orb.defenseUpReducePct else 0,
+            attackUpOrbPct = totalAttackUpOrbPct,
             defaultUseFruitTreasure = useTreasureDefault
         )
     }
@@ -270,35 +314,54 @@ object EffectCalculator {
     }
 
     /**
-     * Hệ số Strong / Massive / Resistant theo đúng công thức mục 11 & 12 stats.pdf:
-     * - Tấn công: nhân thêm (100 + combo) / 100
-     * - Phòng thủ: sát thương nhận nhân thêm (100 - combo) / 100 -> Effective HP chia cho (100 - combo) / 100
+     * Hệ số Strong / Massive / Resistant theo stats.pdf mục 11 & 12 kết hợp đầy đủ Fruit Treasure,
+     * Cat Combo và Effect Orb (Strong Effect Up / Massive Damage Up / Tough Effect Up).
      */
-    fun strongDamageMultiplier(useFruitTreasure: Boolean, combo: ComboAggregate): Double {
+    fun strongDamageMultiplier(
+        useFruitTreasure: Boolean,
+        combo: ComboAggregate = ComboAggregate(),
+        orb: OrbAggregate = OrbAggregate()
+    ): Double {
         val base = if (useFruitTreasure) 1.8 else 1.5
-        return base * (100.0 + combo.strongEffectUpPct) / 100.0
+        val withOrb = base + orb.strongAtkAddThousandths / 1000.0
+        return withOrb * (100.0 + combo.strongEffectUpPct) / 100.0
     }
 
-    fun strongHpMultiplier(useFruitTreasure: Boolean, combo: ComboAggregate): Double {
+    fun strongHpMultiplier(
+        useFruitTreasure: Boolean,
+        combo: ComboAggregate = ComboAggregate(),
+        orb: OrbAggregate = OrbAggregate()
+    ): Double {
         val baseHp = if (useFruitTreasure) 2.5 else 2.0
-        val factor = (100.0 - combo.strongEffectUpPct.coerceIn(0, 99)) / 100.0
-        return baseHp / factor
+        val comboFactor = (100.0 - combo.strongEffectUpPct.coerceIn(0, 99)) / 100.0
+        val orbFactor = (100.0 - orb.strongDefReducePct.coerceIn(0, 99)) / 100.0
+        return baseHp / comboFactor / orbFactor
     }
 
-    fun massiveDamageMultiplier(useFruitTreasure: Boolean, combo: ComboAggregate): Double {
+    fun massiveDamageMultiplier(
+        useFruitTreasure: Boolean,
+        combo: ComboAggregate = ComboAggregate(),
+        orb: OrbAggregate = OrbAggregate()
+    ): Double {
         val base = if (useFruitTreasure) 4.0 else 3.0
-        return base * (100.0 + combo.massiveEffectUpPct) / 100.0
+        val withOrb = base + orb.massiveAtkAddThousandths / 1000.0
+        return withOrb * (100.0 + combo.massiveEffectUpPct) / 100.0
     }
 
-    fun resistantHpMultiplier(useFruitTreasure: Boolean, combo: ComboAggregate): Double {
+    fun resistantHpMultiplier(
+        useFruitTreasure: Boolean,
+        combo: ComboAggregate = ComboAggregate(),
+        orb: OrbAggregate = OrbAggregate()
+    ): Double {
         val baseHp = if (useFruitTreasure) 5.0 else 4.0
-        val factor = (100.0 - combo.resistantEffectUpPct.coerceIn(0, 99)) / 100.0
-        return baseHp / factor
+        val comboFactor = (100.0 - combo.resistantEffectUpPct.coerceIn(0, 99)) / 100.0
+        val orbFactor = (100.0 - orb.toughDefReducePct.coerceIn(0, 99)) / 100.0
+        return baseHp / comboFactor / orbFactor
     }
 
     /**
      * Tính toàn bộ HP thực chiến, Damage/DPS tối đa khi nổ và Damage/DPS trung bình theo %.
-     * Áp dụng đầy đủ hệ số từ Cat Combo (Strong/Massive/Resistant Up, Witch/EVA Killer Up, Kaijin Slayer...).
+     * Áp dụng đầy đủ Cat Combo + Effect Orb + Ability Orb + Trait Stat Orb.
      */
     fun computeEffectiveStats(
         baseHp: Int,
@@ -307,7 +370,8 @@ object EffectCalculator {
         profile: UnitEffectProfile,
         toggle: EffectToggleState,
         includeAttackOrbBonus: Boolean = false,
-        combo: ComboAggregate = ComboAggregate()
+        combo: ComboAggregate = ComboAggregate(),
+        orb: OrbAggregate = OrbAggregate()
     ): EffectiveStatResult {
         val enabled = toggle.enabledEffects
         fun isOn(kind: EffectKind): Boolean = kind in enabled
@@ -315,10 +379,10 @@ object EffectCalculator {
         // 1. Hệ số HP thực chiến
         var hpMult = 1.0
         if (profile.hasStrongAgainst && isOn(EffectKind.STRONG_AGAINST)) {
-            hpMult *= strongHpMultiplier(toggle.useFruitTreasure, combo)
+            hpMult *= strongHpMultiplier(toggle.useFruitTreasure, combo, orb)
         }
         if (profile.hasResistant && isOn(EffectKind.RESISTANT)) {
-            hpMult *= resistantHpMultiplier(toggle.useFruitTreasure, combo)
+            hpMult *= resistantHpMultiplier(toggle.useFruitTreasure, combo, orb)
         }
         if (profile.hasInsanelyTough && isOn(EffectKind.INSANELY_TOUGH)) {
             hpMult *= if (toggle.useFruitTreasure) 7.0 else 6.0
@@ -330,7 +394,8 @@ object EffectCalculator {
             hpMult *= 2.0
         }
         if (profile.hasColossusSlayer && isOn(EffectKind.COLOSSUS_SLAYER)) {
-            hpMult /= 0.7
+            val defRatio = (profile.colossusDefPct.coerceIn(1, 100)) / 100.0
+            hpMult /= defRatio
         }
         if (profile.hasWitchKiller && isOn(EffectKind.WITCH_KILLER)) {
             val bonusPct = maxOf(combo.witchKillerEffectUpPct, if (toggle.witchComboActive) 400 else 0)
@@ -347,6 +412,10 @@ object EffectCalculator {
             else (100.0 + profile.kaijinSlayerPct) / 100.0
             hpMult *= mult
         }
+        if (profile.defenseUpOrbReducePct > 0 && isOn(EffectKind.DEFENSE_UP_ORB)) {
+            val takenRatio = (100.0 - profile.defenseUpOrbReducePct.coerceIn(0, 99)) / 100.0
+            hpMult /= takenRatio
+        }
 
         val effectiveHp = (baseHp.toDouble() * hpMult).roundToLong()
 
@@ -355,11 +424,14 @@ object EffectCalculator {
         if (profile.strengthenBoostPct > 0 && profile.strengthenThresholdPct > 0 && isOn(EffectKind.STRENGTHEN)) {
             staticDmgMult *= (100.0 + profile.strengthenBoostPct) / 100.0
         }
+        if (profile.berserkerOrbAtkPct > 0 && isOn(EffectKind.BERSERKER_ORB)) {
+            staticDmgMult *= (100.0 + profile.berserkerOrbAtkPct) / 100.0
+        }
         if (profile.hasStrongAgainst && isOn(EffectKind.STRONG_AGAINST)) {
-            staticDmgMult *= strongDamageMultiplier(toggle.useFruitTreasure, combo)
+            staticDmgMult *= strongDamageMultiplier(toggle.useFruitTreasure, combo, orb)
         }
         if (profile.hasMassiveDamage && isOn(EffectKind.MASSIVE_DAMAGE)) {
-            staticDmgMult *= massiveDamageMultiplier(toggle.useFruitTreasure, combo)
+            staticDmgMult *= massiveDamageMultiplier(toggle.useFruitTreasure, combo, orb)
         }
         if (profile.hasInsaneDamage && isOn(EffectKind.INSANE_DAMAGE)) {
             staticDmgMult *= if (toggle.useFruitTreasure) 6.0 else 5.0
@@ -371,7 +443,7 @@ object EffectCalculator {
             staticDmgMult *= 1.2
         }
         if (profile.hasColossusSlayer && isOn(EffectKind.COLOSSUS_SLAYER)) {
-            staticDmgMult *= 1.6
+            staticDmgMult *= profile.colossusAtkPct / 100.0
         }
         if (profile.hasWitchKiller && isOn(EffectKind.WITCH_KILLER)) {
             val bonusPct = maxOf(combo.witchKillerEffectUpPct, if (toggle.witchComboActive) 400 else 0)
@@ -453,9 +525,12 @@ object EffectCalculator {
         val extraMultMax = 1.0 + extraBonusMax
         val extraMultAvg = 1.0 + extraBonusAvg
 
+        // Attack Up Orb: cộng thẳng ở bước cuối d16, không nhân chung với các ability tấn công
+        val applyAttackOrb = includeAttackOrbBonus || (profile.attackUpOrbPct > 0 && isOn(EffectKind.ATTACK_UP_ORB))
+
         // 5. Áp lên từng Hit riêng biệt
         val computedHits = hits.map { hit ->
-            val orbAdd = if (includeAttackOrbBonus) (hit.damageWithOrb - hit.damage).coerceAtLeast(0).toDouble() else 0.0
+            val orbAdd = if (applyAttackOrb) (hit.damageWithOrb - hit.damage).coerceAtLeast(0).toDouble() else 0.0
             val baseVal = hit.damage.toDouble()
             val maxHit = if (hit.canProc) {
                 ((baseVal * staticDmgMult * procAmpMax + orbAdd) * extraMultMax).roundToLong()
@@ -509,22 +584,23 @@ object EffectCalculator {
         kind: EffectKind,
         profile: UnitEffectProfile,
         toggle: EffectToggleState,
-        combo: ComboAggregate = ComboAggregate()
+        combo: ComboAggregate = ComboAggregate(),
+        orb: OrbAggregate = OrbAggregate()
     ): String = when (kind) {
         EffectKind.STRONG_AGAINST -> {
-            val dmgStr = fmtDec(strongDamageMultiplier(toggle.useFruitTreasure, combo))
-            val hpStr = fmtDec(strongHpMultiplier(toggle.useFruitTreasure, combo))
+            val dmgStr = fmtDec(strongDamageMultiplier(toggle.useFruitTreasure, combo, orb))
+            val hpStr = fmtDec(strongHpMultiplier(toggle.useFruitTreasure, combo, orb))
             "Strong Against (x$dmgStr DMG / x$hpStr HP)"
         }
         EffectKind.MASSIVE_DAMAGE -> {
-            val dmgStr = fmtDec(massiveDamageMultiplier(toggle.useFruitTreasure, combo))
+            val dmgStr = fmtDec(massiveDamageMultiplier(toggle.useFruitTreasure, combo, orb))
             "Massive Damage (x$dmgStr DMG)"
         }
         EffectKind.INSANE_DAMAGE ->
             if (toggle.useFruitTreasure) "Insane Damage (x6 DMG)"
             else "Insane Damage (x5 DMG)"
         EffectKind.RESISTANT -> {
-            val hpStr = fmtDec(resistantHpMultiplier(toggle.useFruitTreasure, combo))
+            val hpStr = fmtDec(resistantHpMultiplier(toggle.useFruitTreasure, combo, orb))
             "Resistant (x$hpStr HP)"
         }
         EffectKind.INSANELY_TOUGH ->
@@ -532,7 +608,12 @@ object EffectCalculator {
             else "Insanely Tough (x6 HP)"
         EffectKind.BEHEMOTH_SLAYER -> "Behemoth Slayer (x2.5 DMG / HP÷0.6)"
         EffectKind.SAGE_SLAYER -> "Sage Slayer (x1.2 DMG / x2 HP)"
-        EffectKind.COLOSSUS_SLAYER -> "Colossus Slayer (x1.6 DMG / HP÷0.7)"
+        EffectKind.COLOSSUS_SLAYER -> {
+            val atkStr = fmtDec(profile.colossusAtkPct / 100.0)
+            val defStr = fmtDec(profile.colossusDefPct / 100.0)
+            val tag = if (profile.colossusFromOrb) " (Orb)" else ""
+            "Colossus Slayer$tag (x$atkStr DMG / HP÷$defStr)"
+        }
         EffectKind.WITCH_KILLER -> {
             val active = combo.witchKillerEffectUpPct >= 400 || toggle.witchComboActive
             if (active) "Witch Killer + Combo (x25 DMG / x50 HP)"
@@ -571,6 +652,12 @@ object EffectCalculator {
             val multStr = if (toggle.explosionMode == ExplosionMode.CENTER_ONLY) "x2" else "x3.1"
             "Explosion ${profile.explosionChancePct}% ($multStr)"
         }
+        EffectKind.BERSERKER_ORB ->
+            "Berserker Orb (+${profile.berserkerOrbAtkPct}% AP sau 10 kill)"
+        EffectKind.DEFENSE_UP_ORB ->
+            "Defense Up Orb (-${profile.defenseUpOrbReducePct}% dmg nhận đúng hệ)"
+        EffectKind.ATTACK_UP_ORB ->
+            "Attack Up Orb (+${profile.attackUpOrbPct / 100}x IS cộng thẳng)"
     }
 
     private fun fmtDec(value: Double): String =
