@@ -8,6 +8,11 @@ on:
         required: true
         default: "en"
         type: string
+      game_version:
+        description: "Phiên bản cụ thể (bỏ trống để tự lấy bản mới nhất từ v2, vd: 13.6.0)"
+        required: false
+        default: ""
+        type: string
       cat_ids:
         description: "Danh sách ID Cat cần trích xuất (vd: 0,1 hoặc all)"
         required: true
@@ -24,6 +29,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Install system tools (apktool)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apktool
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -36,6 +46,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           CC_STR: ${{ inputs.country_code }}
+          GAME_VERSION: ${{ inputs.game_version }}
           CAT_IDS: ${{ inputs.cat_ids }}
           ENEMY_IDS: ${{ inputs.enemy_ids }}
         run: |
@@ -67,107 +78,58 @@ jobs:
           GamePacks = find_symbol("GamePacks")
           GameVersion = find_symbol("GameVersion")
 
-          print("tbcml path:", getattr(tbcml, "__file__", "unknown"))
-          print("Resolved:", {
-              "CountryCode": CountryCode,
-              "Apk": Apk,
-              "GamePacks": GamePacks,
-              "GameVersion": GameVersion,
-          })
-
-          if not CountryCode or not Apk or not GamePacks:
-              print("tbcml dir:", [x for x in dir(tbcml) if not x.startswith("_")])
-              if hasattr(tbcml, "core"):
-                  print("tbcml.core dir:", [x for x in dir(tbcml.core) if not x.startswith("_")])
-              raise SystemExit("Khong tim thay du lop CountryCode/Apk/GamePacks trong tbcml.")
-
           cc_str = os.environ.get("CC_STR", "en").lower()
-          if hasattr(CountryCode, "from_code"):
-              cc = CountryCode.from_code(cc_str)
-          elif hasattr(CountryCode, cc_str.upper()):
-              cc = getattr(CountryCode, cc_str.upper())
+          cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
+          gv_input = os.environ.get("GAME_VERSION", "").strip()
+
+          if gv_input:
+              gv = GameVersion.from_string(gv_input)
+              print(f"Using manual GameVersion: {gv.to_string()} ({cc})")
           else:
-              cc = CountryCode(cc_str)
+              print(f"Fetching latest version via v2 (skipping broken v1 scraper) for {cc}...")
+              try:
+                  gv = Apk.get_latest_version_v2(cc)
+              except Exception as e:
+                  print(f"get_latest_version_v2 failed: {e}")
+                  print("--- get_latest_version_v2 source ---")
+                  print(inspect.getsource(Apk.get_latest_version_v2))
+                  raise
+              if gv is None:
+                  all_v2 = Apk.get_all_versions_v2(cc)
+                  print("get_all_versions_v2 returned:", all_v2)
+                  if not all_v2:
+                      raise SystemExit("v2 khong tra ve phien ban nao. Hay thu doi country_code sang jp hoac nhap game_version thu cong.")
+                  gv = all_v2[-1]
+              print(f"Latest v2 GameVersion: {gv.to_string()}")
 
-          PKG_MAP = {
-              "en": "jp.co.ponos.battlecatsen",
-              "jp": "jp.co.ponos.battlecats",
-              "tw": "jp.co.ponos.battlecatstw",
-              "kr": "jp.co.ponos.battlecatskr",
-          }
-          pkg_name = PKG_MAP.get(cc_str, "jp.co.ponos.battlecatsen")
-          print(f"CountryCode={cc!r}, pkg_name={pkg_name}")
+          apk = Apk(gv, cc)
+          print("Downloading APK via v2...")
+          ok = apk.download_v2(force=False)
+          print(f"download_v2 returned: {ok}")
+          if not ok:
+              print("Trying fallback apk.download()...")
+              ok = apk.download(force=False)
+              print(f"download returned: {ok}")
+          if not ok:
+              raise SystemExit("Khong tai duoc file APK tu nguon tbcml.")
 
-          def dump_api():
-              for label, cls in (("Apk", Apk), ("GamePacks", GamePacks), ("GameVersion", GameVersion)):
-                  if cls is None:
-                      continue
-                  print(f"--- {label} ---")
-                  for m in dir(cls):
-                      if m.startswith("_") and m != "__init__":
-                          continue
-                      attr = getattr(cls, m, None)
-                      if callable(attr):
-                          try:
-                              print(f"  {m}{inspect.signature(attr)}")
-                          except Exception:
-                              print(f"  {m}(...)")
+          print("Extracting APK (decode_resources=False)...")
+          apk.extract(decode_resources=False, force=False)
 
-          apk = None
+          print("Downloading server files...")
           try:
-              if hasattr(Apk, "from_pkg_name"):
-                  sig = inspect.signature(Apk.from_pkg_name)
-                  params = sig.parameters
-                  kwargs = {}
-                  if "pkg_name" in params:
-                      kwargs["pkg_name"] = pkg_name
-                  if "cc" in params:
-                      kwargs["cc"] = cc
-                  elif "country_code" in params:
-                      kwargs["country_code"] = cc
-                  apk = Apk.from_pkg_name(**kwargs)
-              elif hasattr(Apk, "get_latest_version"):
-                  ver = Apk.get_latest_version(cc)
-                  apk = Apk(ver, cc)
-              elif GameVersion is not None and hasattr(GameVersion, "get_latest_version"):
-                  ver = GameVersion.get_latest_version(cc)
-                  apk = Apk(ver, cc)
+              apk.download_server_files(copy=True)
           except Exception as e:
-              print(f"Init Apk failed: {e}")
-              dump_api()
-              raise
+              print(f"Warning: download_server_files failed ({e}), continuing with base APK packs...")
 
-          if apk is None:
-              dump_api()
-              raise SystemExit("Khong khoi tao duoc doi tuong Apk tu ban tbcml hien tai.")
-
-          def safe_call(obj, method_name, *args, **kwargs):
-              fn = getattr(obj, method_name, None)
-              if fn is None:
-                  return False
-              sig = inspect.signature(fn)
-              valid_kw = {k: v for k, v in kwargs.items() if k in sig.parameters}
-              fn(*args, **valid_kw)
-              return True
-
-          try:
-              if not safe_call(apk, "download"):
-                  safe_call(apk, "download_apk")
-              if not safe_call(apk, "extract_pack_files"):
-                  safe_call(apk, "extract")
-              safe_call(apk, "download_server_files", display=False)
-
-              if hasattr(GamePacks, "from_apk"):
-                  game_packs = GamePacks.from_apk(apk)
-              elif hasattr(apk, "get_game_packs"):
-                  game_packs = apk.get_game_packs()
-              else:
-                  dump_api()
-                  raise SystemExit("Khong tim thay ham tao GamePacks tu Apk.")
-          except Exception as e:
-              print(f"Download/extract failed: {e}")
-              dump_api()
-              raise
+          print("Loading GamePacks...")
+          if hasattr(GamePacks, "from_apk"):
+              game_packs = GamePacks.from_apk(apk)
+          elif hasattr(GamePacks, "from_pkg"):
+              game_packs = GamePacks.from_pkg(apk)
+          else:
+              print("GamePacks methods:", [m for m in dir(GamePacks) if not m.startswith("_")])
+              raise SystemExit("Khong tim thay ham tao GamePacks tu Apk.")
 
           cat_filter = os.environ.get("CAT_IDS", "0,1").strip().lower()
           enemy_filter = os.environ.get("ENEMY_IDS", "0").strip().lower()
