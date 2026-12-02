@@ -11,6 +11,29 @@ data class AttackHit(
     val ldWidth: Int? = null
 )
 
+/**
+ * Định nghĩa 1 Talent / Ultra Talent đọc trực tiếp từ cột `talents` của cat.tsv.
+ * Công thức nội suy chuẩn stats.pdf mục 1: nhân 32-bit wrapping, chia nguyên 64-bit.
+ */
+@Serializable
+data class CatTalent(
+    val id: Int,
+    val maxLevel: Int,         // 1 nếu là talent mở khóa 1 cấp (raw 0 hoặc 1), hoặc 5/10
+    val mins: List<Int>,       // [min0, min1, min2, min3]
+    val maxs: List<Int>,       // [max0, max1, max2, max3]
+    val isUltra: Boolean = false
+) {
+    fun evalParam(level: Int, paramIndex: Int): Int {
+        if (level <= 0) return 0
+        val clamped = level.coerceIn(1, maxLevel)
+        val minVal = mins.getOrElse(paramIndex) { 0 }
+        val maxVal = maxs.getOrElse(paramIndex) { minVal }
+        if (maxLevel <= 1) return minVal
+        val prod = (clamped - 1) * (maxVal - minVal) // 32-bit wrapping multiply
+        return minVal + (prod.toLong() / (maxLevel - 1).toLong()).toInt() // 64-bit integer divide
+    }
+}
+
 @Serializable
 data class CatForm(
     val id: Int,
@@ -37,7 +60,8 @@ data class CatForm(
     val immunityMask: Int = 0,
     val rawAbilities: String = "",
     val traits: List<String> = emptyList(),
-    val abilities: List<String> = emptyList()
+    val abilities: List<String> = emptyList(),
+    val talents: List<CatTalent> = emptyList()
 ) {
     val isAreaAttack: Boolean get() = (attackTypeMask and 2) != 0
     val isLongDistance: Boolean get() = (attackTypeMask and 4) != 0
@@ -103,6 +127,8 @@ data class CatStatContext(
     val comboSpeedUpPct: Int = 0,
     val comboResearchUpPct: Int = 0,
     val comboCostDownPcts: List<Int> = emptyList(),
+    val talentLevels: Map<Int, Int> = emptyMap(), // Map<talentId, level> cho unit hiện tại
+    // Ghi đè thủ công (nếu muốn test không cần bảng talent)
     val talHealthBuffPct: Int = 0,
     val talHealthBuffPlusPct: Int = 0,
     val talAttackBuffPct: Int = 0,
@@ -132,10 +158,17 @@ data class ComputedCatStats(
     val totalDamageWithOrb: Int,
     val dps: Int,
     val speed: Int,
+    val knockbacks: Int,
     val deployCost: Int,
     val rechargeFrames: Int,
     val effectiveTbaFrames: Int,
-    val attackCycleFrames: Int
+    val attackCycleFrames: Int,
+    val strengthenThresholdPct: Int = 0,
+    val strengthenBoostPct: Int = 0,
+    val strengthenedTotalDamage: Int = 0,
+    val strengthenedDps: Int = 0,
+    val effectiveTraits: List<String> = emptyList(),
+    val activeTalentEffects: List<String> = emptyList()
 )
 
 data class ComputedEnemyStats(
