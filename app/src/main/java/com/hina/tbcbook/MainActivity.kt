@@ -175,6 +175,56 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
     val safeFormIdx = if (activeGroup != null) {
         selectedFormIdx.coerceIn(0, activeGroup.forms.lastIndex)
     } else 0
+    val cat = activeGroup?.forms?.getOrNull(safeFormIdx)
+
+    val currentTalents = if (cat != null) talentLevelsByCat[cat.id] ?: emptyMap() else emptyMap()
+    val stats = if (cat != null) {
+        val ctx = CatStatContext(
+            level = level,
+            treasureHpPct = if (fullEocTreasure) 150 else 0,
+            treasureAtkPct = if (fullEocTreasure) 150 else 0,
+            chapterCostTier = chapterTier,
+            talentLevels = currentTalents,
+            attackUpOrbPct = orbRankIdx * 100
+        )
+        StatCalculator.computeCat(cat, ctx)
+    } else null
+
+    val effectProfile = if (cat != null && stats != null) {
+        val ctx = CatStatContext(
+            level = level,
+            treasureHpPct = if (fullEocTreasure) 150 else 0,
+            treasureAtkPct = if (fullEocTreasure) 150 else 0,
+            chapterCostTier = chapterTier,
+            talentLevels = currentTalents,
+            attackUpOrbPct = orbRankIdx * 100
+        )
+        EffectCalculator.extractCatProfile(cat, ctx, stats)
+    } else null
+
+    // Đặt remember bên ngoài LazyColumn (trong scope @Composable của CatViewerScreen)
+    var effectToggle by remember(cat?.id, cat?.formIndex) {
+        mutableStateOf(
+            EffectToggleState(
+                enabledEffects = emptySet(),
+                useFruitTreasure = effectProfile?.defaultUseFruitTreasure ?: true
+            )
+        )
+    }
+
+    val effectiveStats = if (cat != null && stats != null && effectProfile != null) {
+        EffectCalculator.computeEffectiveStats(
+            baseHp = stats.hp,
+            hits = stats.hits,
+            attackCycleFrames = stats.attackCycleFrames,
+            profile = effectProfile,
+            toggle = effectToggle,
+            includeAttackOrbBonus = cat.formIndex >= 2 && orbRankIdx > 0
+        )
+    } else null
+
+    val anyEffectActive = effectProfile != null &&
+        effectToggle.enabledEffects.any { it in effectProfile.availableEffects }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -209,7 +259,7 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
             }
         }
 
-        if (activeGroup == null) {
+        if (activeGroup == null || cat == null || stats == null || effectProfile == null || effectiveStats == null) {
             item { Text("Không tìm thấy Cat nào phù hợp.") }
             return@LazyColumn
         }
@@ -235,40 +285,6 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
                 }
             }
         }
-
-        val cat = activeGroup.forms[safeFormIdx]
-        val currentTalents = talentLevelsByCat[cat.id] ?: emptyMap()
-        val ctx = CatStatContext(
-            level = level,
-            treasureHpPct = if (fullEocTreasure) 150 else 0,
-            treasureAtkPct = if (fullEocTreasure) 150 else 0,
-            chapterCostTier = chapterTier,
-            talentLevels = currentTalents,
-            attackUpOrbPct = orbRankIdx * 100
-        )
-        val stats = StatCalculator.computeCat(cat, ctx)
-        val effectProfile = EffectCalculator.extractCatProfile(cat, ctx, stats)
-
-        // Reset trạng thái bật/tắt Effect khi đổi Cat hoặc đổi Form
-        var effectToggle by remember(cat.id, cat.formIndex) {
-            mutableStateOf(
-                EffectToggleState(
-                    enabledEffects = emptySet(),
-                    useFruitTreasure = effectProfile.defaultUseFruitTreasure
-                )
-            )
-        }
-
-        val effectiveStats = EffectCalculator.computeEffectiveStats(
-            baseHp = stats.hp,
-            hits = stats.hits,
-            attackCycleFrames = stats.attackCycleFrames,
-            profile = effectProfile,
-            toggle = effectToggle,
-            includeAttackOrbBonus = cat.formIndex >= 2 && orbRankIdx > 0
-        )
-
-        val anyEffectActive = effectToggle.enabledEffects.any { it in effectProfile.availableEffects }
 
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -513,7 +529,6 @@ private fun EffectSimulatorCard(
                 }
             }
 
-            // Tùy chọn Hệ có Fruit Treasure hay Aku / Relic / Traitless
             if (profile.hasTraitDependentEffect) {
                 Text(
                     "Loại hệ mục tiêu (áp cho Strong / Massive / Insane / Resist / Tough):",
@@ -559,7 +574,6 @@ private fun EffectSimulatorCard(
                     )
                 }
 
-                // Tùy chọn phụ cho Explosion: Tâm nổ (x2) vs Full 3 sóng (x3.1)
                 if (kind == EffectKind.EXPLOSION && isChecked) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
@@ -575,7 +589,6 @@ private fun EffectSimulatorCard(
                     }
                 }
 
-                // Tùy chọn phụ cho Combo Witch Killer (Madoka + Homura)
                 if (kind == EffectKind.WITCH_KILLER && isChecked) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
@@ -594,7 +607,6 @@ private fun EffectSimulatorCard(
                     }
                 }
 
-                // Tùy chọn phụ cho Combo EVA Angel Killer (Shinji + Kaworu)
                 if (kind == EffectKind.EVA_ANGEL_KILLER && isChecked) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
@@ -776,6 +788,26 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
     }
 
     val enemy = filtered.find { it.id == selectedEnemyId } ?: filtered.firstOrNull()
+    val stats = if (enemy != null) StatCalculator.computeEnemy(enemy, hpMag, atkMag) else null
+    val enemyProfile = if (enemy != null) EffectCalculator.extractEnemyProfile(enemy) else null
+
+    // Đặt remember bên ngoài LazyColumn (trong scope @Composable của EnemyViewerScreen)
+    var enemyToggle by remember(enemy?.id) {
+        mutableStateOf(EffectToggleState(enabledEffects = emptySet(), useFruitTreasure = false))
+    }
+
+    val enemyEffective = if (stats != null && enemyProfile != null) {
+        EffectCalculator.computeEffectiveStats(
+            baseHp = stats.hp,
+            hits = stats.hits,
+            attackCycleFrames = stats.attackCycleFrames,
+            profile = enemyProfile,
+            toggle = enemyToggle
+        )
+    } else null
+
+    val anyEffectActive = enemyProfile != null &&
+        enemyToggle.enabledEffects.any { it in enemyProfile.availableEffects }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -791,7 +823,7 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
             )
         }
 
-        if (enemy == null) {
+        if (enemy == null || stats == null || enemyProfile == null || enemyEffective == null) {
             item { Text("Không tìm thấy Enemy nào phù hợp.") }
             return@LazyColumn
         }
@@ -813,20 +845,6 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
                 }
             }
         }
-
-        val stats = StatCalculator.computeEnemy(enemy, hpMag, atkMag)
-        val enemyProfile = EffectCalculator.extractEnemyProfile(enemy)
-        var enemyToggle by remember(enemy.id) {
-            mutableStateOf(EffectToggleState(enabledEffects = emptySet(), useFruitTreasure = false))
-        }
-        val enemyEffective = EffectCalculator.computeEffectiveStats(
-            baseHp = stats.hp,
-            hits = stats.hits,
-            attackCycleFrames = stats.attackCycleFrames,
-            profile = enemyProfile,
-            toggle = enemyToggle
-        )
-        val anyEffectActive = enemyToggle.enabledEffects.any { it in enemyProfile.availableEffects }
 
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -869,7 +887,6 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
             }
         }
 
-        // Bảng bật/tắt Ability gây sát thương cho Enemy (Strengthen, Crit, Savage Blow x3/x6, Wave, Surge, Explosion...)
         if (enemyProfile.availableEffects.isNotEmpty()) {
             item {
                 EffectSimulatorCard(
