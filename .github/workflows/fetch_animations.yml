@@ -1,0 +1,108 @@
+name: Fetch Unit Animations (tbcml)
+
+on:
+  workflow_dispatch:
+    inputs:
+      country_code:
+        description: "Phiên bản game (en / jp / tw)"
+        required: true
+        default: "en"
+        type: string
+      cat_ids:
+        description: "Danh sách ID Cat cần trích xuất (vd: 0,1 hoặc all)"
+        required: true
+        default: "0,1"
+        type: string
+      enemy_ids:
+        description: "Danh sách ID Enemy cần trích xuất (vd: 0 hoặc all)"
+        required: true
+        default: "0"
+        type: string
+
+jobs:
+  extract-animations:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tbcml
+        run: python3 -m pip install -U tbcml
+
+      - name: Download & extract unit animations
+        env:
+          CC_STR: ${{ inputs.country_code }}
+          CAT_IDS: ${{ inputs.cat_ids }}
+          ENEMY_IDS: ${{ inputs.enemy_ids }}
+        run: |
+          python3 - << 'EOF'
+          import os
+          import re
+          import zipfile
+          import tbcml
+
+          cc_str = os.environ.get("CC_STR", "en").lower()
+          cc = tbcml.CountryCode.from_code(cc_str)
+          print(f"Fetching latest version for {cc_str}...")
+
+          apk = tbcml.Apk.from_pkg_name(cc=cc)
+          apk.download()
+          apk.extract_pack_files()
+          apk.download_server_files(display=False)
+
+          game_packs = tbcml.GamePacks.from_apk(apk)
+
+          cat_filter = os.environ.get("CAT_IDS", "0,1").strip().lower()
+          enemy_filter = os.environ.get("ENEMY_IDS", "0").strip().lower()
+
+          cat_id_set = None if cat_filter == "all" else {
+              int(x.strip()) for x in cat_filter.split(",") if x.strip().isdigit()
+          }
+          enemy_id_set = None if enemy_filter == "all" else {
+              int(x.strip()) for x in enemy_filter.split(",") if x.strip().isdigit()
+          }
+
+          os.makedirs("out_anim", exist_ok=True)
+          zip_path = "out_anim/anim_sample.zip"
+
+          # Regex nhận diện 4 loại tệp animation của Cat (000_f...) và Enemy (000_e...)
+          cat_re = re.compile(r"^(\d{3})_([fcsu])(\d{2})?\.(png|imgcut|mamodel|maanim)$")
+          enemy_re = re.compile(r"^(\d{3})_e(\d{2})?\.(png|imgcut|mamodel|maanim)$")
+
+          saved = []
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for pack in game_packs.packs.values():
+                  for fname in pack.get_file_names():
+                      mc = cat_re.match(fname)
+                      me = enemy_re.match(fname)
+                      folder = None
+                      if mc:
+                          uid = int(mc.group(1))
+                          if cat_id_set is None or uid in cat_id_set:
+                              folder = f"cats/{mc.group(1)}_{mc.group(2)}/{fname}"
+                      elif me:
+                          eid = int(me.group(1))
+                          if enemy_id_set is None or eid in enemy_id_set:
+                              folder = f"enemies/{me.group(1)}_e/{fname}"
+
+                      if folder:
+                          data = pack.get_file(fname)
+                          if data is not None:
+                              zf.writestr(folder, data.get_bytes())
+                              saved.append(folder)
+
+          size_kb = os.path.getsize(zip_path) / 1024
+          print(f"Extracted {len(saved)} files into {zip_path} ({size_kb:.1f} KB)")
+          for s in sorted(saved)[:40]:
+              print("  +", s)
+          EOF
+
+      - name: Upload animation sample artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-animations-sample
+          path: out_anim/anim_sample.zip
+          retention-days: 7
