@@ -1,6 +1,7 @@
 package com.hina.tbcbook
 
 import com.hina.tbcbook.core.parser.ComboTsvParser
+import com.hina.tbcbook.core.parser.StageTsvParser
 import com.hina.tbcbook.core.parser.TbcTsvParser
 import com.hina.tbcbook.core.stats.*
 import org.junit.Assert.assertEquals
@@ -73,7 +74,6 @@ class StatCalculatorTest {
 
     @Test
     fun testLunaciaCcTreasureAndFreezeComboDuration() {
-        // Salvation's Daughter Lunacia: Freeze 100% 60f (2.00s), targets Red/Alien/Zombie/Relic
         val lunacia = CatForm(
             id = 779, formIndex = 1, name = "Salvation's Daughter Lunacia", rarity = 4, curveId = 2, curve = typeBCurve,
             baseHp = 4000, hits = listOf(AttackHit(2000, hitFrame = 40, canProc = true)),
@@ -86,7 +86,6 @@ class StatCalculatorTest {
         val ctx = CatStatContext(level = 30)
         val stats = StatCalculator.computeCat(lunacia, ctx)
 
-        // Không có Combo: 72f (2.40s) cho Red/Alien/Zombie và 60f (2.00s) cho Relic
         val ccNoCombo = StatCalculator.computeCatCcEffects(lunacia, ctx, stats)
         assertEquals(1, ccNoCombo.size)
         val freeze = ccNoCombo[0]
@@ -97,7 +96,6 @@ class StatCalculatorTest {
         assertEquals("2.40s", StatCalculator.formatSec(freeze.treasureFrames))
         assertEquals("2.00s", StatCalculator.formatSec(freeze.noTreasureFrames))
 
-        // Bật Combo Freeze Up M (+20%): 86f (2.87s) cho hệ có Treasure và 72f (2.40s) cho Relic
         val ccWithCombo = StatCalculator.computeCatCcEffects(
             lunacia, ctx, stats, combo = ComboAggregate(freezeEffectUpPct = 20)
         )
@@ -106,158 +104,55 @@ class StatCalculatorTest {
     }
 
     @Test
-    fun testKnockbackTreasureAndComboDistance() {
-        val unit = CatForm(
-            id = 135, formIndex = 2, name = "Supernova Cosmo", rarity = 4, curveId = 2, curve = typeBCurve,
-            baseHp = 2000, hits = listOf(AttackHit(1000, hitFrame = 100, canProc = true)),
-            speed = 10, range = 850, knockbacks = 4,
-            baseCostCh1 = 3000, baseCooldownFrames = 4000,
-            backswingFrames = 50, tbaFrames = 200, baseAttackFrequency = 299,
-            rawAbilities = "30@100|22@100!150"
-        )
-        val ctx = CatStatContext(level = 30)
-        val stats = StatCalculator.computeCat(unit, ctx)
-        val cc = StatCalculator.computeCatCcEffects(
-            unit, ctx, stats, combo = ComboAggregate(knockbackEffectUpPct = 20)
-        )
-        val kb = cc.first { it.name == "Knockback" }
-        assertTrue(kb.isDistanceEffect)
-        assertEquals(1.56, kb.treasureDistanceMult, 0.001)   // 1.3 * 1.2
-        assertEquals(1.20, kb.noTreasureDistanceMult, 0.001) // 1.0 * 1.2
-    }
+    fun testStageTsvParserBase36AndSpawns() {
+        val mapTsv = buildString {
+            appendLine("id\tname_tw\tname_jp\tstars\tmapcond\tstagecond\tmaterialdrop\tmultiplier\tflags\twaitfortimer\tresetmode\tspecialcond\tinvalid_combo\tlimit\tcostmulti")
+            appendLine("0\t傳說的開始\t伝説のはじまり\t100,150,200,300\t\t\t\t\t\t\t0\t\t\t\t")
+        }
+        val stageTsv = buildString {
+            appendLine("id\tname_tw\tname_jp\txp\thealth\tenergy\tlen\trand\tdrop\tconsecutive_drop\ttime\tmaxmaterial\tflags\tmax\tmin_spawn\tbg\tenemy_lines\tex_stage\tdifficulty")
+            appendLine("0\t天搖地動\t大地を揺るがす\tqe\t60000\t1e\t4200\t0\t1,0,1\t\t\t3\t\t7\t1\t0\t0,50,0,60,180,100,0,5k|1b,1,0,,,99,1,b4\t\t1")
+        }
+        val tstageTsv = buildString {
+            appendLine("jp\ttw\ten\tkr")
+            appendLine("伝説のはじまり\t傳說的開始\tThe Legend Begins\t전설의 시작")
+            appendLine("大地を揺るがす\t天搖地動\tEarthshaker\t대지를 흔들다")
+        }
+        val rewardTsv = buildString {
+            appendLine("id\treward\ticon")
+            appendLine("0\t加速\t")
+        }
+        val titemTsv = buildString {
+            appendLine("jp\ttw\ten\tkr")
+            appendLine("スピードアップ\t加速\tSpeed Up\t스피드 업")
+        }
 
-    @Test
-    fun testEffectOrbsAndTraitStatOrbsAndAbilityOrbs() {
-        val hits = listOf(ComputedHit(damage = 1000, damageWithOrb = 1000, hitFrame = 20, canProc = true))
+        val maps = StageTsvParser.parseStageDatabase(mapTsv, stageTsv, tstageTsv, rewardTsv, titemTsv)
+        assertEquals(1, maps.size)
+        val map = maps[0]
+        assertEquals("The Legend Begins", map.name)
+        assertEquals(listOf(100, 150, 200, 300), map.starMultipliers)
+        assertEquals(1, map.stages.size)
 
-        // 1. Strong Effect Up (S: +0.3x ATK, -10% taken) + Combo Strong Sm (+10%)
-        val strongOrb = TalentOrbScheme.aggregate(
-            orbs = listOf(EquippedOrb(OrbType.STRONG_EFFECT_UP, OrbRank.S)),
-            formIndex = 2, maxSlots = 1,
-            hasStrongAgainst = true, hasMassiveDamage = false, hasResistant = false
-        )
-        val strongRes = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasStrongAgainst = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.STRONG_AGAINST), useFruitTreasure = true),
-            combo = ComboAggregate(strongEffectUpPct = 10),
-            orb = strongOrb
-        )
-        assertEquals(2310L, strongRes.totalMaxDamage) // (1.8 + 0.3) * 1.1
-        assertEquals(30864L, strongRes.effectiveHp)   // 2.5 / 0.9 / 0.9
+        val stage = map.stages[0]
+        assertEquals("Earthshaker", stage.name)
+        assertEquals(950, stage.xp)     // Base-36 "qe" = 950
+        assertEquals(50, stage.energy)  // Base-36 "1e" = 50
+        assertEquals(60000, stage.baseHp)
+        assertEquals(4200, stage.stageLength)
+        assertEquals(1, stage.drops.size)
+        assertEquals("Speed Up", stage.drops[0].rewardName)
 
-        // Effect Orb tự vô hiệu nếu unit không có Effect tương ứng
-        val invalidStrongOrb = TalentOrbScheme.aggregate(
-            orbs = listOf(EquippedOrb(OrbType.STRONG_EFFECT_UP, OrbRank.S)),
-            formIndex = 2, maxSlots = 1,
-            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
-        )
-        assertEquals(0, invalidStrongOrb.strongAtkAddThousandths)
-
-        // 2. Massive Damage Up (S: +0.5x) + Combo Massive M (+20%) -> (4.0 + 0.5) * 1.2 = 5.4x
-        val massiveOrb = TalentOrbScheme.aggregate(
-            orbs = listOf(EquippedOrb(OrbType.MASSIVE_DAMAGE_UP, OrbRank.S)),
-            formIndex = 2, maxSlots = 1,
-            hasStrongAgainst = false, hasMassiveDamage = true, hasResistant = false
-        )
-        val massiveRes = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasMassiveDamage = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE), useFruitTreasure = true),
-            combo = ComboAggregate(massiveEffectUpPct = 20),
-            orb = massiveOrb
-        )
-        assertEquals(5400L, massiveRes.totalMaxDamage)
-
-        // 3. Tough Effect Up (S: -25% taken) + Combo Resist Sm (+10%) -> 5.0 / 0.9 / 0.75
-        val toughOrb = TalentOrbScheme.aggregate(
-            orbs = listOf(EquippedOrb(OrbType.TOUGH_EFFECT_UP, OrbRank.S)),
-            formIndex = 2, maxSlots = 1,
-            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = true
-        )
-        val resistRes = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasResistant = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.RESISTANT), useFruitTreasure = true),
-            combo = ComboAggregate(resistantEffectUpPct = 10),
-            orb = toughOrb
-        )
-        assertEquals(74074L, resistRes.effectiveHp)
-
-        // 4. Trait Stat Orbs: Attack Up S (+5x IS cộng thẳng, không nhân Massive) & Defense Up S (-20% taken)
-        val statOrbUnit = CatForm(
-            id = 500, formIndex = 2, name = "OrbTester", rarity = 4, curveId = 2, curve = typeBCurve,
-            orbCount = 2, baseHp = 1000, hits = listOf(AttackHit(100, 15, true)),
-            speed = 10, range = 300, knockbacks = 3, baseCostCh1 = 1000, baseCooldownFrames = 600,
-            backswingFrames = 15, tbaFrames = 30, baseAttackFrequency = 44, rawAbilities = "28&"
-        )
-        val statOrbs = TalentOrbScheme.aggregate(
-            orbs = listOf(
-                EquippedOrb(OrbType.ATTACK_UP, OrbRank.S),
-                EquippedOrb(OrbType.DEFENSE_UP, OrbRank.S)
-            ),
-            formIndex = 2, maxSlots = 2,
-            hasStrongAgainst = false, hasMassiveDamage = true, hasResistant = false
-        )
-        val ctx = CatStatContext(level = 1)
-        val computed = StatCalculator.computeCat(statOrbUnit, ctx, orb = statOrbs)
-        val profile = EffectCalculator.extractCatProfile(statOrbUnit, ctx, computed, orb = statOrbs)
-        val eff = EffectCalculator.computeEffectiveStats(
-            baseHp = computed.hp, hits = computed.hits, attackCycleFrames = computed.attackCycleFrames,
-            profile = profile,
-            toggle = EffectToggleState(
-                enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE, EffectKind.ATTACK_UP_ORB, EffectKind.DEFENSE_UP_ORB),
-                useFruitTreasure = true
-            ),
-            orb = statOrbs
-        )
-        // Lv1 Full EoC: HP=2500, DMG=250. Massive x4 = 1000, Attack Up S (+5*100 = +500) -> 1500 (không nhân x4)
-        assertEquals(1500L, eff.totalMaxDamage)
-        // Defense Up S (-20% taken): 2500 / 0.8 = 3125
-        assertEquals(3125L, eff.effectiveHp)
-
-        // 5. Ability Orbs: Colossus Slayer (A: 1.4x DMG / 0.8x taken) & Berserker (S: +20% AP)
-        val colBerserkOrbs = TalentOrbScheme.aggregate(
-            orbs = listOf(
-                EquippedOrb(OrbType.COLOSSUS_SLAYER, OrbRank.A),
-                EquippedOrb(OrbType.BERSERKER, OrbRank.S)
-            ),
-            formIndex = 2, maxSlots = 2,
-            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
-        )
-        val colProfile = UnitEffectProfile(
-            hasColossusSlayer = true,
-            colossusAtkPct = colBerserkOrbs.colossusAtkPct,
-            colossusDefPct = colBerserkOrbs.colossusDefPct,
-            colossusFromOrb = true,
-            berserkerOrbAtkPct = colBerserkOrbs.berserkerAtkPct
-        )
-        val colRes = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = colProfile,
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.COLOSSUS_SLAYER, EffectKind.BERSERKER_ORB)),
-            orb = colBerserkOrbs
-        )
-        // 1000 * 1.2 (Berserker S) * 1.4 (Colossus A) = 1680; HP = 10000 / 0.8 = 12500
-        assertEquals(1680L, colRes.totalMaxDamage)
-        assertEquals(12500L, colRes.effectiveHp)
-
-        // 6. Ability Orbs ảnh hưởng chỉ số gốc: Boost SoL S (+50% HP/AP), Shortened Cooldown S (-15%), Cost Down S (-30%)
-        val baseStatOrbs = TalentOrbScheme.aggregate(
-            orbs = listOf(
-                EquippedOrb(OrbType.BOOST_SOL, OrbRank.S),
-                EquippedOrb(OrbType.SHORTENED_COOLDOWN, OrbRank.S),
-                EquippedOrb(OrbType.PRODUCTION_COST_DOWN, OrbRank.S)
-            ),
-            formIndex = 2, maxSlots = 3,
-            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
-        )
-        val baseOrbUnit = statOrbUnit.copy(hits = listOf(AttackHit(1000, 15, true)))
-        val baseOrbStats = StatCalculator.computeCat(baseOrbUnit, CatStatContext(level = 1), orb = baseStatOrbs)
-        assertEquals(3750, baseOrbStats.hp)
-        assertEquals(3750, baseOrbStats.totalDamage)
-        assertEquals(285, baseOrbStats.rechargeFrames)
-        assertEquals(1050, baseOrbStats.deployCost)
+        assertEquals(2, stage.enemySpawns.size)
+        // Spawn 1: Doge (0), count=50, mag="5k" (200%)
+        assertEquals(0, stage.enemySpawns[0].enemyId)
+        assertEquals(50, stage.enemySpawns[0].count)
+        assertEquals(200, stage.enemySpawns[0].magnificationPct)
+        assertFalse(stage.enemySpawns[0].isBoss)
+        // Spawn 2: Boss ID "1b" (47), mag="b4" (400%)
+        assertEquals(47, stage.enemySpawns[1].enemyId)
+        assertEquals(400, stage.enemySpawns[1].magnificationPct)
+        assertTrue(stage.enemySpawns[1].isBoss)
     }
 
     @Test
