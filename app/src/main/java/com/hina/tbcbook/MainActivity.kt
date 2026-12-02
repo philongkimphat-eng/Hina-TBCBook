@@ -142,7 +142,6 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
     var chapterTier by remember { mutableIntStateOf(1) }
     var orbRankIdx by remember { mutableIntStateOf(0) }
 
-    // Lưu mức Talent riêng cho từng Cat ID trong phiên sử dụng
     val talentLevelsByCat = remember { mutableStateMapOf<Int, Map<Int, Int>>() }
 
     val rarityOptions = listOf(
@@ -185,7 +184,7 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                label = { Text("Tìm tên hoặc ID Cat (vd: Balrog, Can Can, Bahamut, Anubis)") },
+                label = { Text("Tìm tên hoặc ID Cat (vd: Courier, Bahamut, Balrog, Kasli)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -248,6 +247,28 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
             attackUpOrbPct = orbRankIdx * 100
         )
         val stats = StatCalculator.computeCat(cat, ctx)
+        val effectProfile = EffectCalculator.extractCatProfile(cat, ctx, stats)
+
+        // Reset trạng thái bật/tắt Effect khi đổi Cat hoặc đổi Form
+        var effectToggle by remember(cat.id, cat.formIndex) {
+            mutableStateOf(
+                EffectToggleState(
+                    enabledEffects = emptySet(),
+                    useFruitTreasure = effectProfile.defaultUseFruitTreasure
+                )
+            )
+        }
+
+        val effectiveStats = EffectCalculator.computeEffectiveStats(
+            baseHp = stats.hp,
+            hits = stats.hits,
+            attackCycleFrames = stats.attackCycleFrames,
+            profile = effectProfile,
+            toggle = effectToggle,
+            includeAttackOrbBonus = cat.formIndex >= 2 && orbRankIdx > 0
+        )
+
+        val anyEffectActive = effectToggle.enabledEffects.any { it in effectProfile.availableEffects }
 
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -329,6 +350,15 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
             }
         }
 
+        // Bảng bật/tắt Effect & Ability nhân sát thương / HP thực chiến
+        item {
+            EffectSimulatorCard(
+                profile = effectProfile,
+                toggle = effectToggle,
+                onToggleChange = { effectToggle = it }
+            )
+        }
+
         // Bảng cấu hình Talent / Ultra Talent riêng cho từng Unit
         item {
             TalentEditorCard(
@@ -341,20 +371,51 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Chỉ số thực chiến", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (anyEffectActive) "Chỉ số thực chiến (đã áp Effect)" else "Chỉ số gốc (chưa bật Effect)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                     HorizontalDivider()
-                    StatRow("HP", formatInt(stats.hp))
-                    StatRow("Tổng Damage", formatInt(stats.totalDamage))
-                    if (cat.formIndex >= 2 && orbRankIdx > 0) {
-                        StatRow("Tổng Damage (có Orb)", formatInt(stats.totalDamageWithOrb))
-                    }
-                    StatRow("DPS", formatInt(stats.dps))
-                    if (stats.strengthenedTotalDamage > 0) {
-                        StatRow(
-                            "Strengthen (+${stats.strengthenBoostPct}% <= ${stats.strengthenThresholdPct}% HP)",
-                            "${formatInt(stats.strengthenedTotalDamage)} DMG / ${formatInt(stats.strengthenedDps)} DPS"
+
+                    StatRow("HP gốc", formatInt(stats.hp))
+                    if (effectiveStats.effectiveHp != stats.hp.toLong()) {
+                        HighlightStatRow(
+                            "HP thực chiến (${formatMult(effectiveStats.hpMultiplier)})",
+                            formatLong(effectiveStats.effectiveHp)
                         )
                     }
+
+                    StatRow("Tổng Damage gốc", formatInt(stats.totalDamage))
+                    if (cat.formIndex >= 2 && orbRankIdx > 0 && !anyEffectActive) {
+                        StatRow("Tổng Damage (có Orb)", formatInt(stats.totalDamageWithOrb))
+                    }
+                    StatRow("DPS gốc", formatInt(stats.dps))
+
+                    if (anyEffectActive) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        HighlightStatRow(
+                            "Damage tối đa (${formatMult(effectiveStats.maxDamageMultiplier)})",
+                            formatLong(effectiveStats.totalMaxDamage)
+                        )
+                        HighlightStatRow(
+                            "DPS tối đa",
+                            formatLong(effectiveStats.maxDps)
+                        )
+                        if (effectiveStats.hasProbabilisticEffect || effectiveStats.totalAverageDamage != effectiveStats.totalMaxDamage) {
+                            HighlightStatRow(
+                                "Damage trung bình (${formatMult(effectiveStats.averageDamageMultiplier)})",
+                                formatLong(effectiveStats.totalAverageDamage)
+                            )
+                            HighlightStatRow(
+                                "DPS trung bình",
+                                formatLong(effectiveStats.averageDps)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    HorizontalDivider()
                     StatRow("Standing Range", "${cat.range}")
                     StatRow("Speed", "${stats.speed}")
                     StatRow("Knockbacks", "${stats.knockbacks}")
@@ -369,15 +430,21 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
 
                     Spacer(modifier = Modifier.height(6.dp))
                     Text("Chi tiết Multi-Hit (${stats.hits.size} đòn)", fontWeight = FontWeight.SemiBold)
-                    stats.hits.forEachIndexed { idx, hit ->
-                        val procTag = if (hit.canProc) "Proc" else "No Proc"
-                        val ldTag = formatLdRange(hit.ldStart, hit.ldWidth)
-                        val dmgText = if (cat.formIndex >= 2 && orbRankIdx > 0) {
-                            "${formatInt(hit.damage)} (Orb: ${formatInt(hit.damageWithOrb)})"
-                        } else {
-                            formatInt(hit.damage)
+                    stats.hits.forEachIndexed { idx, baseHit ->
+                        val effHit = effectiveStats.hits.getOrNull(idx)
+                        val procTag = if (baseHit.canProc) "Proc" else "No Proc"
+                        val ldTag = formatLdRange(baseHit.ldStart, baseHit.ldWidth)
+                        val dmgText = when {
+                            anyEffectActive && effHit != null && effHit.averageDamage != effHit.maxDamage ->
+                                "Max ${formatLong(effHit.maxDamage)} • Avg ${formatLong(effHit.averageDamage)}"
+                            anyEffectActive && effHit != null ->
+                                "${formatInt(baseHit.damage)} -> ${formatLong(effHit.maxDamage)}"
+                            cat.formIndex >= 2 && orbRankIdx > 0 ->
+                                "${formatInt(baseHit.damage)} (Orb: ${formatInt(baseHit.damageWithOrb)})"
+                            else ->
+                                formatInt(baseHit.damage)
                         }
-                        StatRow("Hit ${idx + 1} (${hit.hitFrame}f • $procTag$ldTag)", dmgText)
+                        StatRow("Hit ${idx + 1} (${baseHit.hitFrame}f • $procTag$ldTag)", dmgText)
                     }
 
                     if (stats.effectiveTraits.isNotEmpty()) {
@@ -397,6 +464,152 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
                         stats.activeTalentEffects.forEach { effect ->
                             Text("• $effect", style = MaterialTheme.typography.bodyMedium)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EffectSimulatorCard(
+    profile: UnitEffectProfile,
+    toggle: EffectToggleState,
+    onToggleChange: (EffectToggleState) -> Unit
+) {
+    val available = profile.availableEffects
+    if (available.isEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Unit này không có Effect/Ability nhân sát thương hoặc HP thực chiến.",
+                modifier = Modifier.padding(16.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Mô phỏng Effect & Ability (${toggle.enabledEffects.count { it in available }}/${available.size} đang bật)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(
+                    onClick = { onToggleChange(toggle.copy(enabledEffects = available.toSet())) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text("Bật hết", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = { onToggleChange(toggle.copy(enabledEffects = emptySet())) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text("Tắt hết", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            // Tùy chọn Hệ có Fruit Treasure hay Aku / Relic / Traitless
+            if (profile.hasTraitDependentEffect) {
+                Text(
+                    "Loại hệ mục tiêu (áp cho Strong / Massive / Insane / Resist / Tough):",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = toggle.useFruitTreasure,
+                        onClick = { onToggleChange(toggle.copy(useFruitTreasure = true)) },
+                        label = { Text("Có Treasure (Red/Float/...)") }
+                    )
+                    FilterChip(
+                        selected = !toggle.useFruitTreasure,
+                        onClick = { onToggleChange(toggle.copy(useFruitTreasure = false)) },
+                        label = { Text("Aku / Relic / Traitless") }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            available.forEach { kind ->
+                val isChecked = kind in toggle.enabledEffects
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = EffectCalculator.effectLabel(kind, profile, toggle),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                    Switch(
+                        checked = isChecked,
+                        onCheckedChange = { checked ->
+                            val next = toggle.enabledEffects.toMutableSet()
+                            if (checked) next.add(kind) else next.remove(kind)
+                            onToggleChange(toggle.copy(enabledEffects = next))
+                        }
+                    )
+                }
+
+                // Tùy chọn phụ cho Explosion: Tâm nổ (x2) vs Full 3 sóng (x3.1)
+                if (kind == EffectKind.EXPLOSION && isChecked) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = toggle.explosionMode == ExplosionMode.CENTER_ONLY,
+                            onClick = { onToggleChange(toggle.copy(explosionMode = ExplosionMode.CENTER_ONLY)) },
+                            label = { Text("Tâm nổ 100% (x2)") }
+                        )
+                        FilterChip(
+                            selected = toggle.explosionMode == ExplosionMode.FULL_THREE_WAVES,
+                            onClick = { onToggleChange(toggle.copy(explosionMode = ExplosionMode.FULL_THREE_WAVES)) },
+                            label = { Text("Full 3 sóng 210% (x3.1)") }
+                        )
+                    }
+                }
+
+                // Tùy chọn phụ cho Combo Witch Killer (Madoka + Homura)
+                if (kind == EffectKind.WITCH_KILLER && isChecked) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Combo My Very Best Friend (x25 DMG / x50 HP)",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = toggle.witchComboActive,
+                            onCheckedChange = { onToggleChange(toggle.copy(witchComboActive = it)) }
+                        )
+                    }
+                }
+
+                // Tùy chọn phụ cho Combo EVA Angel Killer (Shinji + Kaworu)
+                if (kind == EffectKind.EVA_ANGEL_KILLER && isChecked) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Combo You Will Find Happiness (x25 DMG / x25 HP)",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = toggle.evaComboActive,
+                            onCheckedChange = { onToggleChange(toggle.copy(evaComboActive = it)) }
+                        )
                     }
                 }
             }
@@ -572,7 +785,7 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                label = { Text("Tìm tên hoặc ID Enemy (vd: Doge, UltraBaaBaa, 388)") },
+                label = { Text("Tìm tên hoặc ID Enemy (vd: Doge, Jamiera, UltraBaaBaa)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -602,6 +815,18 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
         }
 
         val stats = StatCalculator.computeEnemy(enemy, hpMag, atkMag)
+        val enemyProfile = EffectCalculator.extractEnemyProfile(enemy)
+        var enemyToggle by remember(enemy.id) {
+            mutableStateOf(EffectToggleState(enabledEffects = emptySet(), useFruitTreasure = false))
+        }
+        val enemyEffective = EffectCalculator.computeEffectiveStats(
+            baseHp = stats.hp,
+            hits = stats.hits,
+            attackCycleFrames = stats.attackCycleFrames,
+            profile = enemyProfile,
+            toggle = enemyToggle
+        )
+        val anyEffectActive = enemyToggle.enabledEffects.any { it in enemyProfile.availableEffects }
 
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -644,14 +869,48 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
             }
         }
 
+        // Bảng bật/tắt Ability gây sát thương cho Enemy (Strengthen, Crit, Savage Blow x3/x6, Wave, Surge, Explosion...)
+        if (enemyProfile.availableEffects.isNotEmpty()) {
+            item {
+                EffectSimulatorCard(
+                    profile = enemyProfile,
+                    toggle = enemyToggle,
+                    onToggleChange = { enemyToggle = it }
+                )
+            }
+        }
+
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Chỉ số Enemy ($hpMag% / $atkMag%)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (anyEffectActive) "Chỉ số Enemy ($hpMag% / $atkMag% • đã áp Effect)" else "Chỉ số Enemy ($hpMag% / $atkMag%)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                     HorizontalDivider()
                     StatRow("HP", formatInt(stats.hp))
-                    StatRow("Tổng Damage", formatInt(stats.totalDamage))
-                    StatRow("DPS", formatInt(stats.dps))
+                    StatRow("Tổng Damage gốc", formatInt(stats.totalDamage))
+                    StatRow("DPS gốc", formatInt(stats.dps))
+
+                    if (anyEffectActive) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        HighlightStatRow(
+                            "Damage tối đa (${formatMult(enemyEffective.maxDamageMultiplier)})",
+                            formatLong(enemyEffective.totalMaxDamage)
+                        )
+                        HighlightStatRow("DPS tối đa", formatLong(enemyEffective.maxDps))
+                        if (enemyEffective.hasProbabilisticEffect || enemyEffective.totalAverageDamage != enemyEffective.totalMaxDamage) {
+                            HighlightStatRow(
+                                "Damage trung bình (${formatMult(enemyEffective.averageDamageMultiplier)})",
+                                formatLong(enemyEffective.totalAverageDamage)
+                            )
+                            HighlightStatRow("DPS trung bình", formatLong(enemyEffective.averageDps))
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    HorizontalDivider()
                     StatRow("Standing Range", "${enemy.range}")
                     StatRow("Speed", "${enemy.speed}")
                     StatRow("Knockbacks", "${enemy.knockbacks}")
@@ -672,10 +931,19 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
 
                     Spacer(modifier = Modifier.height(6.dp))
                     Text("Chi tiết Multi-Hit (${stats.hits.size} đòn)", fontWeight = FontWeight.SemiBold)
-                    stats.hits.forEachIndexed { idx, hit ->
-                        val procTag = if (hit.canProc) "Proc" else "No Proc"
-                        val ldTag = formatLdRange(hit.ldStart, hit.ldWidth)
-                        StatRow("Hit ${idx + 1} (${hit.hitFrame}f • $procTag$ldTag)", formatInt(hit.damage))
+                    stats.hits.forEachIndexed { idx, baseHit ->
+                        val effHit = enemyEffective.hits.getOrNull(idx)
+                        val procTag = if (baseHit.canProc) "Proc" else "No Proc"
+                        val ldTag = formatLdRange(baseHit.ldStart, baseHit.ldWidth)
+                        val dmgText = when {
+                            anyEffectActive && effHit != null && effHit.averageDamage != effHit.maxDamage ->
+                                "Max ${formatLong(effHit.maxDamage)} • Avg ${formatLong(effHit.averageDamage)}"
+                            anyEffectActive && effHit != null ->
+                                "${formatInt(baseHit.damage)} -> ${formatLong(effHit.maxDamage)}"
+                            else ->
+                                formatInt(baseHit.damage)
+                        }
+                        StatRow("Hit ${idx + 1} (${baseHit.hitFrame}f • $procTag$ldTag)", dmgText)
                     }
 
                     if (enemy.traits.isNotEmpty()) {
@@ -703,6 +971,14 @@ private fun StatRow(label: String, value: String) {
     }
 }
 
+@Composable
+private fun HighlightStatRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        Text(value, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+    }
+}
+
 private fun formatLdRange(start: Int?, width: Int?): String {
     if (start == null || width == null || width == 0) return ""
     val minR = minOf(start, start + width)
@@ -711,4 +987,9 @@ private fun formatLdRange(start: Int?, width: Int?): String {
 }
 
 private fun formatInt(value: Int): String = String.format(Locale.US, "%,d", value)
+private fun formatLong(value: Long): String = String.format(Locale.US, "%,d", value)
 private fun formatSec(frames: Int): String = String.format(Locale.US, "%.2fs", frames / 30.0)
+private fun formatMult(value: Double): String {
+    val trimmed = String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+    return "x$trimmed"
+}
