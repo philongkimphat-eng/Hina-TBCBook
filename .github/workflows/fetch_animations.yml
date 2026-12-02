@@ -40,21 +40,134 @@ jobs:
           ENEMY_IDS: ${{ inputs.enemy_ids }}
         run: |
           python3 - << 'EOF'
+          import importlib
+          import inspect
           import os
+          import pkgutil
           import re
           import zipfile
           import tbcml
 
+          def find_symbol(name):
+              for mod in (tbcml, getattr(tbcml, "core", None)):
+                  if mod is not None and hasattr(mod, name):
+                      return getattr(mod, name)
+              if hasattr(tbcml, "__path__"):
+                  for _, modname, _ in pkgutil.walk_packages(tbcml.__path__, tbcml.__name__ + "."):
+                      try:
+                          sub = importlib.import_module(modname)
+                          if hasattr(sub, name):
+                              return getattr(sub, name)
+                      except Exception:
+                          pass
+              return None
+
+          CountryCode = find_symbol("CountryCode")
+          Apk = find_symbol("Apk")
+          GamePacks = find_symbol("GamePacks")
+          GameVersion = find_symbol("GameVersion")
+
+          print("tbcml path:", getattr(tbcml, "__file__", "unknown"))
+          print("Resolved:", {
+              "CountryCode": CountryCode,
+              "Apk": Apk,
+              "GamePacks": GamePacks,
+              "GameVersion": GameVersion,
+          })
+
+          if not CountryCode or not Apk or not GamePacks:
+              print("tbcml dir:", [x for x in dir(tbcml) if not x.startswith("_")])
+              if hasattr(tbcml, "core"):
+                  print("tbcml.core dir:", [x for x in dir(tbcml.core) if not x.startswith("_")])
+              raise SystemExit("Khong tim thay du lop CountryCode/Apk/GamePacks trong tbcml.")
+
           cc_str = os.environ.get("CC_STR", "en").lower()
-          cc = tbcml.CountryCode.from_code(cc_str)
-          print(f"Fetching latest version for {cc_str}...")
+          if hasattr(CountryCode, "from_code"):
+              cc = CountryCode.from_code(cc_str)
+          elif hasattr(CountryCode, cc_str.upper()):
+              cc = getattr(CountryCode, cc_str.upper())
+          else:
+              cc = CountryCode(cc_str)
 
-          apk = tbcml.Apk.from_pkg_name(cc=cc)
-          apk.download()
-          apk.extract_pack_files()
-          apk.download_server_files(display=False)
+          PKG_MAP = {
+              "en": "jp.co.ponos.battlecatsen",
+              "jp": "jp.co.ponos.battlecats",
+              "tw": "jp.co.ponos.battlecatstw",
+              "kr": "jp.co.ponos.battlecatskr",
+          }
+          pkg_name = PKG_MAP.get(cc_str, "jp.co.ponos.battlecatsen")
+          print(f"CountryCode={cc!r}, pkg_name={pkg_name}")
 
-          game_packs = tbcml.GamePacks.from_apk(apk)
+          def dump_api():
+              for label, cls in (("Apk", Apk), ("GamePacks", GamePacks), ("GameVersion", GameVersion)):
+                  if cls is None:
+                      continue
+                  print(f"--- {label} ---")
+                  for m in dir(cls):
+                      if m.startswith("_") and m != "__init__":
+                          continue
+                      attr = getattr(cls, m, None)
+                      if callable(attr):
+                          try:
+                              print(f"  {m}{inspect.signature(attr)}")
+                          except Exception:
+                              print(f"  {m}(...)")
+
+          apk = None
+          try:
+              if hasattr(Apk, "from_pkg_name"):
+                  sig = inspect.signature(Apk.from_pkg_name)
+                  params = sig.parameters
+                  kwargs = {}
+                  if "pkg_name" in params:
+                      kwargs["pkg_name"] = pkg_name
+                  if "cc" in params:
+                      kwargs["cc"] = cc
+                  elif "country_code" in params:
+                      kwargs["country_code"] = cc
+                  apk = Apk.from_pkg_name(**kwargs)
+              elif hasattr(Apk, "get_latest_version"):
+                  ver = Apk.get_latest_version(cc)
+                  apk = Apk(ver, cc)
+              elif GameVersion is not None and hasattr(GameVersion, "get_latest_version"):
+                  ver = GameVersion.get_latest_version(cc)
+                  apk = Apk(ver, cc)
+          except Exception as e:
+              print(f"Init Apk failed: {e}")
+              dump_api()
+              raise
+
+          if apk is None:
+              dump_api()
+              raise SystemExit("Khong khoi tao duoc doi tuong Apk tu ban tbcml hien tai.")
+
+          def safe_call(obj, method_name, *args, **kwargs):
+              fn = getattr(obj, method_name, None)
+              if fn is None:
+                  return False
+              sig = inspect.signature(fn)
+              valid_kw = {k: v for k, v in kwargs.items() if k in sig.parameters}
+              fn(*args, **valid_kw)
+              return True
+
+          try:
+              if not safe_call(apk, "download"):
+                  safe_call(apk, "download_apk")
+              if not safe_call(apk, "extract_pack_files"):
+                  safe_call(apk, "extract")
+              safe_call(apk, "download_server_files", display=False)
+
+              if hasattr(GamePacks, "from_apk"):
+                  game_packs = GamePacks.from_apk(apk)
+              elif hasattr(apk, "get_game_packs"):
+                  game_packs = apk.get_game_packs()
+              else:
+                  dump_api()
+                  raise SystemExit("Khong tim thay ham tao GamePacks tu Apk.")
+          except Exception as e:
+              print(f"Download/extract failed: {e}")
+              dump_api()
+              raise
 
           cat_filter = os.environ.get("CAT_IDS", "0,1").strip().lower()
           enemy_filter = os.environ.get("ENEMY_IDS", "0").strip().lower()
@@ -72,10 +185,20 @@ jobs:
           cat_re = re.compile(r"^(\d{3})_([fcsu])(\d{2})?\.(png|imgcut|mamodel|maanim)$")
           enemy_re = re.compile(r"^(\d{3})_e(\d{2})?\.(png|imgcut|mamodel|maanim)$")
 
+          packs_raw = getattr(game_packs, "packs", {})
+          pack_iter = packs_raw.values() if isinstance(packs_raw, dict) else packs_raw
+
           saved = []
           with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-              for pack in game_packs.packs.values():
-                  for fname in pack.get_file_names():
+              for pack in pack_iter:
+                  if hasattr(pack, "get_file_names"):
+                      fnames = pack.get_file_names()
+                  elif hasattr(pack, "files") and isinstance(pack.files, dict):
+                      fnames = pack.files.keys()
+                  else:
+                      continue
+
+                  for fname in fnames:
                       mc = cat_re.match(fname)
                       me = enemy_re.match(fname)
                       folder = None
@@ -89,9 +212,19 @@ jobs:
                               folder = f"enemies/{me.group(1)}_e/{fname}"
 
                       if folder:
-                          data = pack.get_file(fname)
+                          data = pack.get_file(fname) if hasattr(pack, "get_file") else pack.files.get(fname)
                           if data is not None:
-                              zf.writestr(folder, data.get_bytes())
+                              if isinstance(data, (bytes, bytearray)):
+                                  raw_bytes = bytes(data)
+                              elif hasattr(data, "get_bytes"):
+                                  raw_bytes = data.get_bytes()
+                              elif hasattr(data, "to_bytes"):
+                                  raw_bytes = data.to_bytes()
+                              elif hasattr(data, "data"):
+                                  raw_bytes = bytes(data.data)
+                              else:
+                                  continue
+                              zf.writestr(folder, raw_bytes)
                               saved.append(folder)
 
           size_kb = os.path.getsize(zip_path) / 1024
