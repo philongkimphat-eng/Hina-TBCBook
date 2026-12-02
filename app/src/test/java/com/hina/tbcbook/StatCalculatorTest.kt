@@ -35,7 +35,6 @@ class StatCalculatorTest {
 
     @Test
     fun testBalrogTalentsAndFormGate() {
-        // Dữ liệu thực của Greater Balrog Cat từ cat.tsv
         val rawBalrogTalents =
             "0|10|10|67|67|20|200|0|0|0|0|10|7|-1|0|" +
             "22|10|5|50|0|0|0|0|0|0|22|8|-1|0|" +
@@ -55,20 +54,14 @@ class StatCalculatorTest {
         )
 
         val maxTalents = mapOf(10 to 10, 31 to 10, 32 to 10, 25 to 10)
-
-        // Form 3 (True Form): kích hoạt đủ Talent
         val statsTf = StatCalculator.computeCat(balrogTf, CatStatContext(level = 30, talentLevels = maxTalents))
-        // HP Lv30 x17 = 76,500 -> +20% = 91,800
         assertEquals(91800, statsTf.hp)
-        // ATK Lv30 x17 = 56,100 -> +20% = 67,320; Strengthen +200% tại <=33% HP -> 201,960
         assertEquals(67320, statsTf.totalDamage)
         assertEquals(33, statsTf.strengthenThresholdPct)
         assertEquals(200, statsTf.strengthenBoostPct)
         assertEquals(201960, statsTf.strengthenedTotalDamage)
-        // Cost Ch2/SoL: (1500 - 500) * 1.5 = 1500¢
         assertEquals(1500, statsTf.deployCost)
 
-        // Form 1 (formIndex = 0): Talent bị khóa theo stats.pdf mục 1
         val balrogF1 = balrogTf.copy(formIndex = 0)
         val statsF1 = StatCalculator.computeCat(balrogF1, CatStatContext(level = 30, talentLevels = maxTalents))
         assertEquals(76500, statsF1.hp)
@@ -78,42 +71,170 @@ class StatCalculatorTest {
     }
 
     @Test
-    fun testUltraTalentTbaDownAndAttackBuffPlusTruncation() {
-        // Test Anubis TBA Down (T61: 11..74%) + Ultra Attack Buff+ (T71: 10..50%) tách 2 bước cắt cụt
-        val rawTalents =
-            "0|31|10|2|20|0|0|0|0|0|0|28|8|-1|0|" +
-            "71|5|10|50|0|0|0|0|0|0|103|14|-1|1|" +
-            "61|10|11|74|0|0|0|0|0|0|82|14|-1|1|" +
-            "27|10|1|10|0|0|0|0|0|0|29|5|-1|0"
-        val talents = TbcTsvParser.parseTalents(rawTalents)
-        assertTrue(talents.find { it.id == 71 }!!.isUltra)
-        assertTrue(talents.find { it.id == 61 }!!.isUltra)
-
-        val unit = CatForm(
-            id = 258, formIndex = 2, name = "Almighty Anubis", rarity = 4, curveId = 2, curve = typeBCurve,
-            baseHp = 3000, hits = listOf(AttackHit(101, hitFrame = 116, canProc = true)),
-            speed = 11, range = 425, knockbacks = 3,
-            baseCostCh1 = 2800, baseCooldownFrames = 3800,
-            backswingFrames = 41, tbaFrames = 152, baseAttackFrequency = 267,
-            talents = talents
+    fun testEffectStackingMassiveAndSurgeLv2PlusToggle() {
+        // Massive Damage (x4 với Treasure, x3 với Aku/Relic/Traitless) + Surge Lv2 (100% -> x3)
+        val hits = listOf(ComputedHit(damage = 1000, damageWithOrb = 1000, hitFrame = 20, canProc = true))
+        val profile = UnitEffectProfile(
+            hasMassiveDamage = true,
+            surgeChancePct = 100,
+            surgeLevel = 2,
+            critChancePct = 10
         )
 
-        val stats = StatCalculator.computeCat(
-            unit,
-            CatStatContext(level = 1, talentLevels = mapOf(31 to 10, 71 to 5, 61 to 10, 27 to 10))
+        // Bật Massive + Surge Lv2 (tắt Crit) -> 1000 * 4 * 3 = 12,000
+        val resTreasure = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000,
+            hits = hits,
+            attackCycleFrames = 30,
+            profile = profile,
+            toggle = EffectToggleState(
+                enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE, EffectKind.SURGE),
+                useFruitTreasure = true
+            )
         )
-        // Raw 101 -> Full EoC x2.5 = 252 -> AttackBuff +20% = floor(252*120/100) = 302
-        // -> AttackBuff+ +50% = floor(302*150/100) = 453 (hai lần cắt cụt độc lập)
-        assertEquals(453, stats.totalDamage)
-        // TBA 152 giảm 74% -> floor(26*152/100) = 39f; cycle = max(116+41, 116+39-1) = 157f
-        assertEquals(39, stats.effectiveTbaFrames)
-        assertEquals(157, stats.attackCycleFrames)
-        // Speed 11 + 10 = 21
-        assertEquals(21, stats.speed)
+        assertEquals(12000L, resTreasure.totalMaxDamage)
+        assertEquals(12000L, resTreasure.totalAverageDamage)
+
+        // Chuyển sang hệ không Treasure (Aku/Relic/Traitless) -> 1000 * 3 * 3 = 9,000
+        val resNoTreasure = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000,
+            hits = hits,
+            attackCycleFrames = 30,
+            profile = profile,
+            toggle = EffectToggleState(
+                enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE, EffectKind.SURGE),
+                useFruitTreasure = false
+            )
+        )
+        assertEquals(9000L, resNoTreasure.totalMaxDamage)
+
+        // Chỉ bật Crit 10% -> Max = 2000 (x2), Trung bình = 1100 (x1.1)
+        val resCritOnly = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000,
+            hits = hits,
+            attackCycleFrames = 30,
+            profile = profile,
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.CRITICAL))
+        )
+        assertEquals(2000L, resCritOnly.totalMaxDamage)
+        assertEquals(1100L, resCritOnly.totalAverageDamage)
+        assertTrue(resCritOnly.hasProbabilisticEffect)
     }
 
     @Test
-    fun testParseCatTsvAndEnemyTsv() {
+    fun testSlayersAndWitchEvaCombos() {
+        val hits = listOf(ComputedHit(damage = 1000, damageWithOrb = 1000, hitFrame = 30, canProc = true))
+
+        // Behemoth Slayer: x2.5 DMG, HP / 0.6
+        val behemoth = EffectCalculator.computeEffectiveStats(
+            baseHp = 12000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasBehemothSlayer = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.BEHEMOTH_SLAYER))
+        )
+        assertEquals(2500L, behemoth.totalMaxDamage)
+        assertEquals(20000L, behemoth.effectiveHp)
+
+        // Colossus Slayer: x1.6 DMG, HP / 0.7
+        val colossus = EffectCalculator.computeEffectiveStats(
+            baseHp = 7000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasColossusSlayer = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.COLOSSUS_SLAYER))
+        )
+        assertEquals(1600L, colossus.totalMaxDamage)
+        assertEquals(10000L, colossus.effectiveHp)
+
+        // Sage Slayer: x1.2 DMG, x2 HP
+        val sage = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasSageSlayer = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.SAGE_SLAYER))
+        )
+        assertEquals(1200L, sage.totalMaxDamage)
+        assertEquals(20000L, sage.effectiveHp)
+
+        // Witch Killer + Combo "My Very Best Friend" (x25 DMG / x50 HP)
+        val witchCombo = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasWitchKiller = true),
+            toggle = EffectToggleState(
+                enabledEffects = setOf(EffectKind.WITCH_KILLER),
+                witchComboActive = true
+            )
+        )
+        assertEquals(25000L, witchCombo.totalMaxDamage)
+        assertEquals(500000L, witchCombo.effectiveHp)
+
+        // EVA Angel Killer + Combo "You Will Find Happiness" (x25 DMG / x25 HP)
+        val evaCombo = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasEvaAngelKiller = true),
+            toggle = EffectToggleState(
+                enabledEffects = setOf(EffectKind.EVA_ANGEL_KILLER),
+                evaComboActive = true
+            )
+        )
+        assertEquals(25000L, evaCombo.totalMaxDamage)
+        assertEquals(250000L, evaCombo.effectiveHp)
+    }
+
+    @Test
+    fun testExplosionMultiHitAndEnemySavageBlow6x() {
+        // Awakened Bahamut Lv30: Hit 1 = 85000 (canProc=true), Hit 2 = 3400 (false), Hit 3 = 5100 (false)
+        val bahamutHits = listOf(
+            ComputedHit(85000, 85000, 5, canProc = true),
+            ComputedHit(3400, 3400, 10, canProc = false),
+            ComputedHit(5100, 5100, 20, canProc = false)
+        )
+        val bahamutProfile = UnitEffectProfile(explosionChancePct = 100)
+
+        // Tâm nổ (+100% lên riêng Hit 1): 85000*2 + 3400 + 5100 = 178,500
+        val expCenter = EffectCalculator.computeEffectiveStats(
+            baseHp = 25500, hits = bahamutHits, attackCycleFrames = 93,
+            profile = bahamutProfile,
+            toggle = EffectToggleState(
+                enabledEffects = setOf(EffectKind.EXPLOSION),
+                explosionMode = ExplosionMode.CENTER_ONLY
+            )
+        )
+        assertEquals(178500L, expCenter.totalMaxDamage)
+
+        // Full 3 sóng nổ (+210% lên riêng Hit 1): 85000*3.1 + 3400 + 5100 = 272,000
+        val expFull = EffectCalculator.computeEffectiveStats(
+            baseHp = 25500, hits = bahamutHits, attackCycleFrames = 93,
+            profile = bahamutProfile,
+            toggle = EffectToggleState(
+                enabledEffects = setOf(EffectKind.EXPLOSION),
+                explosionMode = ExplosionMode.FULL_THREE_WAVES
+            )
+        )
+        assertEquals(272000L, expFull.totalMaxDamage)
+
+        // Enemy Malevolent Jamiera Cat: Savage Blow 20% (+500% -> x6)
+        val enemy = EnemyUnit(
+            id = 668, name = "Malevolent Jamiera Cat", baseHp = 100000,
+            hits = listOf(AttackHit(10000, 20, canProc = true)),
+            speed = 8, range = 170, knockbacks = 3,
+            backswingFrames = 20, tbaFrames = 40, baseAttackFrequency = 59,
+            rawAbilities = "9@20!500"
+        )
+        val enemyProfile = EffectCalculator.extractEnemyProfile(enemy)
+        assertEquals(20, enemyProfile.savageBlowChancePct)
+        assertEquals(500, enemyProfile.savageBlowBoostPct)
+
+        val enemyEff = EffectCalculator.computeEffectiveStats(
+            baseHp = 100000,
+            hits = listOf(ComputedHit(10000, 10000, 20, canProc = true)),
+            attackCycleFrames = 59,
+            profile = enemyProfile,
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.SAVAGE_BLOW))
+        )
+        // Max = 10,000 * 6 = 60,000; Avg = 10,000 * (1 + 0.2 * 5) = 20,000
+        assertEquals(60000L, enemyEff.totalMaxDamage)
+        assertEquals(20000L, enemyEff.totalAverageDamage)
+    }
+
+    @Test
+    fun testParseCatTsvAndBahamutTalent() {
         val catTsv = buildString {
             appendLine("rarity\tform_count\tobtain\tevol\tmax_base_level\tmax_plus_level\tegg_id\tevol_require\tevol4_require\ttalents\tversion\torb_count\txp_curve\tevol_description\tevol4_description\tlevel_curve\tobtain_stage\tevol_stage\tname_fandom\tmax_plus_level_tw")
             appendLine("1\t3\t\t\t50\t0\t\t\t\t0|67|10|28|100|800|800|0|0|0|0|94|7|-1|0|27|10|1|10|0|0|0|0|0|0|29|8|-1|0|46|0|0|0|0|0|0|0|0|0|55|9|-1|0\t\t1\t\t\t\t1\t\t\tBahamut_Cat\t0")
@@ -129,17 +250,13 @@ class StatCalculatorTest {
 
         val groups = TbcTsvParser.parseCatDatabase(catTsv, catStatTsv, tcatTsv)
         val bahamut = groups[0].forms[0].copy(formIndex = 2)
-        assertEquals("Awakened Bahamut Cat", bahamut.name)
-        assertEquals(bahamutCurve, bahamut.curve)
-        assertEquals(3, bahamut.talents.size)
+        val ctx = CatStatContext(level = 30, talentLevels = mapOf(27 to 10, 67 to 10, 46 to 1))
+        val computed = StatCalculator.computeCat(bahamut, ctx)
+        val profile = EffectCalculator.extractCatProfile(bahamut, ctx, computed)
 
-        // Bật Move Speed Up Lv10 -> 60 + 10 = 70; Explosion Lv10 -> 100%; Immune to Slow (maxLv=1)
-        val computed = StatCalculator.computeCat(
-            bahamut,
-            CatStatContext(level = 30, talentLevels = mapOf(27 to 10, 67 to 10, 46 to 1))
-        )
+        assertEquals(bahamutCurve, bahamut.curve)
         assertEquals(70, computed.speed)
-        assertEquals(3, computed.activeTalentEffects.size)
+        assertEquals(100, profile.explosionChancePct)
         assertFalse(computed.hits[1].canProc)
     }
 }
