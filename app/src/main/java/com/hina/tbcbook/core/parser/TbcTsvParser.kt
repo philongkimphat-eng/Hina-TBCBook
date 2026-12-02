@@ -3,16 +3,16 @@ package com.hina.tbcbook.core.parser
 import com.hina.tbcbook.core.stats.AttackHit
 import com.hina.tbcbook.core.stats.CatForm
 import com.hina.tbcbook.core.stats.CatGroup
+import com.hina.tbcbook.core.stats.CatTalent
 import com.hina.tbcbook.core.stats.EnemyUnit
 
 /**
  * Bộ đọc 5 file TSV từ battlecatsinfo đặt trong app/src/main/assets/data/:
- * - cat.tsv, catstat.tsv, tcat.tsv
+ * - cat.tsv (gồm cả bảng Talent & Ultra Talent), catstat.tsv, tcat.tsv
  * - enemy.tsv, tenemy.tsv
  */
 object TbcTsvParser {
 
-    // Bảng level_curve chuẩn tương ứng cột level_curve (0..7) trong cat.tsv
     val LEVEL_CURVES: Map<Int, List<Int>> = mapOf(
         // 0: Type A (Normal & Special): +20 đến Lv60, sau đó +10
         0 to listOf(20, 20, 20, 20, 20, 20, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10),
@@ -24,9 +24,9 @@ object TbcTsvParser {
         3 to listOf(20, 20, 20, 20, 20, 20, 20, 10, 10, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5),
         // 4: Crazed / Manic Cats: +20 đến Lv20, sau đó +10
         4 to listOf(20, 20, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10),
-        // 5: Gacha Cat (đường cong tăng mạnh đặc biệt)
+        // 5: Gacha Cat
         5 to listOf(20, 20, 60, 120, 180, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10),
-        // 6 & 7: Special đặc biệt (Principal Cat, Choco Capsule)
+        // 6 & 7: Special đặc biệt
         6 to listOf(20, 20, 20, 20, 20, 20, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10),
         7 to listOf(20, 20, 20, 20, 20, 20, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10)
     )
@@ -38,7 +38,8 @@ object TbcTsvParser {
         val maxBaseLevel: Int,
         val maxPlusLevel: Int,
         val curveId: Int,
-        val nameFandom: String
+        val nameFandom: String,
+        val talents: List<CatTalent>
     )
 
     fun parseCatDatabase(catTsv: String, catStatTsv: String, tcatTsv: String): List<CatGroup> {
@@ -50,14 +51,15 @@ object TbcTsvParser {
                     maxBaseLevel = cols.intAt(4, 50),
                     maxPlusLevel = cols.intAt(5, 0),
                     curveId = cols.intAt(15, 2),
-                    nameFandom = cols.strAt(18).replace('_', ' ')
+                    nameFandom = cols.strAt(18).replace('_', ' '),
+                    talents = parseTalents(cols.strAt(9))
                 )
             )
         }
 
         val enNamesByCatId = mutableListOf<List<String>>()
         for (cols in readTsvRows(tcatTsv)) {
-            // Xử lý riêng lỗi dư 1 dấu Tab trống ở dòng 359 (Wolfchild Deale)
+            // Xử lý lỗi dư 1 dấu Tab trống ở dòng 359 (Wolfchild Deale)
             val enCol = if (cols.size >= 5 && cols[2].isBlank()) cols[3] else cols.strAt(2)
             val parts = if (enCol.isBlank()) emptyList() else enCol.split('|').map { it.trim() }
             enNamesByCatId.add(parts)
@@ -124,7 +126,8 @@ object TbcTsvParser {
                     immunityMask = cols.intAt(23),
                     rawAbilities = rawAbilities,
                     traits = decodeTraits(traitMask, isStarredAlien = false),
-                    abilities = decodeAbilities(rawAbilities)
+                    abilities = decodeAbilities(rawAbilities),
+                    talents = meta?.talents.orEmpty()
                 )
             )
         }
@@ -138,8 +141,40 @@ object TbcTsvParser {
         }
     }
 
+    /**
+     * Giải mã cột `talents` trong cat.tsv:
+     * Phần tử [0] là prefix trait mask, sau đó cứ mỗi 14 số nguyên là 1 Talent:
+     * [0]=id, [1]=maxLv (0 hoặc 1 = mở khóa 1 cấp), [2..9]=min0,max0..min3,max3, [13]=1 nếu là Ultra Talent.
+     */
+    fun parseTalents(raw: String): List<CatTalent> {
+        if (raw.isBlank()) return emptyList()
+        val nums = raw.split('|').mapNotNull { it.trim().toIntOrNull() }
+        if (nums.size < 15) return emptyList()
+        val count = (nums.size - 1) / 14
+        return buildList {
+            for (i in 0 until count) {
+                val base = 1 + i * 14
+                val tid = nums[base]
+                if (tid <= 0) continue
+                val rawMaxLv = nums[base + 1]
+                val maxLv = if (rawMaxLv <= 1) 1 else rawMaxLv
+                val mins = listOf(nums[base + 2], nums[base + 4], nums[base + 6], nums[base + 8])
+                val maxs = listOf(nums[base + 3], nums[base + 5], nums[base + 7], nums[base + 9])
+                val isUltra = nums[base + 13] == 1
+                add(
+                    CatTalent(
+                        id = tid,
+                        maxLevel = maxLv,
+                        mins = mins,
+                        maxs = maxs,
+                        isUltra = isUltra
+                    )
+                )
+            }
+        }
+    }
+
     fun parseEnemyDatabase(enemyTsv: String, tenemyTsv: String): List<EnemyUnit> {
-        // tenemy.tsv xếp theo thứ tự Enemy Guide nên phải tra theo tên JP/TW thay vì số dòng
         val jpToEn = HashMap<String, String>()
         val twToEn = HashMap<String, String>()
         for (cols in readTsvRows(tenemyTsv)) {
@@ -230,7 +265,6 @@ object TbcTsvParser {
 
         val hits = mutableListOf<AttackHit>()
 
-        // Hit 1 luôn tồn tại; cờ Proc ở bit 2 (4)
         val (s1, w1) = ldPairFor(0)
         hits.add(
             AttackHit(
@@ -242,7 +276,6 @@ object TbcTsvParser {
             )
         )
 
-        // Hit 2 tồn tại khi d2 > 0 hoặc p2 > 0; cờ Proc ở bit 1 (2)
         if (d2 > 0 || p2 > 0) {
             val (s2, w2) = ldPairFor(1)
             hits.add(
@@ -256,7 +289,6 @@ object TbcTsvParser {
             )
         }
 
-        // Hit 3 tồn tại khi d3 > 0 hoặc p3 > 0; cờ Proc ở bit 0 (1)
         if (d3 > 0 || p3 > 0) {
             val (s3, w3) = ldPairFor(2)
             hits.add(
@@ -387,7 +419,7 @@ object TbcTsvParser {
     }
 
     private fun readTsvRows(tsvContent: String): List<List<String>> {
-        val lines = tsvContent.lineSequence().drop(1) // Bỏ dòng tiêu đề đầu tiên
+        val lines = tsvContent.lineSequence().drop(1)
         val result = mutableListOf<List<String>>()
         for (raw in lines) {
             val clean = raw.trimEnd('\r', '\n')
