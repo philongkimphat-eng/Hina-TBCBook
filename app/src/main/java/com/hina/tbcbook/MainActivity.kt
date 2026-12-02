@@ -90,7 +90,7 @@ fun HinaTbcBookApp() {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Đang nạp dữ liệu Cat & Enemy...")
+                        Text("Đang nạp dữ liệu Cat, Talent & Enemy...")
                     }
                 }
             }
@@ -133,13 +133,17 @@ fun HinaTbcBookApp() {
 @Composable
 fun CatViewerScreen(catGroups: List<CatGroup>) {
     var searchQuery by remember { mutableStateOf("") }
-    var rarityFilter by remember { mutableIntStateOf(-1) } // -1 = All
+    var rarityFilter by remember { mutableIntStateOf(-1) }
+    var onlyWithTalents by remember { mutableStateOf(false) }
     var selectedCatId by remember { mutableIntStateOf(catGroups.firstOrNull()?.id ?: 0) }
     var selectedFormIdx by remember { mutableIntStateOf(0) }
     var level by remember { mutableIntStateOf(30) }
     var fullEocTreasure by remember { mutableStateOf(true) }
-    var chapterTier by remember { mutableIntStateOf(1) } // 0=Ch1, 1=Ch2/SoL, 2=Ch3
-    var orbRankIdx by remember { mutableIntStateOf(0) }  // 0=None, 1=D..5=S
+    var chapterTier by remember { mutableIntStateOf(1) }
+    var orbRankIdx by remember { mutableIntStateOf(0) }
+
+    // Lưu mức Talent riêng cho từng Cat ID trong phiên sử dụng
+    val talentLevelsByCat = remember { mutableStateMapOf<Int, Map<Int, Int>>() }
 
     val rarityOptions = listOf(
         -1 to "Tất cả",
@@ -153,17 +157,18 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
     val orbLabels = listOf("Không", "D (+100%)", "C (+200%)", "B (+300%)", "A (+400%)", "S (+500%)")
     val formLabels = listOf("Form 1", "Form 2", "Form 3 (TF)", "Form 4 (UF)")
 
-    val filtered = remember(catGroups, searchQuery, rarityFilter) {
+    val filtered = remember(catGroups, searchQuery, rarityFilter, onlyWithTalents) {
         val q = searchQuery.trim()
         catGroups.filter { group ->
             val matchRarity = rarityFilter == -1 || group.rarity == rarityFilter
+            val matchTalent = !onlyWithTalents || group.forms.any { it.talents.isNotEmpty() }
             val matchQuery = q.isEmpty() ||
                 group.id.toString() == q ||
                 group.forms.any {
                     it.name.contains(q, ignoreCase = true) ||
                         it.nameJp.contains(q, ignoreCase = true)
                 }
-            matchRarity && matchQuery
+            matchRarity && matchTalent && matchQuery
         }
     }
 
@@ -180,7 +185,7 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                label = { Text("Tìm tên hoặc ID Cat (vd: Bahamut, Jizo, 137)") },
+                label = { Text("Tìm tên hoặc ID Cat (vd: Balrog, Can Can, Bahamut, Anubis)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -188,6 +193,13 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
 
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    FilterChip(
+                        selected = onlyWithTalents,
+                        onClick = { onlyWithTalents = !onlyWithTalents },
+                        label = { Text("Có Talent") }
+                    )
+                }
                 items(rarityOptions) { (code, label) ->
                     FilterChip(
                         selected = rarityFilter == code,
@@ -226,11 +238,13 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
         }
 
         val cat = activeGroup.forms[safeFormIdx]
+        val currentTalents = talentLevelsByCat[cat.id] ?: emptyMap()
         val ctx = CatStatContext(
             level = level,
             treasureHpPct = if (fullEocTreasure) 150 else 0,
             treasureAtkPct = if (fullEocTreasure) 150 else 0,
             chapterCostTier = chapterTier,
+            talentLevels = currentTalents,
             attackUpOrbPct = orbRankIdx * 100
         )
         val stats = StatCalculator.computeCat(cat, ctx)
@@ -315,6 +329,15 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
             }
         }
 
+        // Bảng cấu hình Talent / Ultra Talent riêng cho từng Unit
+        item {
+            TalentEditorCard(
+                cat = cat,
+                currentLevels = currentTalents,
+                onUpdateLevels = { updated -> talentLevelsByCat[cat.id] = updated }
+            )
+        }
+
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -326,9 +349,15 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
                         StatRow("Tổng Damage (có Orb)", formatInt(stats.totalDamageWithOrb))
                     }
                     StatRow("DPS", formatInt(stats.dps))
+                    if (stats.strengthenedTotalDamage > 0) {
+                        StatRow(
+                            "Strengthen (+${stats.strengthenBoostPct}% <= ${stats.strengthenThresholdPct}% HP)",
+                            "${formatInt(stats.strengthenedTotalDamage)} DMG / ${formatInt(stats.strengthenedDps)} DPS"
+                        )
+                    }
                     StatRow("Standing Range", "${cat.range}")
-                    StatRow("Speed", "${cat.speed}")
-                    StatRow("Knockbacks", "${cat.knockbacks}")
+                    StatRow("Speed", "${stats.speed}")
+                    StatRow("Knockbacks", "${stats.knockbacks}")
                     StatRow("Deploy Cost", "${formatInt(stats.deployCost)}¢")
                     StatRow("Recharge", "${stats.rechargeFrames}f (${formatSec(stats.rechargeFrames)})")
                     StatRow("Attack Cycle", "${stats.attackCycleFrames}f (${formatSec(stats.attackCycleFrames)})")
@@ -351,16 +380,164 @@ fun CatViewerScreen(catGroups: List<CatGroup>) {
                         StatRow("Hit ${idx + 1} (${hit.hitFrame}f • $procTag$ldTag)", dmgText)
                     }
 
-                    if (cat.traits.isNotEmpty()) {
+                    if (stats.effectiveTraits.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(4.dp))
-                        StatRow("Targets", cat.traits.joinToString(", "))
+                        StatRow("Targets", stats.effectiveTraits.joinToString(", "))
                     }
                     if (cat.abilities.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("Abilities", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Abilities gốc", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         cat.abilities.forEach { ab ->
                             Text("• $ab", style = MaterialTheme.typography.bodyMedium)
                         }
+                    }
+                    if (stats.activeTalentEffects.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Talent đang kích hoạt", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                        stats.activeTalentEffects.forEach { effect ->
+                            Text("• $effect", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TalentEditorCard(
+    cat: CatForm,
+    currentLevels: Map<Int, Int>,
+    onUpdateLevels: (Map<Int, Int>) -> Unit
+) {
+    val talents = cat.talents
+    if (talents.isEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Unit này chưa có Talent.",
+                modifier = Modifier.padding(16.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    val hasUltra = talents.any { it.isUltra }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Talents (${talents.count { !it.isUltra }} thường" +
+                    (if (hasUltra) " + ${talents.count { it.isUltra }} Ultra" else "") + ")",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            if (cat.formIndex < 2) {
+                Text(
+                    text = "Talent chỉ kích hoạt từ Form 3 (True Form) trở lên. Hãy chọn Form 3 để bật/tắt Talent cho unit này.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+                return@Column
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { onUpdateLevels(emptyMap()) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Tắt hết", style = MaterialTheme.typography.labelMedium)
+                }
+                FilledTonalButton(
+                    onClick = {
+                        val map = talents.filter { !it.isUltra }.associate { it.id to it.maxLevel }
+                        onUpdateLevels(map)
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Max thường", style = MaterialTheme.typography.labelMedium)
+                }
+                if (hasUltra) {
+                    FilledTonalButton(
+                        onClick = {
+                            val map = talents.associate { it.id to it.maxLevel }
+                            onUpdateLevels(map)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("Max cả Ultra", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            talents.forEach { talent ->
+                val lv = currentLevels[talent.id] ?: 0
+                val ultraTag = if (talent.isUltra) "[Ultra] " else ""
+                val desc = StatCalculator.describeTalentAtLevel(talent, lv, cat)
+
+                if (talent.maxLevel <= 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "$ultraTag${StatCalculator.talentDisplayName(talent.id)}",
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (talent.isUltra) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = desc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = lv > 0,
+                            onCheckedChange = { checked ->
+                                val next = currentLevels.toMutableMap()
+                                if (checked) next[talent.id] = 1 else next.remove(talent.id)
+                                onUpdateLevels(next)
+                            }
+                        )
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "$ultraTag${StatCalculator.talentDisplayName(talent.id)}",
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (talent.isUltra) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Lv $lv/${talent.maxLevel}",
+                                fontWeight = FontWeight.Medium,
+                                color = if (lv > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Slider(
+                            value = lv.toFloat(),
+                            onValueChange = { newVal ->
+                                val nextLv = newVal.toInt().coerceIn(0, talent.maxLevel)
+                                val next = currentLevels.toMutableMap()
+                                if (nextLv > 0) next[talent.id] = nextLv else next.remove(talent.id)
+                                onUpdateLevels(next)
+                            },
+                            valueRange = 0f..talent.maxLevel.toFloat(),
+                            steps = (talent.maxLevel - 1).coerceAtLeast(0)
+                        )
                     }
                 }
             }
