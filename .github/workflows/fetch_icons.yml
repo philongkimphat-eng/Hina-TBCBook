@@ -25,37 +25,177 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install requests
-        run: python3 -m pip install -q requests
+      - name: Install dependencies
+        run: python3 -m pip install -q requests curl_cffi
 
-      - name: Fetch and pack icons from Miraheze
+      - name: Fetch and pack icons
         env:
           INCLUDE_ENEMIES: ${{ inputs.include_enemies }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - << 'EOF'
           import os
+          import re
+          import subprocess
+          import tempfile
           import time
           import zipfile
           import threading
           from concurrent.futures import ThreadPoolExecutor, as_completed
           import requests
+          from curl_cffi import requests as cf_requests
 
-          API_URL = "https://battlecats.miraheze.org/w/api.php"
-          USER_AGENT = "HinaTBCBookIconFetcher/1.0 (https://github.com/philongkimphat-eng/Hina-TBCBook)"
           OUT_DIR = "app/src/main/assets/icons"
           os.makedirs(OUT_DIR, exist_ok=True)
+          INCLUDE_ENEMIES = os.environ.get("INCLUDE_ENEMIES", "true").lower() == "true"
+          GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+          GH_HEADERS = {"Accept": "application/vnd.github+json"}
+          if GH_TOKEN:
+              GH_HEADERS["Authorization"] = f"Bearer {GH_TOKEN}"
 
+          FORM_CHAR = {"0": "f", "1": "c", "2": "s", "3": "u", "f": "f", "c": "c", "s": "s", "u": "u"}
+
+          def normalize_cat_name(path):
+              base = os.path.basename(path)
+              norm = path.replace("\\", "/")
+              m = re.match(r"^[Uu]ni(\d+)_([fcsu])00\.(png|webp)$", base)
+              if m:
+                  return f"Uni{int(m.group(1)):03d}_{m.group(2)}00.{m.group(3).lower()}"
+              m = re.match(r"^[Uu]di(\d+)_([fcsu])\.(png|webp)$", base)
+              if m:
+                  return f"Uni{int(m.group(1)):03d}_{m.group(2)}00.{m.group(3).lower()}"
+              m = re.match(r"^[Uu](\d+)_([0-3fcsu])\.(png|webp)$", base)
+              if m:
+                  fc = FORM_CHAR[m.group(2).lower()]
+                  return f"Uni{int(m.group(1)):03d}_{fc}00.{m.group(3).lower()}"
+              m = re.search(r"(?:^|/)u/(\d+)/([0-3fcsu])\.(png|webp)$", norm, re.IGNORECASE)
+              if m:
+                  fc = FORM_CHAR[m.group(2).lower()]
+                  return f"Uni{int(m.group(1)):03d}_{fc}00.{m.group(3).lower()}"
+              return None
+
+          def normalize_enemy_name(path):
+              base = os.path.basename(path)
+              norm = path.replace("\\", "/")
+              m = re.match(r"^(?:[Ee]nemy_icon_|[Ee]di_)(\d+)\.(png|webp)$", base)
+              if m:
+                  return f"Enemy_icon_{int(m.group(1)):03d}.{m.group(2).lower()}"
+              m = re.search(r"(?:^|/)e/(\d+)(?:/0)?\.(png|webp)$", norm, re.IGNORECASE)
+              if m:
+                  return f"Enemy_icon_{int(m.group(1)):03d}.{m.group(2).lower()}"
+              return None
+
+          def try_github_battlecatsinfo():
+              print("=== Nguon 1: Kiem tra kho GitHub battlecatsinfo ===")
+              r = requests.get(
+                  "https://api.github.com/users/battlecatsinfo/repos?per_page=100",
+                  headers=GH_HEADERS,
+                  timeout=30,
+              )
+              if r.status_code != 200:
+                  print(f"Khong liet ke duoc repo battlecatsinfo: HTTP {r.status_code}")
+                  return False
+
+              repos = r.json()
+              print("Cac repo tim thay:", [repo["full_name"] for repo in repos])
+
+              cat_repo = None
+              enemy_repo = None
+              for repo in repos:
+                  full_name = repo["full_name"]
+                  branch = repo.get("default_branch", "main")
+                  tr = requests.get(
+                      f"https://api.github.com/repos/{full_name}/git/trees/{branch}?recursive=1",
+                      headers=GH_HEADERS,
+                      timeout=30,
+                  )
+                  if tr.status_code != 200:
+                      continue
+                  tree = tr.json().get("tree", [])
+                  cat_hits = 0
+                  enemy_hits = 0
+                  png_count = 0
+                  samples = []
+                  for item in tree:
+                      if item.get("type") != "blob":
+                          continue
+                      p = item.get("path", "")
+                      if p.lower().endswith((".png", ".webp")):
+                          png_count += 1
+                          if len(samples) < 6:
+                              samples.append(p)
+                          if normalize_cat_name(p):
+                              cat_hits += 1
+                          elif normalize_enemy_name(p):
+                              enemy_hits += 1
+                  print(f"  {full_name} ({branch}): total_img={png_count}, cat={cat_hits}, enemy={enemy_hits}, samples={samples}")
+                  if cat_hits >= 200 and cat_repo is None:
+                      cat_repo = (full_name, branch)
+                  if enemy_hits >= 100 and enemy_repo is None:
+                      enemy_repo = (full_name, branch)
+
+              if not cat_repo:
+                  print("Khong thay kho chua san icon Cat trong battlecatsinfo.")
+                  return False
+
+              cloned = {}
+              with tempfile.TemporaryDirectory() as tmpdir:
+                  def ensure_clone(repo_tuple):
+                      full_name, branch = repo_tuple
+                      if full_name not in cloned:
+                          dest = os.path.join(tmpdir, full_name.replace("/", "_"))
+                          print(f"Dang clone nhanh {full_name} ({branch})...")
+                          subprocess.run(
+                              ["git", "clone", "--depth", "1", "--branch", branch, f"https://github.com/{full_name}.git", dest],
+                              check=True,
+                          )
+                          cloned[full_name] = dest
+                      return cloned[full_name]
+
+                  cat_dir = ensure_clone(cat_repo)
+                  cat_files = {}
+                  for root, _, fnames in os.walk(cat_dir):
+                      for fn in fnames:
+                          full = os.path.join(root, fn)
+                          rel = os.path.relpath(full, cat_dir)
+                          norm_name = normalize_cat_name(rel)
+                          if norm_name:
+                              cat_files[norm_name] = full
+
+                  cat_zip = os.path.join(OUT_DIR, "cat_icons.zip")
+                  with zipfile.ZipFile(cat_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                      for name in sorted(cat_files):
+                          zf.write(cat_files[name], arcname=name)
+                  print(f"Da dong goi {cat_zip}: {len(cat_files)} icon Cat ({os.path.getsize(cat_zip)/(1024*1024):.2f} MB)")
+
+                  if INCLUDE_ENEMIES and enemy_repo:
+                      enemy_dir = ensure_clone(enemy_repo)
+                      enemy_files = {}
+                      for root, _, fnames in os.walk(enemy_dir):
+                          for fn in fnames:
+                              full = os.path.join(root, fn)
+                              rel = os.path.relpath(full, enemy_dir)
+                              norm_name = normalize_enemy_name(rel)
+                              if norm_name:
+                                  enemy_files[norm_name] = full
+                      enemy_zip = os.path.join(OUT_DIR, "enemy_icons.zip")
+                      with zipfile.ZipFile(enemy_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                          for name in sorted(enemy_files):
+                              zf.write(enemy_files[name], arcname=name)
+                      print(f"Da dong goi {enemy_zip}: {len(enemy_files)} icon Enemy ({os.path.getsize(enemy_zip)/(1024*1024):.2f} MB)")
+
+              return True
+
+          API_URL = "https://battlecats.miraheze.org/w/api.php"
           thread_local = threading.local()
 
-          def get_session():
+          def get_cf_session():
               if not hasattr(thread_local, "session"):
-                  s = requests.Session()
-                  s.headers.update({"User-Agent": USER_AGENT})
-                  thread_local.session = s
+                  thread_local.session = cf_requests.Session(impersonate="chrome")
               return thread_local.session
 
-          def list_category_files(category_title):
-              session = get_session()
+          def list_miraheze_files(category_title):
+              s = get_cf_session()
               files = {}
               cont = {}
               while True:
@@ -70,14 +210,10 @@ jobs:
                       "iiprop": "url",
                   }
                   params.update(cont)
-                  for attempt in range(4):
-                      r = session.get(API_URL, params=params, timeout=30)
-                      if r.status_code in (429, 500, 502, 503, 504):
-                          wait = int(r.headers.get("Retry-After", 2 ** (attempt + 1)))
-                          time.sleep(wait)
-                          continue
-                      r.raise_for_status()
-                      break
+                  r = s.get(API_URL, params=params, timeout=30)
+                  if r.status_code != 200:
+                      print(f"Miraheze tra ve HTTP {r.status_code} cho '{category_title}': {r.text[:250]}")
+                      return None
                   data = r.json()
                   pages = data.get("query", {}).get("pages", {})
                   for p in pages.values():
@@ -88,74 +224,66 @@ jobs:
                           files[fname] = ii[0]["url"]
                   if "continue" in data:
                       cont = data["continue"]
-                      time.sleep(0.1)
+                      time.sleep(0.15)
                   else:
                       break
               return files
 
-          def download_one(fname, url):
-              session = get_session()
-              for attempt in range(5):
+          def download_cf(fname, url):
+              s = get_cf_session()
+              for attempt in range(4):
                   try:
-                      r = session.get(url, timeout=30)
+                      r = s.get(url, timeout=30)
                       if r.status_code == 200 and r.content:
                           time.sleep(0.05)
                           return fname, r.content
                       if r.status_code in (429, 500, 502, 503, 504):
-                          wait = int(r.headers.get("Retry-After", 2 ** (attempt + 1)))
-                          time.sleep(wait)
+                          time.sleep(2 ** (attempt + 1))
                           continue
                       return fname, None
                   except Exception:
                       time.sleep(2 ** attempt)
               return fname, None
 
-          def build_zip(category_candidates, out_zip_name):
-              files = {}
-              chosen_cat = None
-              for cat in category_candidates:
-                  found = list_category_files(cat)
-                  print(f"Checked '{cat}': {len(found)} files")
-                  if found:
-                      files = found
-                      chosen_cat = cat
-                      break
+          def try_miraheze_curl_cffi():
+              print("=== Nguon 2: Thu Miraheze voi curl_cffi (gia lap Chrome) ===")
+              cat_files = list_miraheze_files("Category:Cat deploy icons")
+              if not cat_files:
+                  return False
 
-              if not files:
-                  print(f"WARNING: No files found for {out_zip_name}")
-                  return
+              def pack_from_dict(file_map, out_name):
+                  results = {}
+                  failed = 0
+                  with ThreadPoolExecutor(max_workers=3) as pool:
+                      futs = [pool.submit(download_cf, fn, u) for fn, u in file_map.items()]
+                      done = 0
+                      for fut in as_completed(futs):
+                          fn, content = fut.result()
+                          done += 1
+                          if content:
+                              results[fn] = content
+                          else:
+                              failed += 1
+                          if done % 250 == 0 or done == len(file_map):
+                              print(f"  Tien do {out_name}: {done}/{len(file_map)} (loi: {failed})")
+                  zip_path = os.path.join(OUT_DIR, out_name)
+                  with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+                      for fn in sorted(results):
+                          zf.writestr(fn, results[fn])
+                  print(f"Da luu {zip_path}: {len(results)} icon ({os.path.getsize(zip_path)/(1024*1024):.2f} MB)")
 
-              print(f"Downloading {len(files)} icons from '{chosen_cat}'...")
-              results = {}
-              failed = []
-              with ThreadPoolExecutor(max_workers=3) as pool:
-                  futs = {pool.submit(download_one, fn, u): fn for fn, u in files.items()}
-                  done = 0
-                  for fut in as_completed(futs):
-                      fn, content = fut.result()
-                      done += 1
-                      if content:
-                          results[fn] = content
-                      else:
-                          failed.append(fn)
-                      if done % 250 == 0 or done == len(files):
-                          print(f"  Progress: {done}/{len(files)} (failed: {len(failed)})")
+              pack_from_dict(cat_files, "cat_icons.zip")
+              if INCLUDE_ENEMIES:
+                  for cat in ("Category:Enemy icons", "Category:Enemy deploy icons", "Category:Enemy Icons"):
+                      ef = list_miraheze_files(cat)
+                      if ef:
+                          pack_from_dict(ef, "enemy_icons.zip")
+                          break
+              return True
 
-              zip_path = os.path.join(OUT_DIR, out_zip_name)
-              with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
-                  for fn in sorted(results.keys()):
-                      zf.writestr(fn, results[fn])
-
-              size_mb = os.path.getsize(zip_path) / (1024 * 1024)
-              print(f"Saved {zip_path}: {len(results)} icons ({size_mb:.2f} MB), failed={len(failed)}")
-
-          build_zip(["Category:Cat deploy icons"], "cat_icons.zip")
-
-          if os.environ.get("INCLUDE_ENEMIES", "true").lower() == "true":
-              build_zip(
-                  ["Category:Enemy icons", "Category:Enemy deploy icons", "Category:Enemy Icons"],
-                  "enemy_icons.zip",
-              )
+          if not try_github_battlecatsinfo():
+              if not try_miraheze_curl_cffi():
+                  raise SystemExit("Ca 2 nguon deu khong tai duoc (xem log phia tren de biet chi tiet).")
           EOF
 
       - name: Upload icon packs as backup artifact
@@ -173,7 +301,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "Add offline Cat & Enemy icon packs from Miraheze"
+            git commit -m "Add offline Cat & Enemy icon packs"
             git pull --rebase origin main || true
             git push
           fi
