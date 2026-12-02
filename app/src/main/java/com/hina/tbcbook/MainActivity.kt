@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.parser.ComboTsvParser
+import com.hina.tbcbook.core.parser.StageTsvParser
 import com.hina.tbcbook.core.parser.TbcTsvParser
 import com.hina.tbcbook.core.stats.*
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,7 @@ private data class LoadedDatabase(
     val catGroups: List<CatGroup>,
     val enemies: List<EnemyUnit>,
     val combos: List<CatCombo>,
+    val stageMaps: List<StageMap>,
     val iconLoader: IconPackLoader? = null,
     val error: String? = null
 )
@@ -77,11 +79,19 @@ fun HinaTbcBookApp() {
                     combosTsv = readAsset("data/combos.tsv"),
                     tcomboTsv = readAsset("data/tcombo.tsv")
                 )
+                val stageMaps = StageTsvParser.parseStageDatabase(
+                    mapTsv = readAsset("data/map.tsv"),
+                    stageTsv = readAsset("data/stage.tsv"),
+                    tstageTsv = readAsset("data/tstage.tsv"),
+                    rewardTsv = readAsset("data/reward.tsv"),
+                    titemTsv = readAsset("data/titem.tsv")
+                )
                 val iconLoader = IconPackLoader(context)
                 LoadedDatabase(
                     catGroups = cats,
                     enemies = enemies,
                     combos = combos,
+                    stageMaps = stageMaps,
                     iconLoader = iconLoader
                 )
             } catch (e: Exception) {
@@ -89,6 +99,7 @@ fun HinaTbcBookApp() {
                     catGroups = emptyList(),
                     enemies = emptyList(),
                     combos = emptyList(),
+                    stageMaps = emptyList(),
                     error = "Lỗi đọc dữ liệu assets/data/: ${e.message}"
                 )
             }
@@ -116,7 +127,7 @@ fun HinaTbcBookApp() {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Đang nạp dữ liệu Cat, Combo, Orb & Icon...")
+                        Text("Đang nạp dữ liệu Cat, Combo, Stage & Enemy...")
                     }
                 }
             }
@@ -136,20 +147,25 @@ fun HinaTbcBookApp() {
                         Tab(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
-                            text = { Text("Cats (${db.catGroups.size})") }
+                            text = { Text("Cats", maxLines = 1) }
                         )
                         Tab(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
                             text = {
-                                val badge = if (selectedComboIds.isNotEmpty()) "${selectedComboIds.size} bật" else "${db.combos.size}"
-                                Text("Combos ($badge)")
+                                val label = if (selectedComboIds.isNotEmpty()) "Combos (${selectedComboIds.size})" else "Combos"
+                                Text(label, maxLines = 1)
                             }
                         )
                         Tab(
                             selected = selectedTab == 2,
                             onClick = { selectedTab = 2 },
-                            text = { Text("Enemies (${db.enemies.size})") }
+                            text = { Text("Enemies", maxLines = 1) }
+                        )
+                        Tab(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            text = { Text("Stages", maxLines = 1) }
                         )
                     }
 
@@ -175,7 +191,12 @@ fun HinaTbcBookApp() {
                             },
                             onClearAll = { selectedComboIds = emptySet() }
                         )
-                        else -> EnemyViewerScreen(
+                        2 -> EnemyViewerScreen(
+                            enemies = db.enemies,
+                            iconLoader = db.iconLoader
+                        )
+                        else -> StageViewerScreen(
+                            stageMaps = db.stageMaps,
                             enemies = db.enemies,
                             iconLoader = db.iconLoader
                         )
@@ -228,6 +249,248 @@ private fun EnemyIconView(
             contentScale = ContentScale.Fit,
             modifier = modifier.size(size).clip(RoundedCornerShape(6.dp))
         )
+    }
+}
+
+@Composable
+fun StageViewerScreen(
+    stageMaps: List<StageMap>,
+    enemies: List<EnemyUnit>,
+    iconLoader: IconPackLoader?
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedGroup by remember { mutableIntStateOf(-1) }
+    var selectedMapId by remember { mutableIntStateOf(stageMaps.firstOrNull()?.id ?: 0) }
+    var selectedStageIdx by remember { mutableIntStateOf(0) }
+    var selectedStarIdx by remember { mutableIntStateOf(0) }
+
+    val enemyById = remember(enemies) { enemies.associateBy { it.id } }
+
+    val filteredMaps = remember(stageMaps, searchQuery, selectedGroup) {
+        val q = searchQuery.trim()
+        stageMaps.filter { map ->
+            val matchGroup = selectedGroup == -1 || map.group == selectedGroup
+            val matchQuery = q.isEmpty() ||
+                map.id.toString() == q ||
+                map.name.contains(q, ignoreCase = true) ||
+                map.nameJp.contains(q, ignoreCase = true) ||
+                map.stages.any { st ->
+                    st.id.toString() == q ||
+                        st.name.contains(q, ignoreCase = true) ||
+                        st.nameJp.contains(q, ignoreCase = true)
+                }
+            matchGroup && matchQuery
+        }
+    }
+
+    val activeMap = filteredMaps.find { it.id == selectedMapId } ?: filteredMaps.firstOrNull()
+    val safeStageIdx = if (activeMap != null) {
+        selectedStageIdx.coerceIn(0, activeMap.stages.lastIndex)
+    } else 0
+    val activeStage = activeMap?.stages?.getOrNull(safeStageIdx)
+
+    val safeStarIdx = if (activeMap != null) {
+        selectedStarIdx.coerceIn(0, activeMap.starMultipliers.lastIndex)
+    } else 0
+    val starMultPct = activeMap?.starMultipliers?.getOrNull(safeStarIdx) ?: 100
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = { Text("Tìm tên Map, Stage hoặc ID (vd: Earthshaker, Korea, Legend)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    FilterChip(
+                        selected = selectedGroup == -1,
+                        onClick = { selectedGroup = -1 },
+                        label = { Text("Tất cả (${stageMaps.size})") }
+                    )
+                }
+                items(StageScheme.CATEGORIES) { cat ->
+                    FilterChip(
+                        selected = selectedGroup == cat.group,
+                        onClick = { selectedGroup = cat.group },
+                        label = { Text(cat.nameEn) }
+                    )
+                }
+            }
+        }
+
+        if (activeMap == null || activeStage == null) {
+            item { Text("Không tìm thấy Map/Stage nào phù hợp.") }
+            return@LazyColumn
+        }
+
+        item {
+            Text(
+                "Kết quả: ${filteredMaps.size} Map (hiển thị tối đa 60 kết quả đầu)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filteredMaps.take(60), key = { it.id }) { map ->
+                    FilterChip(
+                        selected = map.id == activeMap.id,
+                        onClick = {
+                            selectedMapId = map.id
+                            selectedStageIdx = 0
+                            selectedStarIdx = 0
+                        },
+                        label = { Text("#${map.id} ${map.name}") }
+                    )
+                }
+            }
+        }
+
+        item {
+            Text(
+                "Màn trong ${activeMap.name} (${activeMap.stages.size} màn):",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(activeMap.stages) { idx, st ->
+                    FilterChip(
+                        selected = idx == safeStageIdx,
+                        onClick = { selectedStageIdx = idx },
+                        label = { Text("${idx + 1}. ${st.name}") }
+                    )
+                }
+            }
+        }
+
+        // Chọn độ khó 1★..4★ nếu Map có nhiều mốc sao
+        if (activeMap.starMultipliers.size > 1) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    activeMap.starMultipliers.forEachIndexed { idx, mult ->
+                        FilterChip(
+                            selected = idx == safeStarIdx,
+                            onClick = { selectedStarIdx = idx },
+                            label = { Text("${idx + 1}★ ($mult%)") }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Thẻ thông tin tổng quan Stage
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(activeStage.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${StageScheme.categoryNameEn(activeMap.group)} • ${activeMap.name} • ID #${activeStage.id}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider()
+                    StatRow("Máu thành địch (Base HP)", formatInt(activeStage.baseHp))
+                    StatRow("Độ dài sân (Length)", "${formatInt(activeStage.stageLength)}")
+                    StatRow("Năng lượng (Energy)", "${formatInt(activeStage.energy)}")
+                    StatRow("XP nhận được", formatInt(activeStage.xp))
+                    StatRow("Giới hạn quái trên sân", "${activeStage.maxEnemies}")
+                    StatRow("Độ khó sao đang xem", "${safeStarIdx + 1}★ ($starMultPct%)")
+
+                    if (activeStage.drops.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Phần thưởng rơi màn", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.tertiary)
+                        activeStage.drops.forEach { drop ->
+                            Text(
+                                "• ${drop.chancePct}%: ${drop.rewardName} x${formatInt(drop.amount)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Danh sách quái xuất hiện trong màn (Enemy Spawns)
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Lịch xuất hiện quái (${activeStage.enemySpawns.size} dòng)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    HorizontalDivider()
+
+                    activeStage.enemySpawns.forEachIndexed { idx, spawn ->
+                        val enemy = enemyById[spawn.enemyId]
+                        val effMag = ((spawn.magnificationPct.toLong() * starMultPct.toLong()) / 100L).toInt().coerceAtLeast(1)
+                        val computed = enemy?.let { StatCalculator.computeEnemy(it, effMag, effMag) }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                EnemyIconView(
+                                    iconLoader = iconLoader,
+                                    enemyId = spawn.enemyId,
+                                    size = 40.dp
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    val bossTag = if (spawn.isBoss) "[BOSS] " else ""
+                                    val countTag = if (spawn.count == 0) "∞" else "x${spawn.count}"
+                                    val eName = enemy?.name ?: "Enemy #${spawn.enemyId}"
+                                    Text(
+                                        text = "${idx + 1}. $bossTag$eName ($countTag • $effMag%)",
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (spawn.isBoss) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    val respawnText = when {
+                                        spawn.count == 1 -> "1 lần"
+                                        spawn.minRespawnFrames == spawn.maxRespawnFrames ->
+                                            "Mỗi ${StatCalculator.formatSec(spawn.minRespawnFrames)}"
+                                        else ->
+                                            "Mỗi ${StatCalculator.formatSec(spawn.minRespawnFrames)} ~ ${StatCalculator.formatSec(spawn.maxRespawnFrames)}"
+                                    }
+                                    val triggerText = buildString {
+                                        append("Ra lúc ${StatCalculator.formatSec(spawn.startFrame)}")
+                                        append(" • $respawnText")
+                                        append(" • Thành <= ${spawn.baseHpTriggerPct}%")
+                                        if (spawn.killCountTrigger > 0) append(" • Sau ${spawn.killCountTrigger} kill")
+                                    }
+                                    Text(
+                                        text = triggerText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (computed != null) {
+                                        Text(
+                                            text = "HP: ${formatInt(computed.hp)} • DMG: ${formatInt(computed.totalDamage)} • DPS: ${formatInt(computed.dps)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -518,7 +781,6 @@ fun CatViewerScreen(
             }
         }
 
-        // Khung gắn 1-2 ô Talent Orb
         item {
             TalentOrbEditorCard(
                 cat = cat,
@@ -531,7 +793,6 @@ fun CatViewerScreen(
             )
         }
 
-        // Bảng bật/tắt Effect & Ability
         item {
             EffectSimulatorCard(
                 profile = effectProfile,
@@ -542,7 +803,6 @@ fun CatViewerScreen(
             )
         }
 
-        // Bảng thời gian Hiệu ứng khống chế (CC)
         if (ccEffects.isNotEmpty()) {
             item {
                 CcEffectsCard(
@@ -552,7 +812,6 @@ fun CatViewerScreen(
             }
         }
 
-        // Bảng cấu hình Talent / Ultra Talent
         item {
             TalentEditorCard(
                 cat = cat,
@@ -561,7 +820,6 @@ fun CatViewerScreen(
             )
         }
 
-        // Bảng tổng hợp chỉ số thực chiến
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
