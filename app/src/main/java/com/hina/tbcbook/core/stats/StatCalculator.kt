@@ -1,626 +1,316 @@
-package com.hina.tbcbook.core.stats
+package com.hina.tbcbook
 
-import java.util.Locale
+import com.hina.tbcbook.core.parser.ComboTsvParser
+import com.hina.tbcbook.core.parser.TbcTsvParser
+import com.hina.tbcbook.core.stats.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
-object StatCalculator {
+class StatCalculatorTest {
 
-    fun formatSec(frames: Int): String =
-        String.format(Locale.US, "%.2fs", frames / 30.0)
+    private val typeBCurve = TbcTsvParser.LEVEL_CURVES.getValue(2)
+    private val bahamutCurve = TbcTsvParser.LEVEL_CURVES.getValue(1)
 
-    fun formatSecFrames(frames: Int): String =
-        String.format(Locale.US, "%.2fs (%df)", frames / 30.0, frames)
-
-    /**
-     * Mục 3 stats.pdf: S(c, L) tính hoàn toàn bằng số nguyên 64-bit.
-     * Dừng cộng bước từ s = 200 trở đi (phẳng từ level 200).
-     */
-    fun scaleStat(baseCol: Int, level: Int, curve: List<Int>): Long {
-        if (level < 1) return 0L
-        val c = baseCol.toLong()
-        var sumCurve = 0L
-        val maxStep = minOf(level - 1, 199)
-        for (s in 1..maxStep) {
-            val k = s / 10
-            val entry = curve.getOrElse(k) { 0 }.toLong()
-            sumCurve += entry
-        }
-        return (100L * c + sumCurve * c + 50L) / 100L
-    }
-
-    /**
-     * Tên hiển thị của từng Talent ID (đọc từ cat.tsv).
-     */
-    fun talentDisplayName(talentId: Int): String = when (talentId) {
-        1 -> "Weaken"
-        2 -> "Freeze"
-        3 -> "Slow"
-        5 -> "Strong Against"
-        6 -> "Resistant"
-        7 -> "Massive Damage"
-        8 -> "Knockback"
-        10 -> "Strengthen"
-        11 -> "Survive"
-        13 -> "Critical"
-        14 -> "Zombie Killer"
-        15 -> "Barrier Breaker"
-        16 -> "Double Bounty"
-        17 -> "Wave Attack"
-        18 -> "Resist Weaken"
-        19 -> "Resist Freeze"
-        20 -> "Resist Slow"
-        21 -> "Resist Knockback"
-        22 -> "Resist Wave"
-        25 -> "Cost Down"
-        26 -> "Recover Speed Up"
-        27 -> "Move Speed Up"
-        28 -> "Improve Knockbacks"
-        29 -> "Immune to Curse"
-        30 -> "Resist Curse"
-        31 -> "Attack Buff"
-        32 -> "Defense Buff"
-        33 -> "Target Red"
-        34 -> "Target Floating"
-        35 -> "Target Black"
-        36 -> "Target Metal"
-        37 -> "Target Angel"
-        38 -> "Target Alien"
-        39 -> "Target Zombie"
-        40 -> "Target Relic"
-        41 -> "Target Traitless"
-        44 -> "Immune to Weaken"
-        45 -> "Immune to Freeze"
-        46 -> "Immune to Slow"
-        47 -> "Immune to Knockback"
-        48 -> "Immune to Wave"
-        49 -> "Immune to Warp"
-        50 -> "Savage Blow"
-        51 -> "Dodge Attack"
-        52 -> "Resist Toxic"
-        53 -> "Immune to Toxic"
-        54 -> "Resist Surge"
-        55 -> "Immune to Surge"
-        56 -> "Surge Attack"
-        57 -> "Target Aku"
-        58 -> "Shield Piercer"
-        59 -> "Soulstrike"
-        60 -> "Curse"
-        61 -> "Attack Frequency Up (TBA Down)"
-        62 -> "Mini-Wave"
-        63 -> "Colossus Slayer"
-        64 -> "Behemoth Slayer"
-        65 -> "Mini-Surge"
-        66 -> "Sage Slayer"
-        67 -> "Explosion"
-        68 -> "Immune to Explosion"
-        69 -> "Counter-Surge"
-        71 -> "Attack Buff+"
-        72 -> "Defense Buff+"
-        73 -> "Recharge Cut"
-        else -> "Talent #$talentId"
-    }
-
-    /**
-     * Format mô tả chi tiết giá trị của 1 Talent tại cấp độ `level` đang chọn (đã quy đổi giây).
-     */
-    fun describeTalentAtLevel(talent: CatTalent, level: Int, unit: CatForm? = null): String {
-        val name = talentDisplayName(talent.id)
-        if (level <= 0) return "$name: Tắt"
-        val p0 = talent.evalParam(level, 0)
-        val p1 = talent.evalParam(level, 1)
-        val p2 = talent.evalParam(level, 2)
-        val p3 = talent.evalParam(level, 3)
-
-        return when (talent.id) {
-            1 -> {
-                val nativeWeaken = unit?.let { parseNativeAbility(it.rawAbilities, 21) }
-                if (nativeWeaken != null) {
-                    val ch = nativeWeaken.getOrElse(0) { 0 } + p0
-                    val dur = nativeWeaken.getOrElse(2) { 0 } + p1
-                    val toPct = maxOf(nativeWeaken.getOrElse(1) { 100 } - p2, 0)
-                    "$name: $ch% xuống $toPct% (${formatSecFrames(dur)})"
-                } else {
-                    val toPct = maxOf(100 - p2, 0)
-                    "$name: $p0% xuống $toPct% (${formatSecFrames(p1)})"
-                }
-            }
-            2, 3, 51, 60 -> {
-                val parts = buildList {
-                    if (p0 > 0) add("+$p0%")
-                    if (p1 > 0) add("+${formatSecFrames(p1)}")
-                }
-                if (parts.isEmpty()) "$name: Bật" else "$name: ${parts.joinToString(" / ")}"
-            }
-            8, 11, 13, 15, 58 -> "$name: +$p0%"
-            10 -> {
-                val nativeStr = unit?.let { parseNativeAbility(it.rawAbilities, 1) }
-                val t0 = nativeStr?.getOrElse(0) { 0 }?.takeIf { it > 0 } ?: 100
-                val threshold = maxOf(t0 - p0, 0)
-                val boost = (nativeStr?.getOrElse(1) { 0 } ?: 0) + p1
-                "$name: +$boost% ATK (khi <= $threshold% HP)"
-            }
-            17, 62 -> "$name: $p0% Lv.$p1"
-            18, 19, 20, 21, 22, 30, 52, 54 -> {
-                if (p0 >= 100) "$name: Miễn nhiễm (100%)" else "$name: $p0%"
-            }
-            25 -> "$name: -${p0}¢ (Ch1) / -${(p0 * 3) / 2}¢ (Ch2/SoL)"
-            26 -> "$name: -${formatSecFrames(p0)}"
-            27 -> "$name: +$p0 Speed"
-            28 -> "$name: +$p0 KB"
-            31, 32, 71, 72 -> "$name: +$p0%"
-            50 -> "$name: $p0% (+$p1% DMG)"
-            56, 65 -> "$name: $p0% Lv.$p1 [${p2 / 4}..${(p2 + p3) / 4}]"
-            61 -> "$name: -$p0% TBA"
-            64 -> "$name: Bật (Dodge $p0% / ${formatSecFrames(p1)})"
-            67 -> "$name: $p0% (tại khoảng cách ${p1 / 4})"
-            73 -> "$name: ${formatSecFrames(p0)}"
-            else -> "$name: Đã bật"
-        }
-    }
-
-    /**
-     * Tính độc lập từng hit trong Multi-Hit theo đúng thứ tự cắt cụt số nguyên của stats.pdf.
-     */
-    private fun scaleSingleCatHit(
-        rawCol: Int,
-        unit: CatForm,
-        ctx: CatStatContext,
-        totalComboAtkPct: Int,
-        atkBuffPct: Int,
-        atkBuffPlusPct: Int,
-        legendOrbAtkPct: Int,
-        attackUpOrbPct: Int
-    ): Pair<Int, Int> {
-        val a1 = scaleStat(rawCol, ctx.level, unit.curve)
-        val a2 = (ctx.treasureAtkPct.toLong() * a1) / 100L + a1
-        val a3 = ((totalComboAtkPct.toLong() + 100L) * a2) / 100L
-        val bAtk = atkBuffPct + if (unit.formIndex >= 2) legendOrbAtkPct else 0
-        val a4 = if (bAtk > 0) (a3 * (bAtk.toLong() + 100L)) / 100L else a3
-        val dmg = (if (atkBuffPlusPct > 0) (a4 * (atkBuffPlusPct.toLong() + 100L)) / 100L else a4).toInt()
-
-        // Mục 11 (d16): Attack Up Orb cộng thẳng theo % cột sát thương gốc (IS), không nhân ability (form >= 2)
-        val dmgWithOrb = if (unit.formIndex >= 2 && attackUpOrbPct > 0) {
-            (dmg.toLong() + (rawCol.toLong() * attackUpOrbPct.toLong()) / 100L).toInt()
-        } else {
-            dmg
-        }
-        return dmg to dmgWithOrb
-    }
-
-    fun computeCat(
-        unit: CatForm,
-        ctx: CatStatContext,
-        combo: ComboAggregate = ComboAggregate(),
-        orb: OrbAggregate = OrbAggregate()
-    ): ComputedCatStats {
-        // Mục 1 stats.pdf: Talent chỉ có hiệu lực khi form >= 2 và level > 0
-        val talentsActive = unit.formIndex >= 2
-        val activeTalentsById = if (talentsActive) {
-            unit.talents.associateBy { it.id }
-        } else {
-            emptyMap()
-        }
-
-        fun talLevel(id: Int): Int = if (talentsActive) (ctx.talentLevels[id] ?: 0) else 0
-        fun hasTal(id: Int): Boolean = activeTalentsById.containsKey(id) && talLevel(id) > 0
-        fun talParam(id: Int, p: Int): Int {
-            val t = activeTalentsById[id] ?: return 0
-            return t.evalParam(talLevel(id), p)
-        }
-
-        // Gộp chỉ số Cat Combo đang bật với CatStatContext
-        val totalComboDefUpPct = ctx.comboDefUpPct + combo.unitDefenseUpPct
-        val totalComboAtkUpPct = ctx.comboAtkUpPct + combo.unitAttackUpPct
-        val totalComboSpeedUpPct = ctx.comboSpeedUpPct + combo.unitSpeedUpPct
-        val totalComboResearchUpPct = ctx.comboResearchUpPct + combo.researchPowerUpPct
-        val allComboCostDownPcts = ctx.comboCostDownPcts + combo.deployCostDownPcts
-
-        // Gộp Talent từ bảng unit với các giá trị ghi đè thủ công trong ctx (nếu có)
-        val totalHealthBuffPct = ctx.talHealthBuffPct + talParam(32, 0)
-        val totalHealthBuffPlusPct = ctx.talHealthBuffPlusPct + talParam(72, 0)
-        val totalAttackBuffPct = ctx.talAttackBuffPct + talParam(31, 0)
-        val totalAttackBuffPlusPct = ctx.talAttackBuffPlusPct + talParam(71, 0)
-        val totalMoveSpeedUp = ctx.talMoveSpeedUp + talParam(27, 0)
-        val totalTbaDownPct = (ctx.talTbaDownPct + talParam(61, 0)).coerceIn(0, 100)
-        val totalRecoverSpeedUp = ctx.talRecoverSpeedUpFrames + talParam(26, 0)
-        val totalCostDown = ctx.talCostDown + talParam(25, 0)
-        val totalKnockbacks = unit.knockbacks + talParam(28, 0)
-
-        // Gộp Legend Boost Orb (SoL/UL) và Attack Up Orb từ ctx + OrbAggregate
-        val effectiveLegendHpPct = maxOf(ctx.legendOrbHpPct, orb.legendBoostPct)
-        val effectiveLegendAtkPct = maxOf(ctx.legendOrbAtkPct, orb.legendBoostPct)
-        val effectiveAttackUpOrbPct = ctx.attackUpOrbPct + orb.attackUpPct
-
-        // 1. HP (Mục 4 stats.pdf: 64-bit -> lo32, tách riêng HealthBuff và HealthBuffPlus)
-        val v1 = scaleStat(unit.baseHp, ctx.level, unit.curve)
-        val v2 = (ctx.treasureHpPct.toLong() * v1) / 100L + v1
-        val v3 = ((totalComboDefUpPct.toLong() + 100L) * v2) / 100L
-        val bHp = totalHealthBuffPct + if (unit.formIndex >= 2) effectiveLegendHpPct else 0
-        val v4 = if (bHp > 0) (v3 * (bHp.toLong() + 100L)) / 100L else v3
-        val hpMax = (if (totalHealthBuffPlusPct > 0) {
-            (v4 * (totalHealthBuffPlusPct.toLong() + 100L)) / 100L
-        } else {
-            v4
-        }).toInt()
-
-        // 2. Multi-Hit Attack Damage (Mục 5 stats.pdf: tính riêng từng hit)
-        val computedHits = unit.hits.map { hit ->
-            val (dmg, dmgOrb) = scaleSingleCatHit(
-                rawCol = hit.baseDamage,
-                unit = unit,
-                ctx = ctx,
-                totalComboAtkPct = totalComboAtkUpPct,
-                atkBuffPct = totalAttackBuffPct,
-                atkBuffPlusPct = totalAttackBuffPlusPct,
-                legendOrbAtkPct = effectiveLegendAtkPct,
-                attackUpOrbPct = effectiveAttackUpOrbPct
-            )
-            ComputedHit(
-                damage = dmg,
-                damageWithOrb = dmgOrb,
-                hitFrame = hit.hitFrame,
-                canProc = hit.canProc,
-                ldStart = hit.ldStart,
-                ldWidth = hit.ldWidth
-            )
-        }
-
-        // 3. Speed (Mục 6.1 stats.pdf)
-        val speed = if (unit.speed == 0 && totalMoveSpeedUp == 0) {
-            0
-        } else {
-            val internalSpeed = ((totalComboSpeedUpPct + 100) * (unit.speed * 2 + 2 * totalMoveSpeedUp)) / 100
-            internalSpeed / 2
-        }
-
-        // 4. Attack Interval / TBA & Attack Cycle (Mục 6.2 stats.pdf)
-        val effectiveTba = if (unit.tbaFrames <= 0) {
-            0
-        } else {
-            ((100 - totalTbaDownPct) * unit.tbaFrames) / 100
-        }
-        val lastHitFrame = unit.hits.maxOfOrNull { it.hitFrame } ?: 0
-        val attackCycle = when {
-            totalTbaDownPct == 0 && unit.baseAttackFrequency > 0 -> unit.baseAttackFrequency
-            effectiveTba <= 0 -> (lastHitFrame + unit.backswingFrames).coerceAtLeast(1)
-            else -> maxOf(
-                lastHitFrame + unit.backswingFrames,
-                lastHitFrame + effectiveTba - 1
-            ).coerceAtLeast(1)
-        }
-
-        // 5. Cooldown & Recharge (Mục 6.3 & 6.4 stats.pdf + Shortened Cooldown Orb, sàn 60f = 2.00s)
-        val cooldown = maxOf(unit.baseCooldownFrames - totalRecoverSpeedUp, 0)
-        val r = ctx.treasureRechargeFrames + 6 * ctx.researchLevel
-        val w = cooldown - r - (totalComboResearchUpPct * r) / 100
-        val wAfterOrb = if (orb.shortenedCooldownPct > 0 && w > 60) {
-            (w * (100 - orb.shortenedCooldownPct)) / 100
-        } else {
-            w
-        }
-        val recharge = if (wAfterOrb >= 61) wAfterOrb else 60
-
-        // 6. Deploy Cost (Mục 6.5 stats.pdf + Combo Cost Down + Production Cost Down Orb)
-        val rawCostCents = unit.baseCostCh1 * 100
-        val bCost = maxOf(rawCostCents - 100 * totalCostDown, 0) / 100
-        val tCost = (ctx.chapterCostTier + 2) * bCost
-        var costCents = (tCost / 2) * 100
-        for (comboDown in allComboCostDownPcts) {
-            costCents = ((100 - comboDown) * costCents / 10000) * 100
-        }
-        if (orb.productionCostDownPct > 0) {
-            costCents = ((100 - orb.productionCostDownPct) * costCents / 10000) * 100
-        }
-        val deployCost = maxOf(costCents, 0) / 100
-
-        val totalDamage = computedHits.sumOf { it.damage }
-        val totalDamageWithOrb = computedHits.sumOf { it.damageWithOrb }
-        val dps = ((totalDamage.toLong() * 30L) / attackCycle.toLong()).toInt()
-
-        // 7. Strengthen (Mục 7.2 & Mục 11 d3 stats.pdf: cộng thêm Combo Strengthen Effects Up nếu unit có Strengthen)
-        val nativeStr = parseNativeAbility(unit.rawAbilities, 1)
-        val nativeThreshold = nativeStr?.getOrElse(0) { 0 } ?: 0
-        val nativeBoost = nativeStr?.getOrElse(1) { 0 } ?: 0
-        val hasStrTal = hasTal(10)
-        val t0 = when {
-            nativeThreshold != 0 -> nativeThreshold
-            hasStrTal -> 100
-            else -> 0
-        }
-        val strengthenThreshold = if (hasStrTal) maxOf(t0 - talParam(10, 0), 0) else maxOf(t0, 0)
-        val baseStrengthenBoost = nativeBoost + talParam(10, 1)
-        val strengthenBoost = if (baseStrengthenBoost > 0 && strengthenThreshold > 0) {
-            baseStrengthenBoost + combo.strengthenEffectUpPct
-        } else {
-            0
-        }
-        val strengthenedTotalDamage = if (strengthenBoost > 0 && strengthenThreshold > 0) {
-            computedHits.sumOf { hit ->
-                ((hit.damage.toLong() * (strengthenBoost + 100).toLong()) / 100L).toInt()
-            }
-        } else {
-            0
-        }
-        val strengthenedDps = if (strengthenedTotalDamage > 0) {
-            ((strengthenedTotalDamage.toLong() * 30L) / attackCycle.toLong()).toInt()
-        } else {
-            0
-        }
-
-        // 8. Gộp Target Trait từ Talent (T33..T41, T57)
-        val extraTraits = buildList {
-            if (hasTal(33)) add("Red")
-            if (hasTal(34)) add("Floating")
-            if (hasTal(35)) add("Black")
-            if (hasTal(36)) add("Metal")
-            if (hasTal(37)) add("Angel")
-            if (hasTal(38)) add("Alien")
-            if (hasTal(39)) add("Zombie")
-            if (hasTal(40)) add("Relic")
-            if (hasTal(41)) add("Traitless")
-            if (hasTal(57)) add("Aku")
-        }
-        val effectiveTraits = (unit.traits + extraTraits).distinct()
-
-        // 9. Tóm tắt các Talent đang bật cho UI
-        val activeTalentEffects = if (talentsActive) {
-            unit.talents.mapNotNull { t ->
-                val lv = talLevel(t.id)
-                if (lv > 0) {
-                    val tag = if (t.isUltra) "[Ultra] " else ""
-                    "$tag${describeTalentAtLevel(t, lv, unit)}"
-                } else {
-                    null
-                }
-            }
-        } else {
-            emptyList()
-        }
-
-        return ComputedCatStats(
-            hp = hpMax,
-            hits = computedHits,
-            totalDamage = totalDamage,
-            totalDamageWithOrb = totalDamageWithOrb,
-            dps = dps,
-            speed = speed,
-            knockbacks = totalKnockbacks,
-            deployCost = deployCost,
-            rechargeFrames = recharge,
-            effectiveTbaFrames = effectiveTba,
-            attackCycleFrames = attackCycle,
-            strengthenThresholdPct = strengthenThreshold,
-            strengthenBoostPct = strengthenBoost,
-            strengthenedTotalDamage = strengthenedTotalDamage,
-            strengthenedDps = strengthenedDps,
-            effectiveTraits = effectiveTraits,
-            activeTalentEffects = activeTalentEffects
+    @Test
+    fun testMultiHitIndependentIntegerTruncation() {
+        val unit = CatForm(
+            id = 999, formIndex = 2, name = "MultiTest", rarity = 4, curveId = 2, curve = typeBCurve,
+            baseHp = 1000,
+            hits = listOf(
+                AttackHit(101, hitFrame = 10, canProc = true),
+                AttackHit(101, hitFrame = 20, canProc = false),
+                AttackHit(101, hitFrame = 30, canProc = true)
+            ),
+            speed = 10, range = 300, knockbacks = 3,
+            baseCostCh1 = 1000, baseCooldownFrames = 300,
+            backswingFrames = 15, tbaFrames = 0, baseAttackFrequency = 45
         )
+        val stats = StatCalculator.computeCat(unit, CatStatContext(level = 1, attackUpOrbPct = 100))
+        assertEquals(listOf(252, 252, 252), stats.hits.map { it.damage })
+        assertEquals(756, stats.totalDamage)
+        assertEquals(1059, stats.totalDamageWithOrb)
+        assertEquals(45, stats.attackCycleFrames)
     }
 
-    /**
-     * Tính toàn bộ hiệu ứng khống chế của phe Cat (Freeze, Slow, Weaken, Curse, Dodge, Knockback):
-     * - Fruit Treasure: +20% thời gian (Freeze/Slow/Weaken/Curse/Dodge) và +30% khoảng đẩy lùi (Knockback).
-     * - Aku / Relic / Traitless không có Fruit Treasure nên giữ nguyên thời gian gốc trước khi nhân Combo.
-     * - Cat Combo khống chế (Freeze/Slow/Weaken/Knockback Up) nhân thêm (100 + combo%) / 100 lên cả 2 nhóm hệ.
-     */
-    fun computeCatCcEffects(
-        unit: CatForm,
-        ctx: CatStatContext,
-        computed: ComputedCatStats,
-        combo: ComboAggregate = ComboAggregate(),
-        orb: OrbAggregate = OrbAggregate()
-    ): List<ComputedCcEffect> {
-        val talentsActive = unit.formIndex >= 2
-        val talentsById = if (talentsActive) unit.talents.associateBy { it.id } else emptyMap()
-        fun talLevel(id: Int): Int = if (talentsActive) (ctx.talentLevels[id] ?: 0) else 0
-        fun hasTal(id: Int): Boolean = talentsById.containsKey(id) && talLevel(id) > 0
-        fun talParam(id: Int, p: Int): Int = talentsById[id]?.evalParam(talLevel(id), p) ?: 0
+    @Test
+    fun testBalrogTalentsAndFormGate() {
+        val rawBalrogTalents =
+            "0|10|10|67|67|20|200|0|0|0|0|10|7|-1|0|" +
+            "22|10|5|50|0|0|0|0|0|0|22|8|-1|0|" +
+            "32|10|2|20|0|0|0|0|0|0|27|8|-1|0|" +
+            "31|10|2|20|0|0|0|0|0|0|28|8|-1|0|" +
+            "25|10|50|500|0|0|0|0|0|0|31|8|-1|0"
+        val talents = TbcTsvParser.parseTalents(rawBalrogTalents)
+        assertEquals(5, talents.size)
 
-        val cycle = computed.attackCycleFrames.coerceAtLeast(1).toDouble()
-        val procHits = computed.hits.count { it.canProc }.coerceAtLeast(1).toDouble()
-
-        fun calcDuration(baseFrames: Int, hasTreasure: Boolean, comboPct: Int): Int {
-            val afterTreasure = if (hasTreasure) (baseFrames * 120) / 100 else baseFrames
-            return (afterTreasure * (100 + comboPct)) / 100
-        }
-
-        fun calcUptime(frames: Int, chancePct: Int): Double =
-            (frames.toDouble() * (chancePct / 100.0) * procHits / cycle) * 100.0
-
-        return buildList {
-            // 1. Freeze (Native 22@chance!dur + Talent 2 + Combo Freeze Up)
-            val nFreeze = parseNativeAbility(unit.rawAbilities, 22)
-            val freezeChance = ((nFreeze?.getOrElse(0) { 0 } ?: 0) + talParam(2, 0)).coerceIn(0, 100)
-            val freezeBase = (nFreeze?.getOrElse(1) { 0 } ?: 0) + talParam(2, 1)
-            if (freezeChance > 0 && freezeBase > 0) {
-                val tFrames = calcDuration(freezeBase, hasTreasure = true, comboPct = combo.freezeEffectUpPct)
-                val ntFrames = calcDuration(freezeBase, hasTreasure = false, comboPct = combo.freezeEffectUpPct)
-                add(
-                    ComputedCcEffect(
-                        name = "Freeze",
-                        chancePct = freezeChance,
-                        baseFrames = freezeBase,
-                        treasureFrames = tFrames,
-                        noTreasureFrames = ntFrames,
-                        comboBonusPct = combo.freezeEffectUpPct,
-                        uptimeTreasurePct = calcUptime(tFrames, freezeChance),
-                        uptimeNoTreasurePct = calcUptime(ntFrames, freezeChance)
-                    )
-                )
-            }
-
-            // 2. Slow (Native 23@chance!dur + Talent 3 + Combo Slow Up)
-            val nSlow = parseNativeAbility(unit.rawAbilities, 23)
-            val slowChance = ((nSlow?.getOrElse(0) { 0 } ?: 0) + talParam(3, 0)).coerceIn(0, 100)
-            val slowBase = (nSlow?.getOrElse(1) { 0 } ?: 0) + talParam(3, 1)
-            if (slowChance > 0 && slowBase > 0) {
-                val tFrames = calcDuration(slowBase, hasTreasure = true, comboPct = combo.slowEffectUpPct)
-                val ntFrames = calcDuration(slowBase, hasTreasure = false, comboPct = combo.slowEffectUpPct)
-                add(
-                    ComputedCcEffect(
-                        name = "Slow",
-                        chancePct = slowChance,
-                        baseFrames = slowBase,
-                        treasureFrames = tFrames,
-                        noTreasureFrames = ntFrames,
-                        comboBonusPct = combo.slowEffectUpPct,
-                        uptimeTreasurePct = calcUptime(tFrames, slowChance),
-                        uptimeNoTreasurePct = calcUptime(ntFrames, slowChance)
-                    )
-                )
-            }
-
-            // 3. Weaken (Native 21@chance!toPct!dur + Talent 1 + Combo Weaken Up)
-            val nWeaken = parseNativeAbility(unit.rawAbilities, 21)
-            if (nWeaken != null || hasTal(1)) {
-                val weakenChance = ((nWeaken?.getOrElse(0) { 0 } ?: 0) + talParam(1, 0)).coerceIn(0, 100)
-                val baseToPct = nWeaken?.getOrElse(1) { 100 } ?: 100
-                val weakenToPct = maxOf(baseToPct - talParam(1, 2), 0)
-                val weakenBase = (nWeaken?.getOrElse(2) { 0 } ?: 0) + talParam(1, 1)
-                if (weakenChance > 0 && weakenBase > 0) {
-                    val tFrames = calcDuration(weakenBase, hasTreasure = true, comboPct = combo.weakenEffectUpPct)
-                    val ntFrames = calcDuration(weakenBase, hasTreasure = false, comboPct = combo.weakenEffectUpPct)
-                    add(
-                        ComputedCcEffect(
-                            name = "Weaken",
-                            chancePct = weakenChance,
-                            extraDetail = "xuống $weakenToPct% ATK",
-                            baseFrames = weakenBase,
-                            treasureFrames = tFrames,
-                            noTreasureFrames = ntFrames,
-                            comboBonusPct = combo.weakenEffectUpPct,
-                            uptimeTreasurePct = calcUptime(tFrames, weakenChance),
-                            uptimeNoTreasurePct = calcUptime(ntFrames, weakenChance)
-                        )
-                    )
-                }
-            }
-
-            // 4. Curse (Native 33@chance!dur + Talent 60, chịu ảnh hưởng +20% Fruit Treasure)
-            val nCurse = parseNativeAbility(unit.rawAbilities, 33)
-            val curseChance = ((nCurse?.getOrElse(0) { 0 } ?: 0) + talParam(60, 0)).coerceIn(0, 100)
-            val curseBase = (nCurse?.getOrElse(1) { 0 } ?: 0) + talParam(60, 1)
-            if (curseChance > 0 && curseBase > 0) {
-                val tFrames = calcDuration(curseBase, hasTreasure = true, comboPct = 0)
-                val ntFrames = calcDuration(curseBase, hasTreasure = false, comboPct = 0)
-                add(
-                    ComputedCcEffect(
-                        name = "Curse",
-                        chancePct = curseChance,
-                        baseFrames = curseBase,
-                        treasureFrames = tFrames,
-                        noTreasureFrames = ntFrames,
-                        uptimeTreasurePct = calcUptime(tFrames, curseChance),
-                        uptimeNoTreasurePct = calcUptime(ntFrames, curseChance)
-                    )
-                )
-            }
-
-            // 5. Dodge Attack (Native 32@chance!dur + Talent 51, chịu ảnh hưởng +20% Fruit Treasure)
-            val nDodge = parseNativeAbility(unit.rawAbilities, 32)
-            val dodgeChance = ((nDodge?.getOrElse(0) { 0 } ?: 0) + talParam(51, 0)).coerceIn(0, 100)
-            val dodgeBase = (nDodge?.getOrElse(1) { 0 } ?: 0) + talParam(51, 1)
-            if (dodgeChance > 0 && dodgeBase > 0) {
-                val tFrames = calcDuration(dodgeBase, hasTreasure = true, comboPct = 0)
-                val ntFrames = calcDuration(dodgeBase, hasTreasure = false, comboPct = 0)
-                add(
-                    ComputedCcEffect(
-                        name = "Dodge Attack",
-                        chancePct = dodgeChance,
-                        baseFrames = dodgeBase,
-                        treasureFrames = tFrames,
-                        noTreasureFrames = ntFrames
-                    )
-                )
-            }
-
-            // 5b. Dodge Attack (All) từ Ability Orb (tách roll riêng theo stats.pdf, mặc định 30f = 1.00s)
-            if (orb.dodgeAllChancePct > 0) {
-                add(
-                    ComputedCcEffect(
-                        name = "Dodge (All Orb)",
-                        chancePct = orb.dodgeAllChancePct,
-                        extraDetail = "Roll riêng mọi hệ",
-                        baseFrames = 30,
-                        treasureFrames = 30,
-                        noTreasureFrames = 30
-                    )
-                )
-            }
-
-            // 6. Knockback (Native 30@chance + Talent 8 + Fruit Treasure +30% khoảng đẩy + Combo Knockback Up)
-            val nKb = parseNativeAbility(unit.rawAbilities, 30)
-            val kbChance = ((nKb?.getOrElse(0) { 0 } ?: 0) + talParam(8, 0)).coerceIn(0, 100)
-            if (kbChance > 0) {
-                val comboFactor = (100.0 + combo.knockbackEffectUpPct) / 100.0
-                add(
-                    ComputedCcEffect(
-                        name = "Knockback",
-                        chancePct = kbChance,
-                        isDistanceEffect = true,
-                        treasureDistanceMult = 1.3 * comboFactor,
-                        noTreasureDistanceMult = 1.0 * comboFactor,
-                        comboBonusPct = combo.knockbackEffectUpPct
-                    )
-                )
-            }
-        }
-    }
-
-    /**
-     * Tính chỉ số phe Enemy theo magnification HP% và ATK% (số nguyên 64-bit, tính riêng từng hit).
-     */
-    fun computeEnemy(enemy: EnemyUnit, hpMagPct: Int, atkMagPct: Int): ComputedEnemyStats {
-        val hp = ((enemy.baseHp.toLong() * hpMagPct.toLong()) / 100L).toInt()
-        val computedHits = enemy.hits.map { hit ->
-            val dmg = ((hit.baseDamage.toLong() * atkMagPct.toLong()) / 100L).toInt()
-            ComputedHit(
-                damage = dmg,
-                damageWithOrb = dmg,
-                hitFrame = hit.hitFrame,
-                canProc = hit.canProc,
-                ldStart = hit.ldStart,
-                ldWidth = hit.ldWidth
-            )
-        }
-        val akuShield = ((enemy.akuShieldHp.toLong() * hpMagPct.toLong()) / 100L).toInt()
-
-        val lastHitFrame = enemy.hits.maxOfOrNull { it.hitFrame } ?: 0
-        val cycle = if (enemy.baseAttackFrequency > 0) {
-            enemy.baseAttackFrequency
-        } else if (enemy.tbaFrames <= 0) {
-            (lastHitFrame + enemy.backswingFrames).coerceAtLeast(1)
-        } else {
-            maxOf(lastHitFrame + enemy.backswingFrames, lastHitFrame + enemy.tbaFrames - 1).coerceAtLeast(1)
-        }
-
-        val totalDamage = computedHits.sumOf { it.damage }
-        val dps = ((totalDamage.toLong() * 30L) / cycle.toLong()).toInt()
-
-        return ComputedEnemyStats(
-            hp = hp,
-            hits = computedHits,
-            totalDamage = totalDamage,
-            dps = dps,
-            barrierHp = enemy.barrierHp,
-            akuShieldHp = akuShield,
-            akuShieldRegenPct = enemy.akuShieldRegenPct,
-            attackCycleFrames = cycle
+        val balrogTf = CatForm(
+            id = 44, formIndex = 2, name = "Greater Balrog Cat", rarity = 4, curveId = 2, curve = typeBCurve,
+            baseHp = 4500, hits = listOf(AttackHit(3300, hitFrame = 24, canProc = true)),
+            speed = 12, range = 180, knockbacks = 4,
+            baseCostCh1 = 1500, baseCooldownFrames = 1100,
+            backswingFrames = 15, tbaFrames = 44, baseAttackFrequency = 67,
+            talents = talents
         )
+
+        val maxTalents = mapOf(10 to 10, 31 to 10, 32 to 10, 25 to 10)
+        val statsTf = StatCalculator.computeCat(balrogTf, CatStatContext(level = 30, talentLevels = maxTalents))
+        assertEquals(91800, statsTf.hp)
+        assertEquals(67320, statsTf.totalDamage)
+        assertEquals(33, statsTf.strengthenThresholdPct)
+        assertEquals(200, statsTf.strengthenBoostPct)
+        assertEquals(201960, statsTf.strengthenedTotalDamage)
+        assertEquals(1500, statsTf.deployCost)
+
+        val balrogF1 = balrogTf.copy(formIndex = 0)
+        val statsF1 = StatCalculator.computeCat(balrogF1, CatStatContext(level = 30, talentLevels = maxTalents))
+        assertEquals(76500, statsF1.hp)
+        assertEquals(56100, statsF1.totalDamage)
+        assertEquals(2250, statsF1.deployCost)
+        assertEquals(0, statsF1.strengthenBoostPct)
     }
 
-    private fun parseNativeAbility(rawAbilities: String, targetId: Int): List<Int>? {
-        if (rawAbilities.isBlank()) return null
-        for (token in rawAbilities.split('|')) {
-            val trimmed = token.trim()
-            val sepIdx = trimmed.indexOfFirst { it == '@' || it == '&' }
-            val id = if (sepIdx < 0) trimmed.toIntOrNull() else trimmed.substring(0, sepIdx).toIntOrNull()
-            if (id == targetId) {
-                if (sepIdx < 0) return emptyList()
-                val rest = trimmed.substring(sepIdx + 1)
-                return if (rest.isEmpty()) emptyList() else rest.split('!').mapNotNull { it.toIntOrNull() }
-            }
+    @Test
+    fun testLunaciaCcTreasureAndFreezeComboDuration() {
+        // Salvation's Daughter Lunacia: Freeze 100% 60f (2.00s), targets Red/Alien/Zombie/Relic
+        val lunacia = CatForm(
+            id = 779, formIndex = 1, name = "Salvation's Daughter Lunacia", rarity = 4, curveId = 2, curve = typeBCurve,
+            baseHp = 4000, hits = listOf(AttackHit(2000, hitFrame = 40, canProc = true)),
+            speed = 15, range = 400, knockbacks = 3,
+            baseCostCh1 = 3000, baseCooldownFrames = 3000,
+            backswingFrames = 121, tbaFrames = 0, baseAttackFrequency = 161,
+            rawAbilities = "25&|22@100!60|16&|5&|45@100!400!400",
+            traits = listOf("Red", "Alien", "Zombie", "Relic")
+        )
+        val ctx = CatStatContext(level = 30)
+        val stats = StatCalculator.computeCat(lunacia, ctx)
+
+        // Không có Combo: 72f (2.40s) cho Red/Alien/Zombie và 60f (2.00s) cho Relic
+        val ccNoCombo = StatCalculator.computeCatCcEffects(lunacia, ctx, stats)
+        assertEquals(1, ccNoCombo.size)
+        val freeze = ccNoCombo[0]
+        assertEquals("Freeze", freeze.name)
+        assertEquals(60, freeze.baseFrames)
+        assertEquals(72, freeze.treasureFrames)
+        assertEquals(60, freeze.noTreasureFrames)
+        assertEquals("2.40s", StatCalculator.formatSec(freeze.treasureFrames))
+        assertEquals("2.00s", StatCalculator.formatSec(freeze.noTreasureFrames))
+
+        // Bật Combo Freeze Up M (+20%): 86f (2.87s) cho hệ có Treasure và 72f (2.40s) cho Relic
+        val ccWithCombo = StatCalculator.computeCatCcEffects(
+            lunacia, ctx, stats, combo = ComboAggregate(freezeEffectUpPct = 20)
+        )
+        assertEquals(86, ccWithCombo[0].treasureFrames)
+        assertEquals(72, ccWithCombo[0].noTreasureFrames)
+    }
+
+    @Test
+    fun testKnockbackTreasureAndComboDistance() {
+        val unit = CatForm(
+            id = 135, formIndex = 2, name = "Supernova Cosmo", rarity = 4, curveId = 2, curve = typeBCurve,
+            baseHp = 2000, hits = listOf(AttackHit(1000, hitFrame = 100, canProc = true)),
+            speed = 10, range = 850, knockbacks = 4,
+            baseCostCh1 = 3000, baseCooldownFrames = 4000,
+            backswingFrames = 50, tbaFrames = 200, baseAttackFrequency = 299,
+            rawAbilities = "30@100|22@100!150"
+        )
+        val ctx = CatStatContext(level = 30)
+        val stats = StatCalculator.computeCat(unit, ctx)
+        val cc = StatCalculator.computeCatCcEffects(
+            unit, ctx, stats, combo = ComboAggregate(knockbackEffectUpPct = 20)
+        )
+        val kb = cc.first { it.name == "Knockback" }
+        assertTrue(kb.isDistanceEffect)
+        assertEquals(1.56, kb.treasureDistanceMult, 0.001)   // 1.3 * 1.2
+        assertEquals(1.20, kb.noTreasureDistanceMult, 0.001) // 1.0 * 1.2
+    }
+
+    @Test
+    fun testEffectOrbsAndTraitStatOrbsAndAbilityOrbs() {
+        val hits = listOf(ComputedHit(damage = 1000, damageWithOrb = 1000, hitFrame = 20, canProc = true))
+
+        // 1. Strong Effect Up (S: +0.3x ATK, -10% taken) + Combo Strong Sm (+10%)
+        val strongOrb = TalentOrbScheme.aggregate(
+            orbs = listOf(EquippedOrb(OrbType.STRONG_EFFECT_UP, OrbRank.S)),
+            formIndex = 2, maxSlots = 1,
+            hasStrongAgainst = true, hasMassiveDamage = false, hasResistant = false
+        )
+        val strongRes = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasStrongAgainst = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.STRONG_AGAINST), useFruitTreasure = true),
+            combo = ComboAggregate(strongEffectUpPct = 10),
+            orb = strongOrb
+        )
+        assertEquals(2310L, strongRes.totalMaxDamage) // (1.8 + 0.3) * 1.1
+        assertEquals(30864L, strongRes.effectiveHp)   // 2.5 / 0.9 / 0.9
+
+        // Effect Orb tự vô hiệu nếu unit không có Effect tương ứng
+        val invalidStrongOrb = TalentOrbScheme.aggregate(
+            orbs = listOf(EquippedOrb(OrbType.STRONG_EFFECT_UP, OrbRank.S)),
+            formIndex = 2, maxSlots = 1,
+            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
+        )
+        assertEquals(0, invalidStrongOrb.strongAtkAddThousandths)
+
+        // 2. Massive Damage Up (S: +0.5x) + Combo Massive M (+20%) -> (4.0 + 0.5) * 1.2 = 5.4x
+        val massiveOrb = TalentOrbScheme.aggregate(
+            orbs = listOf(EquippedOrb(OrbType.MASSIVE_DAMAGE_UP, OrbRank.S)),
+            formIndex = 2, maxSlots = 1,
+            hasStrongAgainst = false, hasMassiveDamage = true, hasResistant = false
+        )
+        val massiveRes = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasMassiveDamage = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE), useFruitTreasure = true),
+            combo = ComboAggregate(massiveEffectUpPct = 20),
+            orb = massiveOrb
+        )
+        assertEquals(5400L, massiveRes.totalMaxDamage)
+
+        // 3. Tough Effect Up (S: -25% taken) + Combo Resist Sm (+10%) -> 5.0 / 0.9 / 0.75
+        val toughOrb = TalentOrbScheme.aggregate(
+            orbs = listOf(EquippedOrb(OrbType.TOUGH_EFFECT_UP, OrbRank.S)),
+            formIndex = 2, maxSlots = 1,
+            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = true
+        )
+        val resistRes = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasResistant = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.RESISTANT), useFruitTreasure = true),
+            combo = ComboAggregate(resistantEffectUpPct = 10),
+            orb = toughOrb
+        )
+        assertEquals(74074L, resistRes.effectiveHp)
+
+        // 4. Trait Stat Orbs: Attack Up S (+5x IS cộng thẳng, không nhân Massive) & Defense Up S (-20% taken)
+        val statOrbUnit = CatForm(
+            id = 500, formIndex = 2, name = "OrbTester", rarity = 4, curveId = 2, curve = typeBCurve,
+            orbCount = 2, baseHp = 1000, hits = listOf(AttackHit(100, 15, true)),
+            speed = 10, range = 300, knockbacks = 3, baseCostCh1 = 1000, baseCooldownFrames = 600,
+            backswingFrames = 15, tbaFrames = 30, baseAttackFrequency = 44, rawAbilities = "28&"
+        )
+        val statOrbs = TalentOrbScheme.aggregate(
+            orbs = listOf(
+                EquippedOrb(OrbType.ATTACK_UP, OrbRank.S),
+                EquippedOrb(OrbType.DEFENSE_UP, OrbRank.S)
+            ),
+            formIndex = 2, maxSlots = 2,
+            hasStrongAgainst = false, hasMassiveDamage = true, hasResistant = false
+        )
+        val ctx = CatStatContext(level = 1)
+        val computed = StatCalculator.computeCat(statOrbUnit, ctx, orb = statOrbs)
+        val profile = EffectCalculator.extractCatProfile(statOrbUnit, ctx, computed, orb = statOrbs)
+        val eff = EffectCalculator.computeEffectiveStats(
+            baseHp = computed.hp, hits = computed.hits, attackCycleFrames = computed.attackCycleFrames,
+            profile = profile,
+            toggle = EffectToggleState(
+                enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE, EffectKind.ATTACK_UP_ORB, EffectKind.DEFENSE_UP_ORB),
+                useFruitTreasure = true
+            ),
+            orb = statOrbs
+        )
+        // Lv1 Full EoC: HP=2500, DMG=250. Massive x4 = 1000, Attack Up S (+5*100 = +500) -> 1500 (không nhân x4)
+        assertEquals(1500L, eff.totalMaxDamage)
+        // Defense Up S (-20% taken): 2500 / 0.8 = 3125
+        assertEquals(3125L, eff.effectiveHp)
+
+        // 5. Ability Orbs: Colossus Slayer (A: 1.4x DMG / 0.8x taken) & Berserker (S: +20% AP)
+        val colBerserkOrbs = TalentOrbScheme.aggregate(
+            orbs = listOf(
+                EquippedOrb(OrbType.COLOSSUS_SLAYER, OrbRank.A),
+                EquippedOrb(OrbType.BERSERKER, OrbRank.S)
+            ),
+            formIndex = 2, maxSlots = 2,
+            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
+        )
+        val colProfile = UnitEffectProfile(
+            hasColossusSlayer = true,
+            colossusAtkPct = colBerserkOrbs.colossusAtkPct,
+            colossusDefPct = colBerserkOrbs.colossusDefPct,
+            colossusFromOrb = true,
+            berserkerOrbAtkPct = colBerserkOrbs.berserkerAtkPct
+        )
+        val colRes = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = colProfile,
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.COLOSSUS_SLAYER, EffectKind.BERSERKER_ORB)),
+            orb = colBerserkOrbs
+        )
+        // 1000 * 1.2 (Berserker S) * 1.4 (Colossus A) = 1680; HP = 10000 / 0.8 = 12500
+        assertEquals(1680L, colRes.totalMaxDamage)
+        assertEquals(12500L, colRes.effectiveHp)
+
+        // 6. Ability Orbs ảnh hưởng chỉ số gốc: Boost SoL S (+50% HP/AP), Shortened Cooldown S (-15%), Cost Down S (-30%)
+        val baseStatOrbs = TalentOrbScheme.aggregate(
+            orbs = listOf(
+                EquippedOrb(OrbType.BOOST_SOL, OrbRank.S),
+                EquippedOrb(OrbType.SHORTENED_COOLDOWN, OrbRank.S),
+                EquippedOrb(OrbType.PRODUCTION_COST_DOWN, OrbRank.S)
+            ),
+            formIndex = 2, maxSlots = 3,
+            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
+        )
+        val baseOrbUnit = statOrbUnit.copy(hits = listOf(AttackHit(1000, 15, true)))
+        val baseOrbStats = StatCalculator.computeCat(baseOrbUnit, CatStatContext(level = 1), orb = baseStatOrbs)
+        assertEquals(3750, baseOrbStats.hp)
+        assertEquals(3750, baseOrbStats.totalDamage)
+        assertEquals(285, baseOrbStats.rechargeFrames)
+        assertEquals(1050, baseOrbStats.deployCost)
+    }
+
+    @Test
+    fun testComboTsvParserAndCategoryRestriction() {
+        val combosTsv = buildString {
+            appendLine("name\ttype\tlevel\tunits\trequirement\tcategory")
+            appendLine("I LOVE JAPAN\t0\t1\t18,0,21,0,20,0,61,0\t1\t-1")
+            appendLine("惡貓古堡\t11\t0\t19,0,11,0\t1\t-1")
+            appendLine("紅色力量\t25\t5\t831,0\t1\t10")
         }
-        return null
+        val tcomboTsv = buildString {
+            appendLine("jp\ttw\ten\tkr")
+            appendLine("にっぽんいち\tI LOVE JAPAN\tCool Japan\t아이 러브 재팬")
+            appendLine("バイオハザード\t惡貓古堡\tBiohazard\t바이오하자드")
+            appendLine("レッドパワー\t紅色力量\tRed Strike\t레드 파워")
+        }
+
+        val parsed = ComboTsvParser.parseCombos(combosTsv, tcomboTsv)
+        assertEquals(3, parsed.size)
+        assertEquals("Cool Japan", parsed[0].name)
+        assertEquals(15, parsed[0].value)
+        assertEquals("Biohazard", parsed[1].name)
+        assertEquals(10, parsed[1].value)
+        assertTrue(parsed[2].isUnitRestricted)
+
+        val aggForBasicCat = CatComboScheme.aggregateForUnit(parsed, targetCatId = 0)
+        assertEquals(15, aggForBasicCat.unitAttackUpPct)
+        assertEquals(10, aggForBasicCat.researchPowerUpPct)
+        assertEquals(0, aggForBasicCat.kaijinSlayerPct)
+
+        val aggForRedRanger = CatComboScheme.aggregateForUnit(parsed, targetCatId = 831)
+        assertEquals(2500, aggForRedRanger.kaijinSlayerPct)
+    }
+
+    @Test
+    fun testParseCatTsvOrbCountAndBahamutTalent() {
+        val catTsv = buildString {
+            appendLine("rarity\tform_count\tobtain\tevol\tmax_base_level\tmax_plus_level\tegg_id\tevol_require\tevol4_require\ttalents\tversion\torb_count\txp_curve\tevol_description\tevol4_description\tlevel_curve\tobtain_stage\tevol_stage\tname_fandom\tmax_plus_level_tw")
+            appendLine("1\t3\t\t\t50\t0\t\t\t\t0|67|10|28|100|800|800|0|0|0|0|94|7|-1|0|27|10|1|10|0|0|0|0|0|0|29|8|-1|0|46|0|0|0|0|0|0|0|0|0|55|9|-1|0\t\t1\t\t\t\t1\t\t\tBahamut_Cat\t0")
+        }
+        val catStatTsv = buildString {
+            appendLine("id\tname_tw\tname_jp\tprice\tdescription\thealth_point\tknockbacks\tspeed\trange\tpreswing_1\tpreswing_2\tpreswing_3\tattack_power_1\tattack_power_2\tattack_power_3\ttime_between_attacks\tbackswing\tattack_frequency\tattack_type\ttrait\tability_enabled\tlong_distance_1\tlong_distance_2\timmunity\tability\tcd")
+            appendLine("0\t覺醒的巴哈姆特貓\t覚醒のネコムート\t3000\t\t1500\t6\t60\t200\t5\t10\t20\t5000\t200\t300\t0\t73\t93\t18\t0\t4\t\t\t0\t\t3200")
+        }
+        val tcatTsv = buildString {
+            appendLine("jp\ttw\ten\tkr")
+            appendLine("覚醒のネコムート\t覺醒的巴哈姆特貓\t\tAwakened Bahamut Cat\t각성한 무트")
+        }
+
+        val groups = TbcTsvParser.parseCatDatabase(catTsv, catStatTsv, tcatTsv)
+        val bahamut = groups[0].forms[0].copy(formIndex = 2)
+        assertEquals(1, bahamut.orbCount)
+        assertEquals(bahamutCurve, bahamut.curve)
+        assertFalse(bahamut.hits[1].canProc)
     }
 }
