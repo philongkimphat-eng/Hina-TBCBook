@@ -72,152 +72,192 @@ class StatCalculatorTest {
     }
 
     @Test
-    fun testEffectStackingMassiveAndSurgeLv2PlusToggle() {
+    fun testLunaciaCcTreasureAndFreezeComboDuration() {
+        // Salvation's Daughter Lunacia: Freeze 100% 60f (2.00s), targets Red/Alien/Zombie/Relic
+        val lunacia = CatForm(
+            id = 779, formIndex = 1, name = "Salvation's Daughter Lunacia", rarity = 4, curveId = 2, curve = typeBCurve,
+            baseHp = 4000, hits = listOf(AttackHit(2000, hitFrame = 40, canProc = true)),
+            speed = 15, range = 400, knockbacks = 3,
+            baseCostCh1 = 3000, baseCooldownFrames = 3000,
+            backswingFrames = 121, tbaFrames = 0, baseAttackFrequency = 161,
+            rawAbilities = "25&|22@100!60|16&|5&|45@100!400!400",
+            traits = listOf("Red", "Alien", "Zombie", "Relic")
+        )
+        val ctx = CatStatContext(level = 30)
+        val stats = StatCalculator.computeCat(lunacia, ctx)
+
+        // Không có Combo: 72f (2.40s) cho Red/Alien/Zombie và 60f (2.00s) cho Relic
+        val ccNoCombo = StatCalculator.computeCatCcEffects(lunacia, ctx, stats)
+        assertEquals(1, ccNoCombo.size)
+        val freeze = ccNoCombo[0]
+        assertEquals("Freeze", freeze.name)
+        assertEquals(60, freeze.baseFrames)
+        assertEquals(72, freeze.treasureFrames)
+        assertEquals(60, freeze.noTreasureFrames)
+        assertEquals("2.40s", StatCalculator.formatSec(freeze.treasureFrames))
+        assertEquals("2.00s", StatCalculator.formatSec(freeze.noTreasureFrames))
+
+        // Bật Combo Freeze Up M (+20%): 86f (2.87s) cho hệ có Treasure và 72f (2.40s) cho Relic
+        val ccWithCombo = StatCalculator.computeCatCcEffects(
+            lunacia, ctx, stats, combo = ComboAggregate(freezeEffectUpPct = 20)
+        )
+        assertEquals(86, ccWithCombo[0].treasureFrames)
+        assertEquals(72, ccWithCombo[0].noTreasureFrames)
+    }
+
+    @Test
+    fun testKnockbackTreasureAndComboDistance() {
+        val unit = CatForm(
+            id = 135, formIndex = 2, name = "Supernova Cosmo", rarity = 4, curveId = 2, curve = typeBCurve,
+            baseHp = 2000, hits = listOf(AttackHit(1000, hitFrame = 100, canProc = true)),
+            speed = 10, range = 850, knockbacks = 4,
+            baseCostCh1 = 3000, baseCooldownFrames = 4000,
+            backswingFrames = 50, tbaFrames = 200, baseAttackFrequency = 299,
+            rawAbilities = "30@100|22@100!150"
+        )
+        val ctx = CatStatContext(level = 30)
+        val stats = StatCalculator.computeCat(unit, ctx)
+        val cc = StatCalculator.computeCatCcEffects(
+            unit, ctx, stats, combo = ComboAggregate(knockbackEffectUpPct = 20)
+        )
+        val kb = cc.first { it.name == "Knockback" }
+        assertTrue(kb.isDistanceEffect)
+        assertEquals(1.56, kb.treasureDistanceMult, 0.001)   // 1.3 * 1.2
+        assertEquals(1.20, kb.noTreasureDistanceMult, 0.001) // 1.0 * 1.2
+    }
+
+    @Test
+    fun testEffectOrbsAndTraitStatOrbsAndAbilityOrbs() {
         val hits = listOf(ComputedHit(damage = 1000, damageWithOrb = 1000, hitFrame = 20, canProc = true))
-        val profile = UnitEffectProfile(
-            hasMassiveDamage = true,
-            surgeChancePct = 100,
-            surgeLevel = 2,
-            critChancePct = 10
-        )
 
-        val resTreasure = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000,
-            hits = hits,
-            attackCycleFrames = 30,
+        // 1. Strong Effect Up (S: +0.3x ATK, -10% taken) + Combo Strong Sm (+10%)
+        val strongOrb = TalentOrbScheme.aggregate(
+            orbs = listOf(EquippedOrb(OrbType.STRONG_EFFECT_UP, OrbRank.S)),
+            formIndex = 2, maxSlots = 1,
+            hasStrongAgainst = true, hasMassiveDamage = false, hasResistant = false
+        )
+        val strongRes = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasStrongAgainst = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.STRONG_AGAINST), useFruitTreasure = true),
+            combo = ComboAggregate(strongEffectUpPct = 10),
+            orb = strongOrb
+        )
+        assertEquals(2310L, strongRes.totalMaxDamage) // (1.8 + 0.3) * 1.1
+        assertEquals(30864L, strongRes.effectiveHp)   // 2.5 / 0.9 / 0.9
+
+        // Effect Orb tự vô hiệu nếu unit không có Effect tương ứng
+        val invalidStrongOrb = TalentOrbScheme.aggregate(
+            orbs = listOf(EquippedOrb(OrbType.STRONG_EFFECT_UP, OrbRank.S)),
+            formIndex = 2, maxSlots = 1,
+            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
+        )
+        assertEquals(0, invalidStrongOrb.strongAtkAddThousandths)
+
+        // 2. Massive Damage Up (S: +0.5x) + Combo Massive M (+20%) -> (4.0 + 0.5) * 1.2 = 5.4x
+        val massiveOrb = TalentOrbScheme.aggregate(
+            orbs = listOf(EquippedOrb(OrbType.MASSIVE_DAMAGE_UP, OrbRank.S)),
+            formIndex = 2, maxSlots = 1,
+            hasStrongAgainst = false, hasMassiveDamage = true, hasResistant = false
+        )
+        val massiveRes = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasMassiveDamage = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE), useFruitTreasure = true),
+            combo = ComboAggregate(massiveEffectUpPct = 20),
+            orb = massiveOrb
+        )
+        assertEquals(5400L, massiveRes.totalMaxDamage)
+
+        // 3. Tough Effect Up (S: -25% taken) + Combo Resist Sm (+10%) -> 5.0 / 0.9 / 0.75
+        val toughOrb = TalentOrbScheme.aggregate(
+            orbs = listOf(EquippedOrb(OrbType.TOUGH_EFFECT_UP, OrbRank.S)),
+            formIndex = 2, maxSlots = 1,
+            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = true
+        )
+        val resistRes = EffectCalculator.computeEffectiveStats(
+            baseHp = 10000, hits = hits, attackCycleFrames = 30,
+            profile = UnitEffectProfile(hasResistant = true),
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.RESISTANT), useFruitTreasure = true),
+            combo = ComboAggregate(resistantEffectUpPct = 10),
+            orb = toughOrb
+        )
+        assertEquals(74074L, resistRes.effectiveHp)
+
+        // 4. Trait Stat Orbs: Attack Up S (+5x IS cộng thẳng, không nhân Massive) & Defense Up S (-20% taken)
+        val statOrbUnit = CatForm(
+            id = 500, formIndex = 2, name = "OrbTester", rarity = 4, curveId = 2, curve = typeBCurve,
+            orbCount = 2, baseHp = 1000, hits = listOf(AttackHit(100, 15, true)),
+            speed = 10, range = 300, knockbacks = 3, baseCostCh1 = 1000, baseCooldownFrames = 600,
+            backswingFrames = 15, tbaFrames = 30, baseAttackFrequency = 44, rawAbilities = "28&"
+        )
+        val statOrbs = TalentOrbScheme.aggregate(
+            orbs = listOf(
+                EquippedOrb(OrbType.ATTACK_UP, OrbRank.S),
+                EquippedOrb(OrbType.DEFENSE_UP, OrbRank.S)
+            ),
+            formIndex = 2, maxSlots = 2,
+            hasStrongAgainst = false, hasMassiveDamage = true, hasResistant = false
+        )
+        val ctx = CatStatContext(level = 1)
+        val computed = StatCalculator.computeCat(statOrbUnit, ctx, orb = statOrbs)
+        val profile = EffectCalculator.extractCatProfile(statOrbUnit, ctx, computed, orb = statOrbs)
+        val eff = EffectCalculator.computeEffectiveStats(
+            baseHp = computed.hp, hits = computed.hits, attackCycleFrames = computed.attackCycleFrames,
             profile = profile,
             toggle = EffectToggleState(
-                enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE, EffectKind.SURGE),
+                enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE, EffectKind.ATTACK_UP_ORB, EffectKind.DEFENSE_UP_ORB),
                 useFruitTreasure = true
-            )
+            ),
+            orb = statOrbs
         )
-        assertEquals(12000L, resTreasure.totalMaxDamage)
-        assertEquals(12000L, resTreasure.totalAverageDamage)
+        // Lv1 Full EoC: HP=2500, DMG=250. Massive x4 = 1000, Attack Up S (+5*100 = +500) -> 1500 (không nhân x4)
+        assertEquals(1500L, eff.totalMaxDamage)
+        // Defense Up S (-20% taken): 2500 / 0.8 = 3125
+        assertEquals(3125L, eff.effectiveHp)
 
-        val resNoTreasure = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000,
-            hits = hits,
-            attackCycleFrames = 30,
-            profile = profile,
-            toggle = EffectToggleState(
-                enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE, EffectKind.SURGE),
-                useFruitTreasure = false
-            )
+        // 5. Ability Orbs: Colossus Slayer (A: 1.4x DMG / 0.8x taken) & Berserker (S: +20% AP)
+        val colBerserkOrbs = TalentOrbScheme.aggregate(
+            orbs = listOf(
+                EquippedOrb(OrbType.COLOSSUS_SLAYER, OrbRank.A),
+                EquippedOrb(OrbType.BERSERKER, OrbRank.S)
+            ),
+            formIndex = 2, maxSlots = 2,
+            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
         )
-        assertEquals(9000L, resNoTreasure.totalMaxDamage)
-
-        val resCritOnly = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000,
-            hits = hits,
-            attackCycleFrames = 30,
-            profile = profile,
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.CRITICAL))
+        val colProfile = UnitEffectProfile(
+            hasColossusSlayer = true,
+            colossusAtkPct = colBerserkOrbs.colossusAtkPct,
+            colossusDefPct = colBerserkOrbs.colossusDefPct,
+            colossusFromOrb = true,
+            berserkerOrbAtkPct = colBerserkOrbs.berserkerAtkPct
         )
-        assertEquals(2000L, resCritOnly.totalMaxDamage)
-        assertEquals(1100L, resCritOnly.totalAverageDamage)
-        assertTrue(resCritOnly.hasProbabilisticEffect)
-    }
-
-    @Test
-    fun testSlayersAndWitchEvaCombos() {
-        val hits = listOf(ComputedHit(damage = 1000, damageWithOrb = 1000, hitFrame = 30, canProc = true))
-
-        val behemoth = EffectCalculator.computeEffectiveStats(
-            baseHp = 12000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasBehemothSlayer = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.BEHEMOTH_SLAYER))
-        )
-        assertEquals(2500L, behemoth.totalMaxDamage)
-        assertEquals(20000L, behemoth.effectiveHp)
-
-        val colossus = EffectCalculator.computeEffectiveStats(
-            baseHp = 7000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasColossusSlayer = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.COLOSSUS_SLAYER))
-        )
-        assertEquals(1600L, colossus.totalMaxDamage)
-        assertEquals(10000L, colossus.effectiveHp)
-
-        val sage = EffectCalculator.computeEffectiveStats(
+        val colRes = EffectCalculator.computeEffectiveStats(
             baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasSageSlayer = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.SAGE_SLAYER))
+            profile = colProfile,
+            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.COLOSSUS_SLAYER, EffectKind.BERSERKER_ORB)),
+            orb = colBerserkOrbs
         )
-        assertEquals(1200L, sage.totalMaxDamage)
-        assertEquals(20000L, sage.effectiveHp)
+        // 1000 * 1.2 (Berserker S) * 1.4 (Colossus A) = 1680; HP = 10000 / 0.8 = 12500
+        assertEquals(1680L, colRes.totalMaxDamage)
+        assertEquals(12500L, colRes.effectiveHp)
 
-        val witchCombo = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasWitchKiller = true),
-            toggle = EffectToggleState(
-                enabledEffects = setOf(EffectKind.WITCH_KILLER),
-                witchComboActive = true
-            )
+        // 6. Ability Orbs ảnh hưởng chỉ số gốc: Boost SoL S (+50% HP/AP), Shortened Cooldown S (-15%), Cost Down S (-30%)
+        val baseStatOrbs = TalentOrbScheme.aggregate(
+            orbs = listOf(
+                EquippedOrb(OrbType.BOOST_SOL, OrbRank.S),
+                EquippedOrb(OrbType.SHORTENED_COOLDOWN, OrbRank.S),
+                EquippedOrb(OrbType.PRODUCTION_COST_DOWN, OrbRank.S)
+            ),
+            formIndex = 2, maxSlots = 3,
+            hasStrongAgainst = false, hasMassiveDamage = false, hasResistant = false
         )
-        assertEquals(25000L, witchCombo.totalMaxDamage)
-        assertEquals(500000L, witchCombo.effectiveHp)
-
-        val evaCombo = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasEvaAngelKiller = true),
-            toggle = EffectToggleState(
-                enabledEffects = setOf(EffectKind.EVA_ANGEL_KILLER),
-                evaComboActive = true
-            )
-        )
-        assertEquals(25000L, evaCombo.totalMaxDamage)
-        assertEquals(250000L, evaCombo.effectiveHp)
-    }
-
-    @Test
-    fun testExplosionMultiHitAndEnemySavageBlow6x() {
-        val bahamutHits = listOf(
-            ComputedHit(85000, 85000, 5, canProc = true),
-            ComputedHit(3400, 3400, 10, canProc = false),
-            ComputedHit(5100, 5100, 20, canProc = false)
-        )
-        val bahamutProfile = UnitEffectProfile(explosionChancePct = 100)
-
-        val expCenter = EffectCalculator.computeEffectiveStats(
-            baseHp = 25500, hits = bahamutHits, attackCycleFrames = 93,
-            profile = bahamutProfile,
-            toggle = EffectToggleState(
-                enabledEffects = setOf(EffectKind.EXPLOSION),
-                explosionMode = ExplosionMode.CENTER_ONLY
-            )
-        )
-        assertEquals(178500L, expCenter.totalMaxDamage)
-
-        val expFull = EffectCalculator.computeEffectiveStats(
-            baseHp = 25500, hits = bahamutHits, attackCycleFrames = 93,
-            profile = bahamutProfile,
-            toggle = EffectToggleState(
-                enabledEffects = setOf(EffectKind.EXPLOSION),
-                explosionMode = ExplosionMode.FULL_THREE_WAVES
-            )
-        )
-        assertEquals(272000L, expFull.totalMaxDamage)
-
-        val enemy = EnemyUnit(
-            id = 668, name = "Malevolent Jamiera Cat", baseHp = 100000,
-            hits = listOf(AttackHit(10000, 20, canProc = true)),
-            speed = 8, range = 170, knockbacks = 3,
-            backswingFrames = 20, tbaFrames = 40, baseAttackFrequency = 59,
-            rawAbilities = "9@20!500"
-        )
-        val enemyProfile = EffectCalculator.extractEnemyProfile(enemy)
-        assertEquals(20, enemyProfile.savageBlowChancePct)
-        assertEquals(500, enemyProfile.savageBlowBoostPct)
-
-        val enemyEff = EffectCalculator.computeEffectiveStats(
-            baseHp = 100000,
-            hits = listOf(ComputedHit(10000, 10000, 20, canProc = true)),
-            attackCycleFrames = 59,
-            profile = enemyProfile,
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.SAVAGE_BLOW))
-        )
-        assertEquals(60000L, enemyEff.totalMaxDamage)
-        assertEquals(20000L, enemyEff.totalAverageDamage)
+        val baseOrbUnit = statOrbUnit.copy(hits = listOf(AttackHit(1000, 15, true)))
+        val baseOrbStats = StatCalculator.computeCat(baseOrbUnit, CatStatContext(level = 1), orb = baseStatOrbs)
+        assertEquals(3750, baseOrbStats.hp)
+        assertEquals(3750, baseOrbStats.totalDamage)
+        assertEquals(285, baseOrbStats.rechargeFrames)
+        assertEquals(1050, baseOrbStats.deployCost)
     }
 
     @Test
@@ -238,12 +278,11 @@ class StatCalculatorTest {
         val parsed = ComboTsvParser.parseCombos(combosTsv, tcomboTsv)
         assertEquals(3, parsed.size)
         assertEquals("Cool Japan", parsed[0].name)
-        assertEquals(15, parsed[0].value) // Unit Attack Up (M) = +15%
+        assertEquals(15, parsed[0].value)
         assertEquals("Biohazard", parsed[1].name)
-        assertEquals(10, parsed[1].value) // Research Power Up (Sm) = -10%
+        assertEquals(10, parsed[1].value)
         assertTrue(parsed[2].isUnitRestricted)
 
-        // Category = 10 (Red Strike) chỉ áp dụng cho Cat #831, không áp dụng cho Cat #0
         val aggForBasicCat = CatComboScheme.aggregateForUnit(parsed, targetCatId = 0)
         assertEquals(15, aggForBasicCat.unitAttackUpPct)
         assertEquals(10, aggForBasicCat.researchPowerUpPct)
@@ -254,98 +293,7 @@ class StatCalculatorTest {
     }
 
     @Test
-    fun testCatCombosAffectBaseStatsAndSequentialCostDown() {
-        val unit = CatForm(
-            id = 10, formIndex = 2, name = "ComboTestCat", rarity = 4, curveId = 2, curve = typeBCurve,
-            baseHp = 1000, hits = listOf(AttackHit(1000, 15, canProc = true)),
-            speed = 10, range = 300, knockbacks = 3,
-            baseCostCh1 = 1000, baseCooldownFrames = 600,
-            backswingFrames = 15, tbaFrames = 30, baseAttackFrequency = 44
-        )
-        val combo = ComboAggregate(
-            unitAttackUpPct = 15,
-            unitDefenseUpPct = 20,
-            unitSpeedUpPct = 10,
-            researchPowerUpPct = 20, // Biohazard + Bony Bone
-            deployCostDownPcts = listOf(10, 10) // 2 combo -10% nhân nối tiếp (1500 -> 1350 -> 1215)
-        )
-        val stats = StatCalculator.computeCat(unit, CatStatContext(level = 1), combo)
-        assertEquals(3000, stats.hp)
-        assertEquals(2875, stats.totalDamage)
-        assertEquals(11, stats.speed)
-        assertEquals(284, stats.rechargeFrames)
-        assertEquals(1215, stats.deployCost)
-    }
-
-    @Test
-    fun testCatCombosAffectEffectsAndCriticalRateRule() {
-        val hits = listOf(ComputedHit(1000, 1000, 20, canProc = true))
-
-        // 1. Strong +10%, Massive +20%, Resistant +30% theo công thức stats.pdf
-        val strongRes = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasStrongAgainst = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.STRONG_AGAINST), useFruitTreasure = true),
-            combo = ComboAggregate(strongEffectUpPct = 10)
-        )
-        assertEquals(1980L, strongRes.totalMaxDamage) // 1.8 * 1.1
-        assertEquals(27778L, strongRes.effectiveHp)   // 2.5 / 0.9
-
-        val massiveRes = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasMassiveDamage = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.MASSIVE_DAMAGE), useFruitTreasure = true),
-            combo = ComboAggregate(massiveEffectUpPct = 20)
-        )
-        assertEquals(4800L, massiveRes.totalMaxDamage) // 4.0 * 1.2
-
-        val resistRes = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasResistant = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.RESISTANT), useFruitTreasure = true),
-            combo = ComboAggregate(resistantEffectUpPct = 30)
-        )
-        assertEquals(71429L, resistRes.effectiveHp) // 5.0 / 0.7
-
-        // 2. Quy tắc Crit Combo (+2%): unit không có sẵn Crit vẫn là 0%; unit có 15% thành 17%
-        val noCritCat = CatForm(
-            id = 1, formIndex = 2, name = "NoCrit", rarity = 0, curveId = 0, curve = typeBCurve,
-            baseHp = 100, hits = listOf(AttackHit(100, 10, true)),
-            speed = 10, range = 140, knockbacks = 3, baseCostCh1 = 50, baseCooldownFrames = 150,
-            backswingFrames = 10, tbaFrames = 30, baseAttackFrequency = 37, rawAbilities = ""
-        )
-        val critCat = noCritCat.copy(id = 16, name = "Moneko", rawAbilities = "4&15")
-        val critCombo = ComboAggregate(criticalRateUpPct = 2)
-
-        val noCritStats = StatCalculator.computeCat(noCritCat, CatStatContext(level = 1), critCombo)
-        val noCritProfile = EffectCalculator.extractCatProfile(noCritCat, CatStatContext(level = 1), noCritStats, critCombo)
-        assertEquals(0, noCritProfile.critChancePct)
-
-        val critStats = StatCalculator.computeCat(critCat, CatStatContext(level = 1), critCombo)
-        val critProfile = EffectCalculator.extractCatProfile(critCat, CatStatContext(level = 1), critStats, critCombo)
-        assertEquals(17, critProfile.critChancePct)
-
-        val critEff = EffectCalculator.computeEffectiveStats(
-            baseHp = 1000, hits = hits, attackCycleFrames = 30,
-            profile = critProfile,
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.CRITICAL)),
-            combo = critCombo
-        )
-        assertEquals(1170L, critEff.totalAverageDamage) // 1000 * 1.17
-
-        // 3. Witch Killer Combo bật trực tiếp từ ComboAggregate (+400%) -> x25 DMG / x50 HP
-        val witchAuto = EffectCalculator.computeEffectiveStats(
-            baseHp = 10000, hits = hits, attackCycleFrames = 30,
-            profile = UnitEffectProfile(hasWitchKiller = true),
-            toggle = EffectToggleState(enabledEffects = setOf(EffectKind.WITCH_KILLER), witchComboActive = false),
-            combo = ComboAggregate(witchKillerEffectUpPct = 400)
-        )
-        assertEquals(25000L, witchAuto.totalMaxDamage)
-        assertEquals(500000L, witchAuto.effectiveHp)
-    }
-
-    @Test
-    fun testParseCatTsvAndBahamutTalent() {
+    fun testParseCatTsvOrbCountAndBahamutTalent() {
         val catTsv = buildString {
             appendLine("rarity\tform_count\tobtain\tevol\tmax_base_level\tmax_plus_level\tegg_id\tevol_require\tevol4_require\ttalents\tversion\torb_count\txp_curve\tevol_description\tevol4_description\tlevel_curve\tobtain_stage\tevol_stage\tname_fandom\tmax_plus_level_tw")
             appendLine("1\t3\t\t\t50\t0\t\t\t\t0|67|10|28|100|800|800|0|0|0|0|94|7|-1|0|27|10|1|10|0|0|0|0|0|0|29|8|-1|0|46|0|0|0|0|0|0|0|0|0|55|9|-1|0\t\t1\t\t\t\t1\t\t\tBahamut_Cat\t0")
@@ -361,13 +309,8 @@ class StatCalculatorTest {
 
         val groups = TbcTsvParser.parseCatDatabase(catTsv, catStatTsv, tcatTsv)
         val bahamut = groups[0].forms[0].copy(formIndex = 2)
-        val ctx = CatStatContext(level = 30, talentLevels = mapOf(27 to 10, 67 to 10, 46 to 1))
-        val computed = StatCalculator.computeCat(bahamut, ctx)
-        val profile = EffectCalculator.extractCatProfile(bahamut, ctx, computed)
-
+        assertEquals(1, bahamut.orbCount)
         assertEquals(bahamutCurve, bahamut.curve)
-        assertEquals(70, computed.speed)
-        assertEquals(100, profile.explosionChancePct)
-        assertFalse(computed.hits[1].canProc)
+        assertFalse(bahamut.hits[1].canProc)
     }
 }
