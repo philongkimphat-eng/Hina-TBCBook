@@ -3,18 +3,25 @@ package com.hina.tbcbook
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.parser.ComboTsvParser
 import com.hina.tbcbook.core.parser.TbcTsvParser
 import com.hina.tbcbook.core.stats.*
@@ -39,6 +46,7 @@ private data class LoadedDatabase(
     val catGroups: List<CatGroup>,
     val enemies: List<EnemyUnit>,
     val combos: List<CatCombo>,
+    val iconLoader: IconPackLoader? = null,
     val error: String? = null
 )
 
@@ -69,7 +77,13 @@ fun HinaTbcBookApp() {
                     combosTsv = readAsset("data/combos.tsv"),
                     tcomboTsv = readAsset("data/tcombo.tsv")
                 )
-                LoadedDatabase(catGroups = cats, enemies = enemies, combos = combos)
+                val iconLoader = IconPackLoader(context)
+                LoadedDatabase(
+                    catGroups = cats,
+                    enemies = enemies,
+                    combos = combos,
+                    iconLoader = iconLoader
+                )
             } catch (e: Exception) {
                 LoadedDatabase(
                     catGroups = emptyList(),
@@ -102,7 +116,7 @@ fun HinaTbcBookApp() {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Đang nạp dữ liệu Cat, Combo, Orb & Enemy...")
+                        Text("Đang nạp dữ liệu Cat, Combo, Orb & Icon...")
                     }
                 }
             }
@@ -142,6 +156,7 @@ fun HinaTbcBookApp() {
                     when (selectedTab) {
                         0 -> CatViewerScreen(
                             catGroups = db.catGroups,
+                            iconLoader = db.iconLoader,
                             activeCombos = activeCombos,
                             onOpenCombosTab = { selectedTab = 1 },
                             onClearCombos = { selectedComboIds = emptySet() }
@@ -149,6 +164,7 @@ fun HinaTbcBookApp() {
                         1 -> ComboSelectorScreen(
                             combos = db.combos,
                             catGroups = db.catGroups,
+                            iconLoader = db.iconLoader,
                             selectedIds = selectedComboIds,
                             onToggleCombo = { id ->
                                 selectedComboIds = if (id in selectedComboIds) {
@@ -159,7 +175,10 @@ fun HinaTbcBookApp() {
                             },
                             onClearAll = { selectedComboIds = emptySet() }
                         )
-                        else -> EnemyViewerScreen(db.enemies)
+                        else -> EnemyViewerScreen(
+                            enemies = db.enemies,
+                            iconLoader = db.iconLoader
+                        )
                     }
                 }
             }
@@ -168,8 +187,54 @@ fun HinaTbcBookApp() {
 }
 
 @Composable
+private fun CatIconView(
+    iconLoader: IconPackLoader?,
+    catId: Int,
+    formIndex: Int,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val bmp by produceState<ImageBitmap?>(initialValue = null, iconLoader, catId, formIndex) {
+        value = if (iconLoader != null) {
+            withContext(Dispatchers.IO) { iconLoader.getCatIcon(catId, formIndex) }
+        } else null
+    }
+    if (bmp != null) {
+        Image(
+            bitmap = bmp!!,
+            contentDescription = "Cat #$catId",
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size).clip(RoundedCornerShape(6.dp))
+        )
+    }
+}
+
+@Composable
+private fun EnemyIconView(
+    iconLoader: IconPackLoader?,
+    enemyId: Int,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val bmp by produceState<ImageBitmap?>(initialValue = null, iconLoader, enemyId) {
+        value = if (iconLoader != null) {
+            withContext(Dispatchers.IO) { iconLoader.getEnemyIcon(enemyId) }
+        } else null
+    }
+    if (bmp != null) {
+        Image(
+            bitmap = bmp!!,
+            contentDescription = "Enemy #$enemyId",
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size).clip(RoundedCornerShape(6.dp))
+        )
+    }
+}
+
+@Composable
 fun CatViewerScreen(
     catGroups: List<CatGroup>,
+    iconLoader: IconPackLoader?,
     activeCombos: List<CatCombo>,
     onOpenCombosTab: () -> Unit,
     onClearCombos: () -> Unit
@@ -351,6 +416,14 @@ fun CatViewerScreen(
                             selectedCatId = group.id
                             selectedFormIdx = selectedFormIdx.coerceAtMost(group.forms.lastIndex)
                         },
+                        leadingIcon = {
+                            CatIconView(
+                                iconLoader = iconLoader,
+                                catId = group.id,
+                                formIndex = 0,
+                                size = 24.dp
+                            )
+                        },
                         label = { Text("#${group.id} $displayName") }
                     )
                 }
@@ -372,15 +445,32 @@ fun CatViewerScreen(
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(cat.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    val targetMode = buildString {
-                        append(if (cat.isAreaAttack) "Area" else "Single")
-                        if (cat.isLongDistance) append(" • LD")
-                        if (cat.isOmniStrike) append(" • Omni")
-                        append(" • ${cat.hits.size}-Hit")
-                        if (cat.orbCount > 0) append(" • ${cat.orbCount} ô Orb")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CatIconView(
+                            iconLoader = iconLoader,
+                            catId = cat.id,
+                            formIndex = cat.formIndex,
+                            size = 64.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(cat.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            val targetMode = buildString {
+                                append(if (cat.isAreaAttack) "Area" else "Single")
+                                if (cat.isLongDistance) append(" • LD")
+                                if (cat.isOmniStrike) append(" • Omni")
+                                append(" • ${cat.hits.size}-Hit")
+                                if (cat.orbCount > 0) append(" • ${cat.orbCount} ô Orb")
+                            }
+                            Text(
+                                "ID #${cat.id} • ${cat.rarityLabel} • $targetMode • Curve #${cat.curveId}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Text("ID #${cat.id} • ${cat.rarityLabel} • $targetMode • Curve #${cat.curveId}")
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -428,7 +518,7 @@ fun CatViewerScreen(
             }
         }
 
-        // Khung gắn 1-2 ô Talent Orb (Effect Orb / Trait Stat Orb / Ability Orb)
+        // Khung gắn 1-2 ô Talent Orb
         item {
             TalentOrbEditorCard(
                 cat = cat,
@@ -441,7 +531,7 @@ fun CatViewerScreen(
             )
         }
 
-        // Bảng bật/tắt Effect & Ability nhân sát thương / HP thực chiến
+        // Bảng bật/tắt Effect & Ability
         item {
             EffectSimulatorCard(
                 profile = effectProfile,
@@ -452,7 +542,7 @@ fun CatViewerScreen(
             )
         }
 
-        // Bảng thời gian Hiệu ứng khống chế (Freeze / Slow / Weaken / Curse / Dodge / Knockback)
+        // Bảng thời gian Hiệu ứng khống chế (CC)
         if (ccEffects.isNotEmpty()) {
             item {
                 CcEffectsCard(
@@ -462,7 +552,7 @@ fun CatViewerScreen(
             }
         }
 
-        // Bảng cấu hình Talent / Ultra Talent riêng cho từng Unit
+        // Bảng cấu hình Talent / Ultra Talent
         item {
             TalentEditorCard(
                 cat = cat,
@@ -711,16 +801,6 @@ private fun TalentOrbEditorCard(
                         }
                     }
                 }
-            }
-
-            if (orbAggregate.attackUpPct > 0 || orbAggregate.defenseUpReducePct > 0 ||
-                orbAggregate.berserkerAtkPct > 0 || orbAggregate.hasColossusOrb
-            ) {
-                Text(
-                    text = "Mẹo: Bạn có thể bật/tắt mô phỏng Attack Up, Defense Up, Berserker và Colossus Slayer Orb ở khung Mô phỏng Effect ngay bên dưới.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
@@ -1009,6 +1089,7 @@ private fun ActiveComboBanner(
 fun ComboSelectorScreen(
     combos: List<CatCombo>,
     catGroups: List<CatGroup>,
+    iconLoader: IconPackLoader?,
     selectedIds: Set<Int>,
     onToggleCombo: (Int) -> Unit,
     onClearAll: () -> Unit
@@ -1151,7 +1232,7 @@ fun ComboSelectorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "${combo.name} (${combo.levelLabel})",
                             fontWeight = FontWeight.Bold,
@@ -1162,8 +1243,18 @@ fun ComboSelectorScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.tertiary
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            combo.units.forEach { req ->
+                                CatIconView(
+                                    iconLoader = iconLoader,
+                                    catId = req.catId,
+                                    formIndex = req.formIndex,
+                                    size = 32.dp
+                                )
+                            }
+                        }
                         Text(
-                            text = "Đội hình (${combo.units.size}): ${resolveUnitNames(combo)}",
+                            text = resolveUnitNames(combo),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1483,7 +1574,10 @@ private fun TalentEditorCard(
 }
 
 @Composable
-fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
+fun EnemyViewerScreen(
+    enemies: List<EnemyUnit>,
+    iconLoader: IconPackLoader?
+) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedEnemyId by remember { mutableIntStateOf(enemies.firstOrNull()?.id ?: 0) }
     var hpMag by remember { mutableIntStateOf(100) }
@@ -1551,6 +1645,13 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
                     FilterChip(
                         selected = item.id == enemy.id,
                         onClick = { selectedEnemyId = item.id },
+                        leadingIcon = {
+                            EnemyIconView(
+                                iconLoader = iconLoader,
+                                enemyId = item.id,
+                                size = 24.dp
+                            )
+                        },
                         label = { Text("#${item.id} ${item.name}") }
                     )
                 }
@@ -1560,14 +1661,30 @@ fun EnemyViewerScreen(enemies: List<EnemyUnit>) {
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(enemy.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    val targetMode = buildString {
-                        append(if (enemy.isAreaAttack) "Area" else "Single")
-                        if (enemy.isLongDistance) append(" • LD")
-                        if (enemy.isOmniStrike) append(" • Omni")
-                        append(" • ${enemy.hits.size}-Hit")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        EnemyIconView(
+                            iconLoader = iconLoader,
+                            enemyId = enemy.id,
+                            size = 64.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(enemy.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            val targetMode = buildString {
+                                append(if (enemy.isAreaAttack) "Area" else "Single")
+                                if (enemy.isLongDistance) append(" • LD")
+                                if (enemy.isOmniStrike) append(" • Omni")
+                                append(" • ${enemy.hits.size}-Hit")
+                            }
+                            Text(
+                                "ID #${enemy.id} • $targetMode",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Text("ID #${enemy.id} • $targetMode")
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(100, 150, 200, 300, 500, 1000).forEach { preset ->
