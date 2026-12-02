@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import java.io.File
 import java.util.Locale
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 /**
@@ -143,13 +144,15 @@ object AnimParser {
 }
 
 /**
- * Bộ nạp gói Animation hỗ trợ song song:
- * 1) Thư mục offline tải về trong filesDir/anim/ (cho cơ chế tải gói giống BCU sau này)
- * 2) Tệp mẫu app/src/main/assets/anim/anim_sample.zip
+ * Bộ nạp gói Animation hỗ trợ mọi cấu trúc đóng gói:
+ * 1) Tệp offline đã tải về bộ nhớ máy (filesDir/anim/...)
+ * 2) Tệp .zip trong assets/anim/ (tự bóc thêm lớp nếu bị zip lồng zip từ GitHub Artifacts)
+ * 3) Tệp giải nén rời đặt trực tiếp trong assets/anim/
  */
 class AnimPackLoader(private val context: Context) {
 
-    private val sampleZip: ZipFile? = openAssetZip("anim/anim_sample.zip", "anim_sample_v1.zip")
+    private val sampleZip: ZipFile? = openAssetZip()
+    private val zipEntryIndex: Map<String, String> = buildZipEntryIndex(sampleZip)
     private val bundleCache = LruCache<String, UnitAnimBundle>(12)
 
     fun loadCatAnim(catId: Int, formIndex: Int): UnitAnimBundle? {
@@ -199,33 +202,110 @@ class AnimPackLoader(private val context: Context) {
     }
 
     private fun readBytes(relativePath: String): ByteArray? {
-        // Ưu tiên tệp đã tải về bộ nhớ máy (filesDir/anim/...)
+        // 1. Ưu tiên tệp đã tải về bộ nhớ máy (filesDir/anim/...)
         val localFile = File(File(context.filesDir, "anim"), relativePath)
         if (localFile.exists() && localFile.length() > 0L) {
             return runCatching { localFile.readBytes() }.getOrNull()
         }
-        // Fallback sang gói mẫu trong assets/anim/anim_sample.zip
-        val zip = sampleZip ?: return null
-        val entry = zip.getEntry(relativePath) ?: return null
+
+        // 2. Đọc từ file zip (khớp đường dẫn đầy đủ hoặc khớp theo tên file không phân biệt hoa thường)
+        val zip = sampleZip
+        if (zip != null) {
+            val baseName = relativePath.substringAfterLast('/').lowercase(Locale.US)
+            val entry = zip.getEntry(relativePath)
+                ?: zipEntryIndex[baseName]?.let { zip.getEntry(it) }
+            if (entry != null) {
+                return runCatching {
+                    zip.getInputStream(entry).use { it.readBytes() }
+                }.getOrNull()
+            }
+        }
+
+        // 3. Fallback nếu người dùng giải nén rời tệp vào assets/anim/
         return runCatching {
-            zip.getInputStream(entry).use { it.readBytes() }
+            context.assets.open("anim/$relativePath").use { it.readBytes() }
         }.getOrNull()
     }
 
     private fun readText(relativePath: String): String? =
         readBytes(relativePath)?.toString(Charsets.UTF_8)
 
-    private fun openAssetZip(assetPath: String, cacheName: String): ZipFile? {
-        return try {
-            val outFile = File(context.cacheDir, cacheName)
-            if (!outFile.exists() || outFile.length() == 0L) {
+    private fun openAssetZip(): ZipFile? {
+        val candidates = LinkedHashSet<String>().apply {
+            add("anim/anim_sample.zip")
+            add("anim/unit-animations-sample.zip")
+            add("anim_sample.zip")
+            add("data/anim_sample.zip")
+            runCatching {
+                context.assets.list("anim")?.forEach { name ->
+                    if (name.endsWith(".zip", ignoreCase = true)) add("anim/$name")
+                }
+            }
+        }
+
+        for (assetPath in candidates) {
+            val outFile = File(context.cacheDir, "anim_sample_v2.zip")
+            val copied = runCatching {
                 context.assets.open(assetPath).use { input ->
                     outFile.outputStream().use { output -> input.copyTo(output) }
                 }
+                true
+            }.getOrDefault(false)
+
+            if (!copied || outFile.length() == 0L) continue
+
+            val outerZip = runCatching { ZipFile(outFile) }.getOrNull() ?: continue
+            val innerZipEntry = findSingleInnerZipEntry(outerZip)
+            if (innerZipEntry != null) {
+                val innerFile = File(context.cacheDir, "anim_sample_inner_v2.zip")
+                val unpacked = runCatching {
+                    outerZip.getInputStream(innerZipEntry).use { input ->
+                        innerFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    true
+                }.getOrDefault(false)
+                outerZip.close()
+                if (unpacked && innerFile.length() > 0L) {
+                    val innerZip = runCatching { ZipFile(innerFile) }.getOrNull()
+                    if (innerZip != null) return innerZip
+                }
+            } else {
+                return outerZip
             }
-            ZipFile(outFile)
-        } catch (_: Exception) {
-            null
         }
+        return null
+    }
+
+    private fun findSingleInnerZipEntry(zip: ZipFile): ZipEntry? {
+        var found: ZipEntry? = null
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val e = entries.nextElement()
+            if (e.isDirectory) continue
+            if (e.name.endsWith(".zip", ignoreCase = true)) {
+                found = e
+            } else {
+                return null
+            }
+        }
+        return found
+    }
+
+    private fun buildZipEntryIndex(zip: ZipFile?): Map<String, String> {
+        if (zip == null) return emptyMap()
+        val index = HashMap<String, String>()
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val e = entries.nextElement()
+            if (e.isDirectory) continue
+            val baseName = e.name
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .lowercase(Locale.US)
+            if (baseName.isNotEmpty() && !index.containsKey(baseName)) {
+                index[baseName] = e.name
+            }
+        }
+        return index
     }
 }
