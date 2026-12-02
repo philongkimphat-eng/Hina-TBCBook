@@ -21,6 +21,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hina.tbcbook.core.anim.AnimPackLoader
+import com.hina.tbcbook.core.anim.UnitAnimBundle
+import com.hina.tbcbook.core.anim.UnitAnimationPreviewCard
 import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.parser.ComboTsvParser
 import com.hina.tbcbook.core.parser.StageTsvParser
@@ -49,6 +52,7 @@ private data class LoadedDatabase(
     val combos: List<CatCombo>,
     val stageMaps: List<StageMap>,
     val iconLoader: IconPackLoader? = null,
+    val animLoader: AnimPackLoader? = null,
     val error: String? = null
 )
 
@@ -87,12 +91,14 @@ fun HinaTbcBookApp() {
                     titemTsv = readAsset("data/titem.tsv")
                 )
                 val iconLoader = IconPackLoader(context)
+                val animLoader = AnimPackLoader(context)
                 LoadedDatabase(
                     catGroups = cats,
                     enemies = enemies,
                     combos = combos,
                     stageMaps = stageMaps,
-                    iconLoader = iconLoader
+                    iconLoader = iconLoader,
+                    animLoader = animLoader
                 )
             } catch (e: Exception) {
                 LoadedDatabase(
@@ -127,7 +133,7 @@ fun HinaTbcBookApp() {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Đang nạp dữ liệu Cat, Combo, Stage & Enemy...")
+                        Text("Đang nạp dữ liệu Cat, Combo, Stage & Animation...")
                     }
                 }
             }
@@ -173,6 +179,7 @@ fun HinaTbcBookApp() {
                         0 -> CatViewerScreen(
                             catGroups = db.catGroups,
                             iconLoader = db.iconLoader,
+                            animLoader = db.animLoader,
                             activeCombos = activeCombos,
                             onOpenCombosTab = { selectedTab = 1 },
                             onClearCombos = { selectedComboIds = emptySet() }
@@ -193,7 +200,8 @@ fun HinaTbcBookApp() {
                         )
                         2 -> EnemyViewerScreen(
                             enemies = db.enemies,
-                            iconLoader = db.iconLoader
+                            iconLoader = db.iconLoader,
+                            animLoader = db.animLoader
                         )
                         else -> StageViewerScreen(
                             stageMaps = db.stageMaps,
@@ -372,7 +380,6 @@ fun StageViewerScreen(
             }
         }
 
-        // Chọn độ khó 1★..4★ nếu Map có nhiều mốc sao
         if (activeMap.starMultipliers.size > 1) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -387,7 +394,6 @@ fun StageViewerScreen(
             }
         }
 
-        // Thẻ thông tin tổng quan Stage
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -419,7 +425,6 @@ fun StageViewerScreen(
             }
         }
 
-        // Danh sách quái xuất hiện trong màn (Enemy Spawns)
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -498,6 +503,7 @@ fun StageViewerScreen(
 fun CatViewerScreen(
     catGroups: List<CatGroup>,
     iconLoader: IconPackLoader?,
+    animLoader: AnimPackLoader?,
     activeCombos: List<CatCombo>,
     onOpenCombosTab: () -> Unit,
     onClearCombos: () -> Unit
@@ -545,6 +551,17 @@ fun CatViewerScreen(
         selectedFormIdx.coerceIn(0, activeGroup.forms.lastIndex)
     } else 0
     val cat = activeGroup?.forms?.getOrNull(safeFormIdx)
+
+    val catAnimBundle by produceState<UnitAnimBundle?>(
+        initialValue = null,
+        animLoader,
+        cat?.id,
+        cat?.formIndex
+    ) {
+        value = if (animLoader != null && cat != null) {
+            withContext(Dispatchers.IO) { animLoader.loadCatAnim(cat.id, cat.formIndex) }
+        } else null
+    }
 
     val unitCombo = remember(activeCombos, cat?.id) {
         CatComboScheme.aggregateForUnit(activeCombos, cat?.id)
@@ -700,6 +717,22 @@ fun CatViewerScreen(
                         selected = idx == safeFormIdx,
                         onClick = { selectedFormIdx = idx },
                         label = { Text(formLabels.getOrElse(idx) { "Form ${idx + 1}" }) }
+                    )
+                }
+            }
+        }
+
+        item {
+            val bundle = catAnimBundle
+            if (bundle != null) {
+                UnitAnimationPreviewCard(bundle = bundle)
+            } else {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Chưa có dữ liệu Animation mẫu cho unit này. Hãy chọn #0 Cat hoặc #1 Tank Cat (Form 1–3) để test.",
+                        modifier = Modifier.padding(14.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1834,7 +1867,8 @@ private fun TalentEditorCard(
 @Composable
 fun EnemyViewerScreen(
     enemies: List<EnemyUnit>,
-    iconLoader: IconPackLoader?
+    iconLoader: IconPackLoader?,
+    animLoader: AnimPackLoader?
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedEnemyId by remember { mutableIntStateOf(enemies.firstOrNull()?.id ?: 0) }
@@ -1852,6 +1886,17 @@ fun EnemyViewerScreen(
     }
 
     val enemy = filtered.find { it.id == selectedEnemyId } ?: filtered.firstOrNull()
+
+    val enemyAnimBundle by produceState<UnitAnimBundle?>(
+        initialValue = null,
+        animLoader,
+        enemy?.id
+    ) {
+        value = if (animLoader != null && enemy != null) {
+            withContext(Dispatchers.IO) { animLoader.loadEnemyAnim(enemy.id) }
+        } else null
+    }
+
     val stats = if (enemy != null) StatCalculator.computeEnemy(enemy, hpMag, atkMag) else null
     val enemyProfile = if (enemy != null) EffectCalculator.extractEnemyProfile(enemy) else null
 
@@ -1911,6 +1956,22 @@ fun EnemyViewerScreen(
                             )
                         },
                         label = { Text("#${item.id} ${item.name}") }
+                    )
+                }
+            }
+        }
+
+        item {
+            val bundle = enemyAnimBundle
+            if (bundle != null) {
+                UnitAnimationPreviewCard(bundle = bundle)
+            } else {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Chưa có dữ liệu Animation mẫu cho Enemy này. Hãy chọn #0 Doge để test.",
+                        modifier = Modifier.padding(14.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
