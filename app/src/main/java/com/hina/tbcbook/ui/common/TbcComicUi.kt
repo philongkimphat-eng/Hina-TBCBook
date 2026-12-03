@@ -255,7 +255,8 @@ fun TbcComicActionButton(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick
-            )
+            ),
+        propagateMinConstraints = true
     ) {
         Box(
             modifier = Modifier
@@ -266,12 +267,11 @@ fun TbcComicActionButton(
         )
         Box(
             modifier = Modifier
-                .fillMaxSize()
                 .offset(x = shift, y = shift)
                 .clip(shape)
                 .background(Brush.verticalGradient(listOf(topColor, botColor)))
                 .border(2.2.dp, TbcPalette.Ink, shape)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 3.dp),
             contentAlignment = Alignment.Center
         ) {
             TbcOutlinedText(
@@ -355,9 +355,9 @@ fun TbcTopSubScreenBar(
                 topColor = TbcPalette.CreamTop,
                 botColor = TbcPalette.CreamBot,
                 textColor = TbcPalette.GoldTop,
-                fontSize = 10.5.sp,
+                fontSize = 11.sp,
                 cornerRadius = 10.dp,
-                modifier = Modifier.size(width = 58.dp, height = 30.dp)
+                modifier = Modifier.height(30.dp)
             )
         }
     }
