@@ -1,0 +1,334 @@
+name: Publish Full Animation Packs (GitHub Releases)
+
+on:
+  workflow_dispatch:
+    inputs:
+      country_code:
+        description: "Phiên bản game (en / jp / tw)"
+        required: true
+        default: "en"
+        type: string
+      game_version:
+        description: "Phiên bản cụ thể (bỏ trống để tự lấy bản mới nhất từ v2)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Install apktool
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar
+          printf '#!/usr/bin/env bash\nexec java -Xmx2g -jar /usr/local/bin/apktool.jar "$@"\n' | sudo tee /usr/local/bin/apktool > /dev/null
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tbcml
+        run: python3 -m pip install -q -U tbcml PyQt5
+
+      - name: Extract & chunk all unit animations
+        env:
+          QT_QPA_PLATFORM: offscreen
+          CC_STR: ${{ inputs.country_code }}
+          GAME_VERSION: ${{ inputs.game_version }}
+        run: |
+          python3 - << 'EOF'
+          import datetime
+          import hashlib
+          import importlib
+          import json
+          import os
+          import pkgutil
+          import re
+          import zipfile
+          import tbcml
+
+          def find_symbol(name):
+              for mod in (tbcml, getattr(tbcml, "core", None)):
+                  if mod is not None and hasattr(mod, name):
+                      return getattr(mod, name)
+              if hasattr(tbcml, "__path__"):
+                  for _, modname, _ in pkgutil.walk_packages(tbcml.__path__, tbcml.__name__ + "."):
+                      try:
+                          sub = importlib.import_module(modname)
+                          if hasattr(sub, name):
+                              return getattr(sub, name)
+                      except Exception:
+                          pass
+              return None
+
+          def to_raw_bytes(obj):
+              if obj is None:
+                  return None
+              if isinstance(obj, (bytes, bytearray)):
+                  return bytes(obj)
+              for attr in ("dec_data", "data"):
+                  inner = getattr(obj, attr, None)
+                  if inner is not None and inner is not obj:
+                      res = to_raw_bytes(inner)
+                      if res is not None:
+                          return res
+              for method in ("to_bytes", "get_bytes", "to_bytes_io"):
+                  fn = getattr(obj, method, None)
+                  if callable(fn):
+                      try:
+                          val = fn()
+                          if isinstance(val, (bytes, bytearray)):
+                              return bytes(val)
+                          if hasattr(val, "getvalue"):
+                              return val.getvalue()
+                      except Exception:
+                          pass
+              return None
+
+          CountryCode = find_symbol("CountryCode")
+          Apk = find_symbol("Apk")
+          GamePacks = find_symbol("GamePacks")
+          GameVersion = find_symbol("GameVersion")
+
+          cc_str = os.environ.get("CC_STR", "en").lower()
+          cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
+          gv_input = os.environ.get("GAME_VERSION", "").strip()
+
+          if gv_input:
+              gv = GameVersion.from_string(gv_input)
+          else:
+              gv = Apk.get_latest_version_v2(cc)
+              if gv is None:
+                  all_v2 = Apk.get_all_versions_v2(cc)
+                  if not all_v2:
+                      raise SystemExit("v2 khong tra ve phien ban nao.")
+                  gv = all_v2[-1]
+
+          version_str = f"{gv.to_string()}-{cc_str}"
+          print(f"Building full animation packs for {version_str}...", flush=True)
+
+          apk = Apk(gv, cc)
+          ok = apk.download_v2(force=False)
+          if not ok:
+              ok = apk.download(force=False)
+          if not ok:
+              raise SystemExit("Khong tai duoc file APK.")
+
+          print("Extracting APK...", flush=True)
+          apk.extract(decode_resources=False, force=False)
+
+          print("Downloading & copying server files...", flush=True)
+          try:
+              apk.download_server_files(copy=True)
+              if hasattr(apk, "copy_server_files"):
+                  apk.copy_server_files()
+          except Exception as e:
+              print(f"Warning server files: {e}", flush=True)
+
+          print("Loading GamePacks...", flush=True)
+          game_packs = GamePacks.from_apk(apk)
+
+          cat_re = re.compile(r"^(\d{3})_([fcsu])(\d{2})?\.(png|imgcut|mamodel|maanim)$")
+          enemy_re = re.compile(r"^(\d{3})_e(\d{2})?\.(png|imgcut|mamodel|maanim)$")
+
+          PACK_DEFS = [
+              ("cats_000_299", "Cats #000 - #299", "cats_000_299.zip"),
+              ("cats_300_599", "Cats #300 - #599", "cats_300_599.zip"),
+              ("cats_600_plus", "Cats #600+", "cats_600_plus.zip"),
+              ("enemies_000_399", "Enemies #000 - #399", "enemies_000_399.zip"),
+              ("enemies_400_plus", "Enemies #400+", "enemies_400_plus.zip"),
+          ]
+
+          def route_file(fname):
+              mc = cat_re.match(fname)
+              if mc:
+                  uid = int(mc.group(1))
+                  pack_id = "cats_000_299" if uid < 300 else ("cats_300_599" if uid < 600 else "cats_600_plus")
+                  return pack_id, f"cats/{mc.group(1)}_{mc.group(2)}/{fname}"
+              me = enemy_re.match(fname)
+              if me:
+                  eid = int(me.group(1))
+                  pack_id = "enemies_000_399" if eid < 400 else "enemies_400_plus"
+                  return pack_id, f"enemies/{me.group(1)}_e/{fname}"
+              return None, None
+
+          os.makedirs("release_packs", exist_ok=True)
+          zip_handles = {}
+          file_counts = {}
+          seen_paths = set()
+
+          for pack_id, _, filename in PACK_DEFS:
+              zip_handles[pack_id] = zipfile.ZipFile(
+                  os.path.join("release_packs", filename),
+                  "w",
+                  compression=zipfile.ZIP_DEFLATED,
+                  compresslevel=6,
+              )
+              file_counts[pack_id] = 0
+
+          def write_entry(fname, raw_bytes):
+              pack_id, arc_path = route_file(fname)
+              if not pack_id or not raw_bytes or arc_path in seen_paths:
+                  return False
+              seen_paths.add(arc_path)
+              # PNG da nen san -> luu ZIP_STORED de doc tren Android tuc thi
+              comp = zipfile.ZIP_STORED if fname.endswith(".png") else zipfile.ZIP_DEFLATED
+              zip_handles[pack_id].writestr(arc_path, raw_bytes, compress_type=comp)
+              file_counts[pack_id] += 1
+              return True
+
+          # Quet toan bo PackFile trong GamePacks
+          pack_objs = []
+          for _, v in vars(game_packs).items():
+              if isinstance(v, dict) and v:
+                  pack_objs.extend(v.values())
+              elif isinstance(v, (list, tuple)) and v:
+                  pack_objs.extend(v)
+
+          print(f"Scanning {len(pack_objs)} pack objects...", flush=True)
+          for pack in pack_objs:
+              entries = []
+              if hasattr(pack, "get_files") and callable(pack.get_files):
+                  try:
+                      gf = pack.get_files()
+                      if isinstance(gf, dict):
+                          entries = list(gf.items())
+                      elif isinstance(gf, (list, tuple)):
+                          for item in gf:
+                              fn = getattr(item, "file_name", None) or getattr(item, "name", None)
+                              if fn:
+                                  entries.append((fn, item))
+                  except Exception:
+                      pass
+
+              if not entries and hasattr(pack, "get_file_names") and callable(pack.get_file_names):
+                  try:
+                      for fn in pack.get_file_names():
+                          entries.append((fn, None))
+                  except Exception:
+                      pass
+
+              if not entries and hasattr(pack, "__dict__"):
+                  for _, pv in vars(pack).items():
+                      if isinstance(pv, dict) and pv:
+                          first_k = next(iter(pv.keys()))
+                          if isinstance(first_k, str):
+                              entries = list(pv.items())
+                              break
+
+              for fn, fobj in entries:
+                  pack_id, arc_path = route_file(fn)
+                  if not pack_id or arc_path in seen_paths:
+                      continue
+                  if fobj is None and hasattr(pack, "get_file"):
+                      try:
+                          fobj = pack.get_file(fn)
+                      except Exception:
+                          fobj = None
+                  raw = to_raw_bytes(fobj)
+                  if raw:
+                      write_entry(fn, raw)
+
+          # Fallback: do theo ID bang find_file/get_file neu quet pack rong
+          if sum(file_counts.values()) == 0:
+              lookup_fn = getattr(game_packs, "find_file", None) or getattr(game_packs, "get_file", None)
+              if callable(lookup_fn):
+                  print(f"Fallback scanning IDs via {lookup_fn.__name__}...", flush=True)
+                  for uid in range(0, 1000):
+                      for form in ("f", "c", "s", "u"):
+                          prefix = f"{uid:03d}_{form}"
+                          png_raw = to_raw_bytes(lookup_fn(f"{prefix}.png"))
+                          if not png_raw:
+                              continue
+                          write_entry(f"{prefix}.png", png_raw)
+                          for ext in (".imgcut", ".mamodel"):
+                              raw = to_raw_bytes(lookup_fn(f"{prefix}{ext}"))
+                              if raw:
+                                  write_entry(f"{prefix}{ext}", raw)
+                          for i in range(6):
+                              raw = to_raw_bytes(lookup_fn(f"{prefix}{i:02d}.maanim"))
+                              if raw:
+                                  write_entry(f"{prefix}{i:02d}.maanim", raw)
+                  for eid in range(0, 950):
+                      prefix = f"{eid:03d}_e"
+                      png_raw = to_raw_bytes(lookup_fn(f"{prefix}.png"))
+                      if not png_raw:
+                          continue
+                      write_entry(f"{prefix}.png", png_raw)
+                      for ext in (".imgcut", ".mamodel"):
+                          raw = to_raw_bytes(lookup_fn(f"{prefix}{ext}"))
+                          if raw:
+                              write_entry(f"{prefix}{ext}", raw)
+                      for i in range(6):
+                          raw = to_raw_bytes(lookup_fn(f"{prefix}{i:02d}.maanim"))
+                          if raw:
+                              write_entry(f"{prefix}{i:02d}.maanim", raw)
+
+          for zf in zip_handles.values():
+              zf.close()
+
+          total_files = sum(file_counts.values())
+          if total_files == 0:
+              raise SystemExit("0 animation files extracted!")
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          manifest_packs = []
+          total_bytes = 0
+          for pack_id, label, filename in PACK_DEFS:
+              fpath = os.path.join("release_packs", filename)
+              if file_counts[pack_id] == 0:
+                  os.remove(fpath)
+                  continue
+              sz = os.path.getsize(fpath)
+              total_bytes += sz
+              manifest_packs.append({
+                  "id": pack_id,
+                  "label": label,
+                  "filename": filename,
+                  "size_bytes": sz,
+                  "sha256": sha256_file(fpath),
+                  "file_count": file_counts[pack_id],
+              })
+              print(f"  Pack {filename}: {file_counts[pack_id]} files, {sz / (1024*1024):.1f} MB", flush=True)
+
+          manifest = {
+              "version": version_str,
+              "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "total_bytes": total_bytes,
+              "packs": manifest_packs,
+          }
+
+          manifest_path = os.path.join("release_packs", "anim_manifest.json")
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+
+          print(f"DONE: {total_files} files across {len(manifest_packs)} packs ({total_bytes / (1024*1024):.1f} MB total)", flush=True)
+          EOF
+
+      - name: Upload packs to GitHub Release (anim-pack-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="anim-pack-latest"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_packs/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" release_packs/* \
+              --repo "${{ github.repository }}" \
+              --title "Full Unit Animation Packs" \
+              --notes "Gói tài nguyên Full Animation tự động trích xuất từ server Battle Cats cho Hina TBCBook."
+          fi
