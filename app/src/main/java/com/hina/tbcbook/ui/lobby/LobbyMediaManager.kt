@@ -23,6 +23,11 @@ data class LobbyHeroSelection(
     val bundle: UnitAnimBundle
 )
 
+data class LobbyButtonIcons(
+    val catIcon: ImageBitmap? = null,
+    val dogIcon: ImageBitmap? = null
+)
+
 data class UnitVisualBounds(
     val minX: Float,
     val maxX: Float,
@@ -40,6 +45,7 @@ class LobbyMediaManager(private val context: Context) {
         private const val BG_ASSET_DIR = "lobby/bg"
         private const val BGM_ASSET_DIR = "lobby/bgm"
         private const val CURRENCY_ASSET_DIR = "lobby/currency"
+        private const val BUTTON_ICON_ASSET_DIR = "lobby/icons"
         private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp")
         private val AUDIO_EXTS = setOf("mp3", "ogg", "wav", "m4a")
     }
@@ -91,6 +97,38 @@ class LobbyMediaManager(private val context: Context) {
         return files.take(maxCount).mapNotNull { file ->
             decodeSampledAssetImage("$CURRENCY_ASSET_DIR/$file", reqWidth = 128, reqHeight = 128)
         }
+    }
+
+    fun loadButtonIcons(): LobbyButtonIcons {
+        val files = runCatching {
+            context.assets.list(BUTTON_ICON_ASSET_DIR)
+                ?.filter { name ->
+                    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+                    ext in IMAGE_EXTS
+                }
+                ?.sorted()
+                .orEmpty()
+        }.getOrDefault(emptyList())
+
+        if (files.isEmpty()) return LobbyButtonIcons()
+
+        val catFile = files.firstOrNull { fn ->
+            val low = fn.lowercase(Locale.US)
+            "cat" in low || "meo" in low
+        } ?: files.getOrNull(0)
+
+        val dogFile = files.firstOrNull { fn ->
+            val low = fn.lowercase(Locale.US)
+            fn != catFile && ("dog" in low || "cho" in low || "enemy" in low)
+        } ?: files.firstOrNull { it != catFile }
+
+        val catBmp = catFile?.let {
+            decodeSampledAssetImage("$BUTTON_ICON_ASSET_DIR/$it", reqWidth = 256, reqHeight = 256)
+        }
+        val dogBmp = dogFile?.let {
+            decodeSampledAssetImage("$BUTTON_ICON_ASSET_DIR/$it", reqWidth = 256, reqHeight = 256)
+        }
+        return LobbyButtonIcons(catIcon = catBmp, dogIcon = dogBmp)
     }
 
     fun loadRandomBackground(): ImageBitmap? {
