@@ -9,6 +9,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -24,9 +26,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hina.tbcbook.core.anim.AnimPackLoader
 import com.hina.tbcbook.core.anim.AnimPackManager
+import com.hina.tbcbook.core.assets.IconPackLoader
+import com.hina.tbcbook.core.assets.WikiIconLoader
+import com.hina.tbcbook.core.parser.ComboTsvParser
 import com.hina.tbcbook.core.parser.TbcTsvParser
+import com.hina.tbcbook.core.stats.CatCombo
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.ui.AnimDownloadScreen
+import com.hina.tbcbook.ui.catarmy.CatArmyListScreen
+import com.hina.tbcbook.ui.catarmy.CatDetailScreen
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.lobby.MainLobbyScreen
 import com.hina.tbcbook.ui.lobby.SplashIntroScreen
@@ -37,8 +45,20 @@ import java.io.File
 private enum class AppStage {
     SPLASH,
     ANIM_DOWNLOAD,
-    LOBBY
+    LOBBY,
+    CAT_ARMY_LIST,
+    CAT_DETAIL
 }
+
+private data class LoadedAppCore(
+    val catGroups: List<CatGroup>,
+    val catCombos: List<CatCombo>,
+    val animLoader: AnimPackLoader?,
+    val iconLoader: IconPackLoader?,
+    val wikiIconLoader: WikiIconLoader?,
+    val currencyIcons: List<ImageBitmap>,
+    val hasFullPacks: Boolean
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -79,7 +99,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Gọi chế độ toàn màn hình SAU setContent để tránh crash insetsController trên Android 11+
         window.decorView.post {
             runCatching { enableImmersiveFullscreen() }
         }
@@ -159,19 +178,26 @@ private fun HinaTbcBookRoot(
     var crashLog by remember { mutableStateOf(initialCrashLog) }
     var stage by remember { mutableStateOf(AppStage.SPLASH) }
     var catGroups by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
+    var catCombos by remember { mutableStateOf<List<CatCombo>>(emptyList()) }
     var animLoader by remember { mutableStateOf<AnimPackLoader?>(null) }
+    var iconLoader by remember { mutableStateOf<IconPackLoader?>(null) }
+    var wikiIconLoader by remember { mutableStateOf<WikiIconLoader?>(null) }
+    var currencyIcons by remember { mutableStateOf<List<ImageBitmap>>(emptyList()) }
     var hasFullPacks by remember {
         mutableStateOf(runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false))
     }
     var lobbyVisitTrigger by remember { mutableIntStateOf(0) }
 
-    // Nạp dữ liệu an toàn trên IO rồi trả về Main thread để cập nhật state
-    LaunchedEffect(Unit) {
-        val result = withContext(Dispatchers.IO) {
-            val loadedCats = runCatching {
-                fun readAsset(path: String): String =
-                    context.assets.open(path).bufferedReader().use { it.readText() }
+    // Trạng thái Cat đang mở trong màn hình Chi tiết & danh sách để lướt < >
+    var activeCatList by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
+    var selectedCatIndex by remember { mutableIntStateOf(0) }
 
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            fun readAsset(path: String): String =
+                context.assets.open(path).bufferedReader().use { it.readText() }
+
+            val cats = runCatching {
                 TbcTsvParser.parseCatDatabase(
                     catTsv = readAsset("data/cat.tsv"),
                     catStatTsv = readAsset("data/catstat.tsv"),
@@ -179,13 +205,30 @@ private fun HinaTbcBookRoot(
                 )
             }.getOrDefault(emptyList())
 
-            val loader = runCatching { AnimPackLoader(context) }.getOrNull()
-            val complete = runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false)
-            Triple(loadedCats, loader, complete)
+            val combos = runCatching {
+                ComboTsvParser.parseCombos(
+                    combosTsv = readAsset("data/combos.tsv"),
+                    tcomboTsv = readAsset("data/tcombo.tsv")
+                )
+            }.getOrDefault(emptyList())
+
+            LoadedAppCore(
+                catGroups = cats,
+                catCombos = combos,
+                animLoader = runCatching { AnimPackLoader(context) }.getOrNull(),
+                iconLoader = runCatching { IconPackLoader(context) }.getOrNull(),
+                wikiIconLoader = runCatching { WikiIconLoader(context) }.getOrNull(),
+                currencyIcons = runCatching { lobbyMedia.loadCurrencyIcons(maxCount = 2) }.getOrDefault(emptyList()),
+                hasFullPacks = runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false)
+            )
         }
-        catGroups = result.first
-        animLoader = result.second
-        hasFullPacks = result.third
+        catGroups = loaded.catGroups
+        catCombos = loaded.catCombos
+        animLoader = loaded.animLoader
+        iconLoader = loaded.iconLoader
+        wikiIconLoader = loaded.wikiIconLoader
+        currencyIcons = loaded.currencyIcons
+        hasFullPacks = loaded.hasFullPacks
     }
 
     LaunchedEffect(stage, crashLog) {
@@ -193,6 +236,18 @@ private fun HinaTbcBookRoot(
         onLobbyActiveChanged(active)
         if (!active) {
             runCatching { lobbyMedia.pauseBgm() }
+        }
+    }
+
+    // Xử lý nút Back hệ thống của Android
+    BackHandler(enabled = stage == AppStage.CAT_DETAIL || stage == AppStage.CAT_ARMY_LIST) {
+        when (stage) {
+            AppStage.CAT_DETAIL -> stage = AppStage.CAT_ARMY_LIST
+            AppStage.CAT_ARMY_LIST -> {
+                lobbyVisitTrigger++
+                stage = AppStage.LOBBY
+            }
+            else -> Unit
         }
     }
 
@@ -247,10 +302,58 @@ private fun HinaTbcBookRoot(
                 lobbyMedia = lobbyMedia,
                 hasFullAnimPacks = hasFullPacks,
                 visitTrigger = lobbyVisitTrigger,
-                onOpenDownloads = {
-                    stage = AppStage.ANIM_DOWNLOAD
+                onOpenDownloads = { stage = AppStage.ANIM_DOWNLOAD },
+                onOpenCatArmy = { stage = AppStage.CAT_ARMY_LIST }
+            )
+        }
+
+        AppStage.CAT_ARMY_LIST -> {
+            CatArmyListScreen(
+                catGroups = catGroups,
+                iconLoader = iconLoader,
+                wikiIconLoader = wikiIconLoader,
+                currencyIcons = currencyIcons,
+                onBack = {
+                    lobbyVisitTrigger++
+                    stage = AppStage.LOBBY
+                },
+                onHome = {
+                    lobbyVisitTrigger++
+                    stage = AppStage.LOBBY
+                },
+                onSelectCat = { selected, currentList ->
+                    val list = if (currentList.isNotEmpty()) currentList else catGroups
+                    activeCatList = list
+                    selectedCatIndex = list.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)
+                    stage = AppStage.CAT_DETAIL
                 }
             )
+        }
+
+        AppStage.CAT_DETAIL -> {
+            val list = if (activeCatList.isNotEmpty()) activeCatList else catGroups
+            val currentCat = list.getOrNull(selectedCatIndex)
+            if (currentCat == null) {
+                stage = AppStage.CAT_ARMY_LIST
+            } else {
+                CatDetailScreen(
+                    catGroup = currentCat,
+                    allCombos = catCombos,
+                    iconLoader = iconLoader,
+                    wikiIconLoader = wikiIconLoader,
+                    animLoader = animLoader,
+                    currencyIcons = currencyIcons,
+                    hasPrev = selectedCatIndex > 0,
+                    hasNext = selectedCatIndex < list.lastIndex,
+                    onPrevCat = { if (selectedCatIndex > 0) selectedCatIndex-- },
+                    onNextCat = { if (selectedCatIndex < list.lastIndex) selectedCatIndex++ },
+                    onBack = { stage = AppStage.CAT_ARMY_LIST },
+                    onHome = {
+                        lobbyVisitTrigger++
+                        stage = AppStage.LOBBY
+                    }
+                )
+            }
         }
     }
 }
