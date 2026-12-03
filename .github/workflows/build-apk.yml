@@ -17,6 +17,37 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Restore fixed Android signing key & init script
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_B64" ]; then
+            echo "::error::Thiếu Repository Secret ANDROID_KEYSTORE_B64!"
+            exit 1
+          fi
+          mkdir -p "$HOME/.android"
+          echo "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > fixed-debug.keystore
+          cp fixed-debug.keystore "$HOME/.android/debug.keystore"
+          keytool -list -v -keystore fixed-debug.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA256:"
+
+          cat << 'EOF' > fixed-signing.init.gradle
+          allprojects { proj ->
+              proj.plugins.withId("com.android.application") {
+                  def androidExt = proj.extensions.findByName("android")
+                  if (androidExt != null) {
+                      def dbg = androidExt.signingConfigs.findByName("debug")
+                      if (dbg != null) {
+                          dbg.storeFile = new File(proj.rootDir, "fixed-debug.keystore")
+                          dbg.storePassword = "android"
+                          dbg.keyAlias = "androiddebugkey"
+                          dbg.keyPassword = "android"
+                          println ">>> Injected fixed-debug.keystore into :${proj.name} debug signingConfig"
+                      }
+                  }
+              }
+          }
+          EOF
+
       - name: Setup Gradle (auto cache)
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -25,21 +56,26 @@ jobs:
       - name: Run Stat Formula Unit Tests
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Restore fixed Android signing key
-        env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-        run: |
-          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
-            mkdir -p "$HOME/.android"
-            echo "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$HOME/.android/debug.keystore"
-            ls -lh "$HOME/.android/debug.keystore"
-            echo "Fixed debug.keystore restored!"
-          else
-            echo "::warning::Chưa có Secret ANDROID_KEYSTORE_B64 — đang ký bằng key tạm!"
-          fi
-
       - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --init-script fixed-signing.init.gradle --stacktrace
+
+      - name: Verify APK signature matches fixed key
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            CERT_INFO=$("$APKSIGNER" verify --print-certs "$APK")
+          else
+            CERT_INFO=$(keytool -printcert -jarfile "$APK")
+          fi
+          echo "$CERT_INFO"
+          KEY_SHA=$(keytool -list -v -keystore fixed-debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr 'A-F' 'a-f')
+          NORM_CERT=$(echo "$CERT_INFO" | tr -d ':' | tr 'A-F' 'a-f')
+          if ! echo "$NORM_CERT" | grep -q "$KEY_SHA"; then
+            echo "::error::Chữ ký APK KHÔNG khớp với khóa cố định ($KEY_SHA)!"
+            exit 1
+          fi
+          echo "OK: APK đã được ký khớp 100% với khóa cố định ($KEY_SHA)!"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
