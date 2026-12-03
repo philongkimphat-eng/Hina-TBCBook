@@ -1,12 +1,18 @@
 package com.hina.tbcbook.core.parser
 
+import com.hina.tbcbook.core.stats.CollabDatabase
+import com.hina.tbcbook.core.stats.CollabHistoryEntry
+import com.hina.tbcbook.core.stats.CollabInfo
 import com.hina.tbcbook.core.stats.EnemySpeciesGroup
 import com.hina.tbcbook.core.stats.GachaPool
+import com.hina.tbcbook.core.stats.GamatotoHelper
+import com.hina.tbcbook.core.stats.MeowMedal
 import com.hina.tbcbook.core.stats.OtotoCastle
 import com.hina.tbcbook.core.stats.OtotoEffect
 import com.hina.tbcbook.core.stats.TreasureSet
 import com.hina.tbcbook.core.stats.TreasureStageItem
 import com.hina.tbcbook.core.stats.UnitSchemeData
+import com.hina.tbcbook.core.stats.UserRankReward
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -23,6 +29,16 @@ object ReferenceJsonParser {
         "Breakerblast",
         "Curseblast"
     )
+
+    private val GAMATOTO_TIER_EN = listOf(
+        "Intern",
+        "Lackey",
+        "Underling",
+        "Assistant",
+        "Legend"
+    )
+
+    private val HTML_TAG_REGEX = Regex("<[^>]+>")
 
     fun parseOtoto(jsonText: String): List<OtotoCastle> {
         val root = JSONObject(jsonText)
@@ -233,11 +249,185 @@ object ReferenceJsonParser {
         )
     }
 
+    fun parseMedals(medalTsv: String, tmedalTsv: String): List<MeowMedal> {
+        // Bảng dịch ghép theo tên TW vì medal.tsv và tmedal.tsv không cùng thứ tự dòng
+        data class MedalTrans(val jpTitle: String, val enTitle: String, val enDesc: String)
+        val byTwTitle = HashMap<String, MedalTrans>()
+
+        for (raw in tmedalTsv.lineSequence().drop(1)) {
+            val clean = raw.trimEnd('\r', '\n')
+            if (clean.isEmpty()) continue
+            val cols = clean.split('\t')
+            if (cols.size < 3) continue
+            val jpParts = cols[0].split('|', limit = 2)
+            val twParts = cols[1].split('|', limit = 2)
+            val enParts = cols[2].split('|', limit = 2)
+            val twKey = twParts[0].trim()
+            if (twKey.isNotEmpty() && !byTwTitle.containsKey(twKey)) {
+                byTwTitle[twKey] = MedalTrans(
+                    jpTitle = jpParts[0].trim(),
+                    enTitle = enParts.getOrElse(0) { "" }.trim(),
+                    enDesc = enParts.getOrElse(1) { "" }.trim()
+                )
+            }
+        }
+
+        return buildList {
+            var idx = 0
+            for (raw in medalTsv.lineSequence().drop(1)) {
+                val clean = raw.trimEnd('\r', '\n')
+                if (clean.isEmpty()) continue
+                val cols = clean.split('\t')
+                if (cols.size < 2) continue
+                val twTitle = cols[0].trim()
+                val twDesc = cols[1].trim()
+                val imagePath = cols.getOrElse(2) { "" }.trim()
+                val trans = byTwTitle[twTitle]
+                add(
+                    MeowMedal(
+                        index = idx++,
+                        titleEn = trans?.enTitle?.ifEmpty { twTitle } ?: twTitle,
+                        descriptionEn = trans?.enDesc?.ifEmpty { twDesc } ?: twDesc,
+                        titleTw = twTitle,
+                        descriptionTw = twDesc,
+                        titleJp = trans?.jpTitle.orEmpty(),
+                        imagePath = imagePath
+                    )
+                )
+            }
+        }
+    }
+
+    fun parseUserRanks(rankTsv: String): List<UserRankReward> {
+        return buildList {
+            for (raw in rankTsv.lineSequence().drop(1)) {
+                val clean = raw.trimEnd('\r', '\n')
+                if (clean.isEmpty()) continue
+                val cols = clean.split('\t')
+                if (cols.size < 2) continue
+                val rank = cols[0].trim().toIntOrNull() ?: continue
+                val msgClean = cols[1]
+                    .replace("<br>", "\n", ignoreCase = true)
+                    .replace(HTML_TAG_REGEX, "")
+                    .trim()
+                val rewardId = cols.getOrNull(2)?.trim()?.toIntOrNull()
+                val rewardCount = cols.getOrNull(3)?.trim()?.toIntOrNull() ?: 0
+                add(
+                    UserRankReward(
+                        rank = rank,
+                        message = msgClean,
+                        rewardId = rewardId,
+                        rewardCount = rewardCount
+                    )
+                )
+            }
+        }
+    }
+
+    fun parseGamatotoHelpers(gamatotoTsv: String): List<GamatotoHelper> {
+        return buildList {
+            for (raw in gamatotoTsv.lineSequence().drop(1)) {
+                val clean = raw.trimEnd('\r', '\n')
+                if (clean.isEmpty()) continue
+                val cols = clean.split('\t')
+                if (cols.size < 5) continue
+                val names = cols[0].split('/')
+                val nameTw = names.getOrElse(0) { "" }.trim()
+                val nameJp = names.getOrElse(1) { "" }.trim()
+                val nameEn = names.getOrElse(2) { nameTw }.trim().ifEmpty { nameTw }
+                val nameKr = names.getOrElse(3) { "" }.trim()
+                val tier = cols[1].trim().toIntOrNull() ?: 0
+                add(
+                    GamatotoHelper(
+                        nameEn = nameEn,
+                        nameTw = nameTw,
+                        nameJp = nameJp,
+                        nameKr = nameKr,
+                        tierLevel = tier,
+                        tierLabelEn = GAMATOTO_TIER_EN.getOrElse(tier) { "Tier $tier" },
+                        positionTw = cols[2].trim(),
+                        description = cols[3].trim(),
+                        efficiency = cols[4].trim()
+                    )
+                )
+            }
+        }
+    }
+
+    fun parseCollabs(collabJson: String): CollabDatabase {
+        val root = JSONObject(collabJson)
+
+        fun parseHistory(obj: JSONObject?): List<CollabHistoryEntry> {
+            if (obj == null) return emptyList()
+            val list = mutableListOf<CollabHistoryEntry>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val yearKey = keys.next()
+                val year = yearKey.toIntOrNull() ?: continue
+                val arr = obj.optJSONArray(yearKey) ?: continue
+                for (i in 0 until arr.length()) {
+                    val row = arr.optJSONArray(i) ?: continue
+                    list.add(
+                        CollabHistoryEntry(
+                            year = year,
+                            dateRange = row.optString(0, "").trim(),
+                            name = row.optString(1, "").trim(),
+                            edition = row.optString(2, "").trim()
+                        )
+                    )
+                }
+            }
+            return list.sortedByDescending { it.year }
+        }
+
+        val collabsArr = root.optJSONArray("collabs")
+        val collabs = buildList {
+            if (collabsArr != null) {
+                for (i in 0 until collabsArr.length()) {
+                    val c = collabsArr.optJSONObject(i) ?: continue
+                    val twName = c.optString("tw_name", "").trim()
+                    val enName = c.optString("en_name", twName).trim().ifEmpty { twName }
+                    add(
+                        CollabInfo(
+                            nameEn = enName,
+                            nameTw = twName,
+                            nameJp = c.optString("jp_name", "").trim(),
+                            stageCodes = c.optJSONArray("stages").toStringList(),
+                            enemyIds = c.optJSONArray("enemies").toIntList(),
+                            poolNames = c.optJSONArray("pools").toStringList(),
+                            stampUnitIds = c.optJSONArray("stamp").toIntList(),
+                            buyUnitIds = c.optJSONArray("buy").toIntList(),
+                            otherUnitIds = c.optJSONArray("other").toIntList(),
+                            twDates = c.optJSONArray("tw_history").toStringList(),
+                            jpDates = c.optJSONArray("jp_history").toStringList()
+                        )
+                    )
+                }
+            }
+        }
+
+        return CollabDatabase(
+            collabs = collabs,
+            twHistory = parseHistory(root.optJSONObject("tw_history")),
+            jpHistory = parseHistory(root.optJSONObject("jp_history"))
+        )
+    }
+
     private fun JSONArray?.toIntList(): List<Int> {
         if (this == null) return emptyList()
         return buildList {
             for (i in 0 until length()) {
                 add(optInt(i, 0))
+            }
+        }
+    }
+
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return buildList {
+            for (i in 0 until length()) {
+                val s = optString(i, "").trim()
+                if (s.isNotEmpty()) add(s)
             }
         }
     }
