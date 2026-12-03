@@ -7,6 +7,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -32,9 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -42,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -49,9 +52,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hina.tbcbook.core.anim.AnimPackLoader
@@ -61,25 +67,40 @@ import com.hina.tbcbook.core.stats.CatGroup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.min
+import kotlin.math.sin
 
 private enum class LobbyIconKind {
-    BATTLE, CAT_ARMY, ENEMY, STAGE, COMBO, MEDAL, RANK, BANNER, SEED
+    BATTLE, CAT_ARMY, ENEMY, STAGE, COMBO, MEDAL, RANK, BANNER, SEED, MUSIC, REROLL, PACK
 }
 
-private val LEFT_RAIL_WIDTH = 114.dp
-private val RIGHT_CLUSTER_WIDTH = 276.dp
-private val OUTER_H_PADDING = 14.dp
+// Bảng màu đặc trưng The Battle Cats × Comic Arcade
+private val TBC_INK = Color(0xFF1A0F07)
+private val TBC_GOLD_TOP = Color(0xFFFFE75A)
+private val TBC_GOLD_MID = Color(0xFFFFB703)
+private val TBC_GOLD_BOT = Color(0xFFF07C00)
+private val TBC_ORANGE_HOT = Color(0xFFFF5E00)
+private val TBC_WOOD_DARK = Color(0xFF3A2010)
+private val TBC_WOOD_MID = Color(0xFF5A341B)
+private val TBC_CREAM_TOP = Color(0xFFFFF8DC)
+private val TBC_CREAM_BOT = Color(0xFFEED89B)
 
-private fun cutCornerShape(cutDp: Dp): Shape = GenericShape { size, _ ->
-    val c = min(size.width, size.height) * 0.20f
-    val cut = c.coerceAtMost(cutDp.value * 3f)
-    moveTo(cut, 0f)
+private fun slantedRibbonShape(skewPx: Float): Shape = GenericShape { size, _ ->
+    val s = skewPx.coerceIn(0f, size.width * 0.20f)
+    moveTo(s, 0f)
     lineTo(size.width, 0f)
-    lineTo(size.width, size.height - cut)
-    lineTo(size.width - cut, size.height)
+    lineTo(size.width - s, size.height)
     lineTo(0f, size.height)
-    lineTo(0f, cut)
+    close()
+}
+
+private fun comicCardShape(tiltPx: Float): Shape = GenericShape { size, _ ->
+    val t = tiltPx.coerceIn(0f, size.width * 0.14f)
+    moveTo(t * 0.35f, 0f)
+    lineTo(size.width, t * 0.45f)
+    lineTo(size.width - t * 0.55f, size.height)
+    lineTo(0f, size.height - t * 0.35f)
     close()
 }
 
@@ -97,20 +118,22 @@ fun MainLobbyScreen(
 
     var bgBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var hero by remember { mutableStateOf<LobbyHeroSelection?>(null) }
-    var currentBgmName by remember { mutableStateOf<String?>(null) }
+    var currencyIcons by remember { mutableStateOf<List<ImageBitmap>>(emptyList()) }
     var isMuted by remember { mutableStateOf(lobbyMedia.isMuted) }
     var toastText by remember { mutableStateOf<String?>(null) }
 
-    // Mỗi lần quay lại giao diện chính (hoặc bấm đổi ngẫu nhiên): đổi nền, nhạc nền & Uber/Legend
+    LaunchedEffect(Unit) {
+        currencyIcons = withContext(Dispatchers.IO) { lobbyMedia.loadCurrencyIcons(maxCount = 2) }
+    }
+
     LaunchedEffect(sessionKey, catGroups.size) {
         val loadedBg = withContext(Dispatchers.IO) { lobbyMedia.loadRandomBackground() }
         val loadedHero = withContext(Dispatchers.IO) {
             lobbyMedia.pickRandomUberOrLegendHero(catGroups, animLoader)
         }
-        val bgmName = withContext(Dispatchers.IO) { lobbyMedia.startRandomBgm() }
+        withContext(Dispatchers.IO) { lobbyMedia.startRandomBgm() }
         bgBitmap = loadedBg
         hero = loadedHero
-        currentBgmName = bgmName
     }
 
     LaunchedEffect(toastText) {
@@ -121,15 +144,15 @@ fun MainLobbyScreen(
     }
 
     fun triggerDeadButton(name: String) {
-        toastText = "$name — Chưa mở (sẽ hoàn thiện ở đợt tiếp theo)"
+        toastText = "$name — Sắp mở khóa ở đợt tiếp theo!"
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0E1A))
+            .background(Color(0xFF1C130C))
     ) {
-        // 1. Ảnh nền ngẫu nhiên (từ assets/lobby/bg/) hoặc nền sci-fi dự phòng
+        // 1. Nền ngẫu nhiên (từ assets/lobby/bg/) hoặc nền vàng nâu Battle Cats dự phòng
         val bg = bgBitmap
         if (bg != null) {
             Image(
@@ -143,45 +166,43 @@ fun MainLobbyScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF0F1B33), Color(0xFF1A2947), Color(0xFF0B1020))
+                        Brush.radialGradient(
+                            colors = listOf(Color(0xFF4F3822), Color(0xFF2B1C11), Color(0xFF140C07))
                         )
                     )
             )
         }
 
-        // Lớp phủ mờ nhẹ hai bên giúp nút chữ sáng rõ trên mọi ảnh nền
+        // Phủ vignette ấm nhẹ ở mép trên & đáy để các nút nổi bật mà vẫn giữ sắc màu nền
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.horizontalGradient(
-                        0.0f to Color(0x99060A14),
-                        0.26f to Color(0x20060A14),
-                        0.62f to Color(0x30060A14),
-                        1.0f to Color(0xBC060A14)
+                    Brush.verticalGradient(
+                        0.0f to Color(0x75120A04),
+                        0.22f to Color(0x14000000),
+                        0.72f to Color(0x18000000),
+                        1.0f to Color(0x96140A04)
                     )
                 )
         )
 
-        // 2. LỚP NHÂN VẬT UBER/LEGEND: đặt toàn màn hình PHÍA SAU các nút
-        // -> Phóng to thoải mái theo chiều cao thật, không bao giờ che nút hay cản thao tác bấm
-        if (hero != null) {
-            LobbyHeroCanvasLayer(
-                hero = hero!!,
-                enterKey = sessionKey
-            )
-        }
+        // 2. SÂN KHẤU TRUNG TÂM: Unit Idle đứng chính giữa màn hình + góc ngắm comic + hạt sáng bay
+        CenterHeroStageLayer(
+            hero = hero,
+            enterKey = sessionKey
+        )
 
-        // 3. LỚP GIAO DIỆN HUD & CÁC NÚT (nằm phía trên lớp nhân vật)
-        Column(
+        // 3. LỚP HUD & CÁC NÚT HOẠT HÌNH BAO QUANH (không che nhân vật trung tâm)
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = OUTER_H_PADDING, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            LobbyTopHudBar(
+            // A. THANH TRÊN CÙNG: Biển tên trái | 2 ô tiền tệ giữa-phải | 3 nút tròn tiện ích góc phải
+            LobbyTopComicBar(
                 enterKey = sessionKey,
-                bgmTitle = currentBgmName,
+                currencyIcons = currencyIcons,
                 isMuted = isMuted,
                 hasFullAnimPacks = hasFullAnimPacks,
                 onToggleMute = {
@@ -189,210 +210,175 @@ fun MainLobbyScreen(
                     lobbyMedia.isMuted = isMuted
                 },
                 onReroll = { refreshNonce++ },
-                onOpenDownloads = onOpenDownloads
+                onOpenDownloads = onOpenDownloads,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
+            // B. CỘT TRÁI: 4 thẻ hoạt hình nghiêng (Medal, Rank, Banner, Seed)
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalAlignment = Alignment.CenterVertically
+                    .align(Alignment.CenterStart)
+                    .padding(top = 48.dp, bottom = 74.dp)
+                    .width(74.dp)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // CỘT TRÁI: 4 nút chức năng phụ trượt từ ngoài mép trái vào
-                Column(
-                    modifier = Modifier
-                        .width(LEFT_RAIL_WIDTH)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
-                ) {
-                    val leftButtons = listOf(
-                        Triple("MEDAL", "Huy chương", LobbyIconKind.MEDAL),
-                        Triple("RANK", "User Rank", LobbyIconKind.RANK),
-                        Triple("BANNER", "Sự kiện", LobbyIconKind.BANNER),
-                        Triple("SEED", "Tra Seed", LobbyIconKind.SEED)
+                val leftCards = listOf(
+                    Triple("MEDAL", Color(0xFFFFCA28), LobbyIconKind.MEDAL),
+                    Triple("RANK", Color(0xFFFF8F00), LobbyIconKind.RANK),
+                    Triple("BANNER", Color(0xFFEC407A), LobbyIconKind.BANNER),
+                    Triple("SEED", Color(0xFF26C6DA), LobbyIconKind.SEED)
+                )
+                leftCards.forEachIndexed { idx, (label, accent, icon) ->
+                    ComicSideSquareButton(
+                        label = label,
+                        accentColor = accent,
+                        icon = icon,
+                        enterKey = sessionKey,
+                        delayMs = 80 + idx * 65,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .heightIn(min = 42.dp, max = 56.dp),
+                        onClick = { triggerDeadButton(label) }
                     )
-                    leftButtons.forEachIndexed { idx, (title, sub, icon) ->
-                        LobbyRailButton(
-                            title = title,
-                            subtitle = sub,
-                            icon = icon,
-                            enterKey = sessionKey,
-                            delayMs = 90 + idx * 65,
-                            onClick = { triggerDeadButton(title) }
-                        )
-                    }
                 }
+            }
 
-                // KHOẢNG TRỐNG GIỮA-TRÁI: chỉ đặt bảng tên Uber/Legend ở sát đáy (nhân vật vẽ ở lớp sau)
+            // C. BẢNG TÊN NHÂN VẬT UBER/LEGEND (đặt ngay phía trên thanh đáy ở chính giữa)
+            val activeHero = hero
+            if (activeHero != null) {
+                HeroNamePlate(
+                    hero = activeHero,
+                    enterKey = sessionKey,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 76.dp)
+                )
+            } else {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.BottomCenter
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xD82A170B))
+                        .border(2.5.dp, TBC_GOLD_MID, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    val activeHero = hero
-                    if (activeHero == null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0x990A101E))
-                                .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = "Chưa có gói Animation.\nBấm \"Tải Full Anim\" ở góc trên để hiện Uber / Legend.",
-                                color = Color(0xDDFFFFFF),
-                                fontSize = 12.sp
-                            )
-                        }
-                    } else {
-                        val badgeColor = if (activeHero.rarityLabel == "LEGEND") {
-                            Color(0xFFCE93D8)
-                        } else {
-                            Color(0xFFFFCA28)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .padding(bottom = 2.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xBC080D18))
-                                .border(1.dp, badgeColor.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = activeHero.rarityLabel,
-                                color = badgeColor,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.8.sp
-                            )
-                            Text(
-                                text = activeHero.name,
-                                color = Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 210.dp)
-                            )
-                        }
-                    }
-                }
-
-                // CỤM PHẢI: Nút BATTLE nổi bật nhất + lưới 2x2 (Cat Army, Enemy, Stage, Combo)
-                Column(
-                    modifier = Modifier
-                        .width(RIGHT_CLUSTER_WIDTH)
-                        .fillMaxHeight()
-                        .padding(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LobbyBattleHeroButton(
-                        enterKey = sessionKey,
-                        delayMs = 80,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1.28f),
-                        onClick = { triggerDeadButton("BATTLE") }
+                    OutlinedComicText(
+                        text = "Bấm nút ANIM góc trên để tải Full Animation",
+                        fontSize = 13.sp,
+                        fillColor = TBC_GOLD_TOP,
+                        strokeWidthDp = 2.6.dp
                     )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LobbyCommandTile(
-                            title = "CAT ARMY",
-                            subtitle = "Kho Mèo",
-                            icon = LobbyIconKind.CAT_ARMY,
-                            accentStart = Color(0xFF00B4DB),
-                            accentEnd = Color(0xFF005AA7),
-                            enterKey = sessionKey,
-                            delayMs = 170,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            onClick = { triggerDeadButton("CAT ARMY") }
-                        )
-                        LobbyCommandTile(
-                            title = "ENEMY",
-                            subtitle = "Từ điển Quái",
-                            icon = LobbyIconKind.ENEMY,
-                            accentStart = Color(0xFFE53935),
-                            accentEnd = Color(0xFF7B1FA2),
-                            enterKey = sessionKey,
-                            delayMs = 230,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            onClick = { triggerDeadButton("ENEMY") }
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LobbyCommandTile(
-                            title = "STAGE",
-                            subtitle = "Màn chơi",
-                            icon = LobbyIconKind.STAGE,
-                            accentStart = Color(0xFF00C896),
-                            accentEnd = Color(0xFF00695C),
-                            enterKey = sessionKey,
-                            delayMs = 290,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            onClick = { triggerDeadButton("STAGE") }
-                        )
-                        LobbyCommandTile(
-                            title = "COMBO",
-                            subtitle = "Cat Combo",
-                            icon = LobbyIconKind.COMBO,
-                            accentStart = Color(0xFFFFB300),
-                            accentEnd = Color(0xFFE65100),
-                            enterKey = sessionKey,
-                            delayMs = 350,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            onClick = { triggerDeadButton("COMBO") }
-                        )
-                    }
                 }
+            }
+
+            // D. THANH ĐÁY: 4 nút chính (Cat Army, Enemy, Stage, Combo) + nút BATTLE siêu nổi góc phải
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(68.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(58.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ComicBottomDockButton(
+                        title = "CAT ARMY",
+                        icon = LobbyIconKind.CAT_ARMY,
+                        topColor = TBC_GOLD_TOP,
+                        midColor = TBC_GOLD_MID,
+                        botColor = TBC_GOLD_BOT,
+                        enterKey = sessionKey,
+                        delayMs = 150,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        onClick = { triggerDeadButton("CAT ARMY") }
+                    )
+                    ComicBottomDockButton(
+                        title = "ENEMY",
+                        icon = LobbyIconKind.ENEMY,
+                        topColor = Color(0xFFFF7961),
+                        midColor = Color(0xFFE53935),
+                        botColor = Color(0xFFB71C1C),
+                        enterKey = sessionKey,
+                        delayMs = 210,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        onClick = { triggerDeadButton("ENEMY") }
+                    )
+                    ComicBottomDockButton(
+                        title = "STAGE",
+                        icon = LobbyIconKind.STAGE,
+                        topColor = Color(0xFF69F0AE),
+                        midColor = Color(0xFF00C853),
+                        botColor = Color(0xFF00796B),
+                        enterKey = sessionKey,
+                        delayMs = 270,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        onClick = { triggerDeadButton("STAGE") }
+                    )
+                    ComicBottomDockButton(
+                        title = "COMBO",
+                        icon = LobbyIconKind.COMBO,
+                        topColor = Color(0xFF80D8FF),
+                        midColor = Color(0xFF039BE5),
+                        botColor = Color(0xFF1565C0),
+                        enterKey = sessionKey,
+                        delayMs = 330,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        onClick = { triggerDeadButton("COMBO") }
+                    )
+                }
+
+                // Nút BATTLE lớn & nổi bật nhất (đặt góc dưới-phải kiểu PLAY của ảnh mẫu)
+                ComicBattlePlayButton(
+                    enterKey = sessionKey,
+                    delayMs = 110,
+                    modifier = Modifier
+                        .width(184.dp)
+                        .fillMaxHeight(),
+                    onClick = { triggerDeadButton("BATTLE") }
+                )
             }
         }
 
-        // 4. Thông báo phản hồi mượt phía dưới khi nhấn các nút chết
+        // 4. Thông báo phản hồi kiểu comic khi bấm nút chết
         AnimatedVisibility(
             visible = toastText != null,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
-            exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 2 },
+            enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
+            exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 2 },
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp)
+                .align(Alignment.TopCenter)
+                .padding(top = 54.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xE6101624))
-                    .border(1.dp, Color(0x8864D2FF), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 18.dp, vertical = 7.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(TBC_WOOD_DARK.copy(alpha = 0.94f))
+                    .border(2.5.dp, TBC_GOLD_MID, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
-                Text(
+                OutlinedComicText(
                     text = toastText.orEmpty(),
-                    color = Color.White,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    fillColor = TBC_GOLD_TOP,
+                    strokeWidthDp = 2.4.dp
                 )
             }
         }
@@ -400,35 +386,54 @@ fun MainLobbyScreen(
 }
 
 @Composable
-private fun LobbyHeroCanvasLayer(
-    hero: LobbyHeroSelection,
+private fun CenterHeroStageLayer(
+    hero: LobbyHeroSelection?,
     enterKey: Int
 ) {
-    val bundle = hero.bundle
-    val idleAnim = remember(bundle.key) {
-        bundle.animations[AnimType.IDLE]
-            ?: bundle.animations[AnimType.WALK]
-            ?: bundle.animations.values.firstOrNull()
+    val infinite = rememberInfiniteTransition(label = "stageAmbiance")
+    val ambientPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ambientPhase"
+    )
+    val spotlightPulse by infinite.animateFloat(
+        initialValue = 0.78f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "spotlightPulse"
+    )
+
+    val bundle = hero?.bundle
+    val idleAnim = remember(bundle?.key) {
+        bundle?.animations?.get(AnimType.IDLE)
+            ?: bundle?.animations?.get(AnimType.WALK)
+            ?: bundle?.animations?.values?.firstOrNull()
     }
-    val bounds = remember(bundle.key, idleAnim) {
-        UnitAnimRenderer.measureAnimBounds(bundle, idleAnim)
+    val bounds = remember(bundle?.key, idleAnim) {
+        if (bundle != null) UnitAnimRenderer.measureAnimBounds(bundle, idleAnim) else null
     }
     val totalFrames = (idleAnim?.totalFrames ?: 1).coerceAtLeast(1)
 
-    val appear = remember(enterKey, bundle.key) { Animatable(0f) }
-    val density = LocalDensity.current
-    var currentFrame by remember(bundle.key) { mutableFloatStateOf(0f) }
+    val appear = remember(enterKey, bundle?.key) { Animatable(0f) }
+    var currentFrame by remember(bundle?.key) { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(enterKey, bundle.key) {
+    LaunchedEffect(enterKey, bundle?.key) {
         appear.snapTo(0f)
-        delay(100)
+        delay(80)
         appear.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+            animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessLow)
         )
     }
 
-    LaunchedEffect(bundle.key, idleAnim) {
+    LaunchedEffect(bundle?.key, idleAnim) {
         if (idleAnim == null) return@LaunchedEffect
         var lastNanos = 0L
         while (true) {
@@ -445,153 +450,241 @@ private fun LobbyHeroCanvasLayer(
     }
 
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
-    val risePx = with(density) { (1f - appear.value) * 24.dp.toPx() }
 
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                alpha = appear.value
-                translationY = risePx
-            }
-    ) {
-        val leftSafe = (OUTER_H_PADDING + LEFT_RAIL_WIDTH).toPx()
-        val rightSafe = size.width - (OUTER_H_PADDING + RIGHT_CLUSTER_WIDTH).toPx()
-        val openWidth = (rightSafe - leftSafe).coerceAtLeast(size.width * 0.35f)
-        val stageCenterX = leftSafe + openWidth * 0.50f
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val stageCenterX = size.width * 0.50f
+        val topSafe = 54.dp.toPx()
+        val groundY = size.height - 96.dp.toPx()
+        val openHeight = (groundY - topSafe).coerceAtLeast(size.height * 0.50f)
+        val frameHalfW = (size.width * 0.30f).coerceAtLeast(130.dp.toPx())
 
-        val topSafe = 48.dp.toPx()
-        val groundY = size.height * 0.875f
-        val openHeight = (groundY - topSafe).coerceAtLeast(size.height * 0.55f)
+        // 1. 4 góc ngắm sân khấu mảnh kiểu Tank Brawl làm nổi khu vực nhân vật trung tâm
+        val cornerLen = 16.dp.toPx()
+        val bracketStroke = 2.2.dp.toPx()
+        val bracketColor = Color(0x80FFF3C4)
+        val bLeft = stageCenterX - frameHalfW
+        val bRight = stageCenterX + frameHalfW
+        val bTop = topSafe + 6.dp.toPx()
+        val bBot = groundY + 12.dp.toPx()
 
-        // Quầng sáng mềm đặt đúng dưới chân nhân vật
-        val glowW = (openWidth * 0.62f).coerceAtLeast(80f)
-        val glowH = 18.dp.toPx()
+        // Góc trên-trái
+        drawLine(bracketColor, Offset(bLeft, bTop), Offset(bLeft + cornerLen, bTop), bracketStroke)
+        drawLine(bracketColor, Offset(bLeft, bTop), Offset(bLeft, bTop + cornerLen), bracketStroke)
+        // Góc trên-phải
+        drawLine(bracketColor, Offset(bRight, bTop), Offset(bRight - cornerLen, bTop), bracketStroke)
+        drawLine(bracketColor, Offset(bRight, bTop), Offset(bRight, bTop + cornerLen), bracketStroke)
+        // Góc dưới-trái
+        drawLine(bracketColor, Offset(bLeft, bBot), Offset(bLeft + cornerLen, bBot), bracketStroke)
+        drawLine(bracketColor, Offset(bLeft, bBot), Offset(bLeft, bBot - cornerLen), bracketStroke)
+        // Góc dưới-phải
+        drawLine(bracketColor, Offset(bRight, bBot), Offset(bRight - cornerLen, bBot), bracketStroke)
+        drawLine(bracketColor, Offset(bRight, bBot), Offset(bRight, bBot - cornerLen), bracketStroke)
+
+        // 2. Đèn chiếu & bệ sáng vàng ấm kiểu Battle Cats dưới chân nhân vật
+        val glowW = (frameHalfW * 1.15f).coerceAtLeast(120f)
+        val glowH = 22.dp.toPx()
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0x664FC3F7), Color.Transparent),
+                colors = listOf(
+                    Color(0x99FFD54F).copy(alpha = 0.60f * spotlightPulse),
+                    Color(0x44FF8F00),
+                    Color.Transparent
+                ),
                 center = Offset(stageCenterX, groundY),
-                radius = (glowW * 0.55f).coerceAtLeast(1f)
+                radius = (glowW * 0.54f).coerceAtLeast(1f)
             ),
             topLeft = Offset(stageCenterX - glowW * 0.5f, groundY - glowH * 0.5f),
             size = Size(glowW, glowH)
         )
 
-        val bw = bounds.width().coerceAtLeast(32f)
-        val bh = bounds.height().coerceAtLeast(32f)
+        // Hạt sáng nhỏ bay bổng sinh động xung quanh trung tâm
+        for (i in 0 until 8) {
+            val frac = (ambientPhase + i * 0.135f) % 1f
+            val px = stageCenterX + ((i % 4) - 1.5f) * (frameHalfW * 0.45f) +
+                sin((frac * 2.0 * PI + i).toDouble()).toFloat() * 14.dp.toPx()
+            val py = groundY - frac * openHeight * 0.88f
+            val alpha = (sin(frac * PI).toFloat() * 0.65f).coerceIn(0f, 0.7f)
+            val radius = (2.2f + (i % 3) * 1.1f).dp.toPx()
+            drawCircle(
+                color = if (i % 2 == 0) TBC_GOLD_TOP.copy(alpha = alpha) else Color.White.copy(alpha = alpha),
+                radius = radius,
+                center = Offset(px, py)
+            )
+        }
 
-        // Cho phép Uber sải rộng tận dụng thêm không gian phía sau viền nút mà không bị ép nhỏ,
-        // đồng thời nhân giới hạn phóng theo mật độ màn hình (density) để sắc nét trên 720p/1080p/1440p.
-        val targetW = openWidth * 1.28f
-        val targetH = openHeight * 0.94f
-        val fitScale = min(targetW / bw, targetH / bh)
-            .coerceIn(0.22f * this.density, 1.55f * this.density)
+        // 3. Vẽ nhân vật Uber / Legend đứng giữa màn hình
+        if (bundle != null && bounds != null) {
+            val bw = bounds.width().coerceAtLeast(32f)
+            val bh = bounds.height().coerceAtLeast(32f)
+            val targetW = size.width * 0.54f
+            val targetH = openHeight * 0.96f
+            val baseScale = min(targetW / bw, targetH / bh)
+                .coerceIn(0.24f * this.density, 1.60f * this.density)
+            val animatedScale = baseScale * (0.86f + 0.14f * appear.value)
 
-        // Lật ngang để nhân vật hướng mặt về phía trung tâm / cụm nút BATTLE
-        val originX = stageCenterX + bounds.centerX() * fitScale
-        val originY = groundY - bounds.bottom * fitScale
+            val originX = stageCenterX + bounds.centerX() * animatedScale
+            val originY = groundY - bounds.bottom * animatedScale
 
-        drawIntoCanvas { composeCanvas ->
-            UnitAnimRenderer.drawUnitFrame(
-                canvas = composeCanvas.nativeCanvas,
-                bundle = bundle,
-                anim = idleAnim,
-                frame = currentFrame,
-                originX = originX,
-                originY = originY,
-                renderScale = fitScale,
-                flipHorizontal = true,
-                paint = paint
+            drawIntoCanvas { composeCanvas ->
+                UnitAnimRenderer.drawUnitFrame(
+                    canvas = composeCanvas.nativeCanvas,
+                    bundle = bundle,
+                    anim = idleAnim,
+                    frame = currentFrame,
+                    originX = originX,
+                    originY = originY,
+                    renderScale = animatedScale,
+                    flipHorizontal = true,
+                    paint = paint
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroNamePlate(
+    hero: LobbyHeroSelection,
+    enterKey: Int,
+    modifier: Modifier = Modifier
+) {
+    val enter = remember(enterKey, hero.bundle.key) { Animatable(0f) }
+    val skewPx = with(LocalDensity.current) { 10.dp.toPx() }
+    val shape = remember(skewPx) { slantedRibbonShape(skewPx) }
+
+    LaunchedEffect(enterKey, hero.bundle.key) {
+        enter.snapTo(0f)
+        delay(180)
+        enter.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow))
+    }
+
+    val isLegend = hero.rarityLabel == "LEGEND"
+    val badgeBg = if (isLegend) Color(0xFF9C27B0) else Color(0xFFFF8F00)
+
+    Box(
+        modifier = modifier.graphicsLayer {
+            alpha = enter.value.coerceIn(0f, 1f)
+            scaleX = 0.85f + 0.15f * enter.value
+            scaleY = 0.85f + 0.15f * enter.value
+        }
+    ) {
+        // Bóng cứng comic lệch xuống dưới
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 2.dp, y = 3.dp)
+                .clip(shape)
+                .background(TBC_INK)
+        )
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(TBC_WOOD_DARK, Color(0xE6281509), TBC_WOOD_DARK)
+                    )
+                )
+                .border(2.2.dp, TBC_INK, shape)
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(badgeBg)
+                    .border(1.5.dp, TBC_INK, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            ) {
+                OutlinedComicText(
+                    text = hero.rarityLabel,
+                    fontSize = 10.sp,
+                    fillColor = Color.White,
+                    strokeWidthDp = 2.2.dp
+                )
+            }
+            OutlinedComicText(
+                text = hero.name,
+                fontSize = 13.sp,
+                fillColor = TBC_GOLD_TOP,
+                strokeWidthDp = 2.8.dp,
+                modifier = Modifier.widthIn(max = 220.dp)
             )
         }
     }
 }
 
 @Composable
-private fun LobbyTopHudBar(
+private fun LobbyTopComicBar(
     enterKey: Int,
-    bgmTitle: String?,
+    currencyIcons: List<ImageBitmap>,
     isMuted: Boolean,
     hasFullAnimPacks: Boolean,
     onToggleMute: () -> Unit,
     onReroll: () -> Unit,
-    onOpenDownloads: () -> Unit
+    onOpenDownloads: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val progress = remember(enterKey) { Animatable(0f) }
+    val enter = remember(enterKey) { Animatable(0f) }
     val density = LocalDensity.current
 
     LaunchedEffect(enterKey) {
-        progress.snapTo(0f)
-        progress.animateTo(
+        enter.snapTo(0f)
+        enter.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
         )
     }
 
-    val slideY = with(density) { (-(1f - progress.value) * 34.dp.toPx()) }
+    val slideY = with(density) { (-(1f - enter.value) * 44.dp.toPx()) }
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(36.dp)
+        modifier = modifier
+            .height(46.dp)
             .graphicsLayer {
                 translationY = slideY
-                alpha = progress.value
+                alpha = enter.value.coerceIn(0f, 1f)
             },
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xC80C1322))
-                .border(1.dp, Color(0x664FC3F7), RoundedCornerShape(6.dp))
-                .padding(horizontal = 12.dp, vertical = 5.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF4FC3F7))
-            )
-            Text(
-                text = "HINA TBCBOOK",
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.4.sp
-            )
-            if (!bgmTitle.isNullOrBlank()) {
-                Text(
-                    text = "• ♪ $bgmTitle",
-                    color = Color(0xCC9AD8FF),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 170.dp)
-                )
-            }
-        }
+        // Biển tên góc trên-trái kiểu Tank Brawl × Battle Cats
+        LobbyBrandRibbon()
 
+        // Giữa-phải: 2 ô đơn vị tiền tệ (nạp ảnh đã chuẩn bị, để trống phần nội dung)
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HudPillButton(
-                label = if (isMuted) "Nhạc: Tắt" else "Nhạc: Bật",
-                accent = if (isMuted) Color(0xFF90A4AE) else Color(0xFF4FC3F7),
+            CurrencySlotBar(iconBitmap = currencyIcons.getOrNull(0))
+            CurrencySlotBar(iconBitmap = currencyIcons.getOrNull(1))
+        }
+
+        // Góc trên-phải: 3 nút tròn tiện ích viền đen dày
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TopComicIconButton(
+                label = if (isMuted) "TẮT" else "NHẠC",
+                icon = LobbyIconKind.MUSIC,
+                bgTop = if (isMuted) Color(0xFFB0BEC5) else Color(0xFF81D4FA),
+                bgBot = if (isMuted) Color(0xFF546E7A) else Color(0xFF0288D1),
                 onClick = onToggleMute
             )
-            HudPillButton(
-                label = "Đổi ngẫu nhiên",
-                accent = Color(0xFFFFCA28),
+            TopComicIconButton(
+                label = "ĐỔI",
+                icon = LobbyIconKind.REROLL,
+                bgTop = TBC_GOLD_TOP,
+                bgBot = TBC_GOLD_BOT,
                 onClick = onReroll
             )
-            HudPillButton(
-                label = if (hasFullAnimPacks) "Gói Anim ✓" else "Tải Full Anim",
-                accent = if (hasFullAnimPacks) Color(0xFF66BB6A) else Color(0xFFFF7043),
+            TopComicIconButton(
+                label = if (hasFullAnimPacks) "ANIM" else "TẢI",
+                icon = LobbyIconKind.PACK,
+                bgTop = if (hasFullAnimPacks) Color(0xFF81C784) else Color(0xFFFF8A65),
+                bgBot = if (hasFullAnimPacks) Color(0xFF2E7D32) else Color(0xFFD84315),
+                showAlertDot = !hasFullAnimPacks,
                 onClick = onOpenDownloads
             )
         }
@@ -599,478 +692,789 @@ private fun LobbyTopHudBar(
 }
 
 @Composable
-private fun HudPillButton(
+private fun LobbyBrandRibbon() {
+    val skewPx = with(LocalDensity.current) { 10.dp.toPx() }
+    val shape = remember(skewPx) { slantedRibbonShape(skewPx) }
+
+    Box(contentAlignment = Alignment.CenterStart) {
+        // Thanh nền xéo màu cam-vàng Battle Cats
+        Box(modifier = Modifier.padding(start = 24.dp)) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .offset(x = 2.5.dp, y = 3.dp)
+                    .clip(shape)
+                    .background(TBC_INK)
+            )
+            Box(
+                modifier = Modifier
+                    .clip(shape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFFFF8F00), Color(0xFFE65100))
+                        )
+                    )
+                    .border(2.5.dp, TBC_INK, shape)
+                    .padding(start = 24.dp, end = 16.dp, top = 5.dp, bottom = 5.dp)
+            ) {
+                OutlinedComicText(
+                    text = "HINA TBCBOOK",
+                    fontSize = 14.sp,
+                    fillColor = Color.White,
+                    strokeWidthDp = 3.2.dp,
+                    letterSpacing = 0.8.sp
+                )
+            }
+        }
+
+        // Huy hiệu mèo tròn nổi đè mép trái
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(colors = listOf(TBC_CREAM_TOP, TBC_GOLD_MID))
+                )
+                .border(3.dp, TBC_INK, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(24.dp)) {
+                drawComicGlyph(LobbyIconKind.CAT_ARMY, TBC_INK)
+            }
+        }
+    }
+}
+
+/**
+ * Ô đơn vị tiền tệ kiểu Tank Brawl × Battle Cats:
+ * Tự hiển thị ảnh tiền tệ từ assets/lobby/currency/ và để trống khu vực số theo yêu cầu.
+ */
+@Composable
+private fun CurrencySlotBar(iconBitmap: ImageBitmap?) {
+    val skewPx = with(LocalDensity.current) { 9.dp.toPx() }
+    val shape = remember(skewPx) { slantedRibbonShape(skewPx) }
+
+    Box(
+        modifier = Modifier
+            .width(106.dp)
+            .height(34.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        // Bóng cứng lệch
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 12.dp, top = 2.dp, bottom = 2.dp)
+                .offset(x = 2.dp, y = 2.5.dp)
+                .clip(shape)
+                .background(TBC_INK)
+        )
+        // Thân ô tiền tệ màu gỗ nâu đậm viền đen + viền vàng mảnh bên trong
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 12.dp, top = 2.dp, bottom = 2.dp)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(TBC_WOOD_MID, TBC_WOOD_DARK)
+                    )
+                )
+                .border(2.4.dp, TBC_INK, shape)
+        ) {
+            // Vạch sáng trang trí trên mép trên
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color(0x44FFE082))
+            )
+        }
+
+        // Ảnh tiền tệ đặt nổi nhô nhẹ sang bên trái khung
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (iconBitmap == null) TBC_WOOD_DARK else Color.Transparent)
+                .border(
+                    width = if (iconBitmap == null) 2.dp else 0.dp,
+                    color = if (iconBitmap == null) TBC_GOLD_MID else Color.Transparent,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap,
+                    contentDescription = "Currency Icon",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopComicIconButton(
     label: String,
-    accent: Color,
+    icon: LobbyIconKind,
+    bgTop: Color,
+    bgBot: Color,
+    showAlertDot: Boolean = false,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
-        label = "hudPillScale"
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "topBtnScale"
     )
 
     Box(
         modifier = Modifier
-            .scale(scale)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xCC0C1322))
-            .border(1.dp, accent.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun LobbyRailButton(
-    title: String,
-    subtitle: String,
-    icon: LobbyIconKind,
-    enterKey: Int,
-    delayMs: Int,
-    onClick: () -> Unit
-) {
-    val enterProgress = remember(enterKey) { Animatable(0f) }
-    val density = LocalDensity.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    LaunchedEffect(enterKey) {
-        enterProgress.snapTo(0f)
-        delay(delayMs.toLong())
-        enterProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessLow)
-        )
-    }
-
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessMedium),
-        label = "railScale"
-    )
-    val slideOffsetPx = with(density) { (-(1f - enterProgress.value) * 145.dp.toPx()) }
-    val shape = remember { cutCornerShape(10.dp) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .graphicsLayer {
-                translationX = slideOffsetPx
-                alpha = enterProgress.value.coerceIn(0f, 1f)
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(Color(0xE8121D33), Color(0xD80D1628))
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xCC64D2FF), Color(0x55FFFFFF))
-                ),
-                shape = shape
-            )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-    ) {
-        if (pressed) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x3364D2FF))
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x334FC3F7))
-                    .border(1.dp, Color(0x8864D2FF), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.size(15.dp)) {
-                    drawLobbyGlyph(icon, Color(0xFFE1F5FE))
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.6.sp,
-                    maxLines = 1
-                )
-                Text(
-                    text = subtitle,
-                    color = Color(0xC0B0D4F1),
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LobbyBattleHeroButton(
-    enterKey: Int,
-    delayMs: Int,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val enterProgress = remember(enterKey) { Animatable(0f) }
-    val density = LocalDensity.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    LaunchedEffect(enterKey) {
-        enterProgress.snapTo(0f)
-        delay(delayMs.toLong())
-        enterProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessLow)
-        )
-    }
-
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium),
-        label = "battleScale"
-    )
-
-    val pulseTransition = rememberInfiniteTransition(label = "battlePulse")
-    val glowAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "battleGlow"
-    )
-
-    val slideOffsetPx = with(density) { ((1f - enterProgress.value) * 210.dp.toPx()) }
-    val shape = remember { cutCornerShape(16.dp) }
-
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                translationX = slideOffsetPx
-                alpha = enterProgress.value.coerceIn(0f, 1f)
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFFFF6D00), Color(0xFFE53935), Color(0xFFB71C1C))
-                )
-            )
-            .border(
-                width = 2.dp,
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xFFFFEE58).copy(alpha = glowAlpha),
-                        Color(0xFFFFFFFF).copy(alpha = glowAlpha),
-                        Color(0xFFFF9100).copy(alpha = glowAlpha)
-                    )
-                ),
-                shape = shape
-            )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stripe = Path().apply {
-                moveTo(size.width * 0.62f, 0f)
-                lineTo(size.width * 0.80f, 0f)
-                lineTo(size.width * 0.64f, size.height)
-                lineTo(size.width * 0.46f, size.height)
-                close()
-            }
-            drawPath(stripe, color = Color(0x22FFFFFF))
-        }
-
-        if (pressed) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x33FFFFFF))
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.Center) {
-                Text(
-                    text = "PRIORITY",
-                    color = Color(0xFFFFF59D),
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp
-                )
-                Text(
-                    text = "BATTLE",
-                    color = Color.White,
-                    fontSize = 27.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 2.5.sp
-                )
-                Text(
-                    text = "Mô phỏng chiến trường",
-                    color = Color(0xE6FFE0B2),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x33FFFFFF))
-                    .border(1.5.dp, Color(0xBBFFF59D), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.size(28.dp)) {
-                    drawLobbyGlyph(LobbyIconKind.BATTLE, Color.White)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LobbyCommandTile(
-    title: String,
-    subtitle: String,
-    icon: LobbyIconKind,
-    accentStart: Color,
-    accentEnd: Color,
-    enterKey: Int,
-    delayMs: Int,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val enterProgress = remember(enterKey) { Animatable(0f) }
-    val density = LocalDensity.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    LaunchedEffect(enterKey) {
-        enterProgress.snapTo(0f)
-        delay(delayMs.toLong())
-        enterProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessLow)
-        )
-    }
-
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessMedium),
-        label = "tileScale"
-    )
-    val slideOffsetPx = with(density) { ((1f - enterProgress.value) * 190.dp.toPx()) }
-    val shape = remember { cutCornerShape(12.dp) }
-
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                translationX = slideOffsetPx
-                alpha = enterProgress.value.coerceIn(0f, 1f)
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        accentStart.copy(alpha = 0.92f),
-                        accentEnd.copy(alpha = 0.95f)
-                    )
-                )
-            )
-            .border(1.2.dp, Color(0x99FFFFFF), shape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        1f to Color(0x77000000)
-                    )
-                )
-        )
-
-        if (pressed) {
+                .height(36.dp)
+                .widthIn(min = 58.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x33FFFFFF))
+                    .matchParentSize()
+                    .offset(x = 1.5.dp, y = 2.5.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(TBC_INK)
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Brush.verticalGradient(colors = listOf(bgTop, bgBot)))
+                    .border(2.4.dp, TBC_INK, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Canvas(modifier = Modifier.size(15.dp)) {
+                    drawComicGlyph(icon, TBC_INK)
+                }
+                OutlinedComicText(
+                    text = label,
+                    fontSize = 10.5.sp,
+                    fillColor = Color.White,
+                    strokeWidthDp = 2.5.dp
+                )
+            }
         }
 
-        Canvas(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 10.dp)
-                .size(24.dp)
-                .alpha(0.88f)
-        ) {
-            drawLobbyGlyph(icon, Color.White)
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.8.sp,
-                maxLines = 1
-            )
-            Text(
-                text = subtitle,
-                color = Color(0xDDFFFFFF),
-                fontSize = 9.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        if (showAlertDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 3.dp, y = (-3).dp)
+                    .size(12.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFFF1744))
+                    .border(1.8.dp, TBC_INK, CircleShape)
             )
         }
     }
 }
 
-private fun DrawScope.drawLobbyGlyph(kind: LobbyIconKind, color: Color) {
+@Composable
+private fun ComicSideSquareButton(
+    label: String,
+    accentColor: Color,
+    icon: LobbyIconKind,
+    enterKey: Int,
+    delayMs: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val enter = remember(enterKey) { Animatable(0f) }
+    val density = LocalDensity.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    LaunchedEffect(enterKey) {
+        enter.snapTo(0f)
+        delay(delayMs.toLong())
+        enter.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow)
+        )
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "sideScale"
+    )
+    val pressShift by animateDpAsState(
+        targetValue = if (pressed) 2.5.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "sideShift"
+    )
+    val slideX = with(density) { (-(1f - enter.value) * 110.dp.toPx()) }
+    val tiltPx = with(density) { 6.dp.toPx() }
+    val shape = remember(tiltPx) { comicCardShape(tiltPx) }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                translationX = slideX
+                alpha = enter.value.coerceIn(0f, 1f)
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        // Bóng cứng lệch kiểu comic
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 2.5.dp, y = 3.5.dp)
+                .clip(shape)
+                .background(TBC_INK)
+        )
+
+        // Thân thẻ kem vàng viền đen dày
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = pressShift, y = pressShift)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(colors = listOf(TBC_CREAM_TOP, TBC_CREAM_BOT))
+                )
+                .border(2.6.dp, TBC_INK, shape)
+        ) {
+            // Dải màu trang trí trên cùng
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(accentColor)
+            )
+
+            // Biểu tượng chính ở giữa thẻ
+            Canvas(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(y = (-4).dp)
+                    .size(21.dp)
+            ) {
+                drawComicGlyph(icon, TBC_INK)
+            }
+
+            // Chữ dày viền đen sát đáy thẻ
+            OutlinedComicText(
+                text = label,
+                fontSize = 10.5.sp,
+                fillColor = Color.White,
+                strokeWidthDp = 2.8.dp,
+                letterSpacing = 0.4.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 1.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComicBottomDockButton(
+    title: String,
+    icon: LobbyIconKind,
+    topColor: Color,
+    midColor: Color,
+    botColor: Color,
+    enterKey: Int,
+    delayMs: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val enter = remember(enterKey) { Animatable(0f) }
+    val density = LocalDensity.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    LaunchedEffect(enterKey) {
+        enter.snapTo(0f)
+        delay(delayMs.toLong())
+        enter.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessLow)
+        )
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "dockScale"
+    )
+    val pressShift by animateDpAsState(
+        targetValue = if (pressed) 3.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "dockShift"
+    )
+    val slideY = with(density) { ((1f - enter.value) * 90.dp.toPx()) }
+    val skewPx = with(density) { 10.dp.toPx() }
+    val shape = remember(skewPx) { slantedRibbonShape(skewPx) }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                translationY = slideY
+                alpha = enter.value.coerceIn(0f, 1f)
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        // Bóng 3D đen cứng phía dưới
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 2.5.dp, y = 4.dp)
+                .clip(shape)
+                .background(TBC_INK)
+        )
+
+        // Thân nút màu gradient đậm viền đen dày
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = pressShift, y = pressShift)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(colors = listOf(topColor, midColor, botColor))
+                )
+                .border(3.dp, TBC_INK, shape)
+        ) {
+            // Dải bóng kính trên đỉnh kiểu nút Battle Cats
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.36f)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x55FFFFFF), Color.Transparent)
+                        )
+                    )
+            )
+
+            // Vệt chéo trang trí nhẹ
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val stripe = Path().apply {
+                    moveTo(size.width * 0.72f, 0f)
+                    lineTo(size.width * 0.90f, 0f)
+                    lineTo(size.width * 0.76f, size.height)
+                    lineTo(size.width * 0.58f, size.height)
+                    close()
+                }
+                drawPath(stripe, color = Color(0x1EFFFFFF))
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Canvas(modifier = Modifier.size(19.dp)) {
+                    drawComicGlyph(icon, TBC_INK)
+                }
+                Spacer(modifier = Modifier.height(1.dp))
+                OutlinedComicText(
+                    text = title,
+                    fontSize = 12.sp,
+                    fillColor = Color.White,
+                    strokeWidthDp = 3.2.dp,
+                    letterSpacing = 0.5.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComicBattlePlayButton(
+    enterKey: Int,
+    delayMs: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val enter = remember(enterKey) { Animatable(0f) }
+    val density = LocalDensity.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    LaunchedEffect(enterKey) {
+        enter.snapTo(0f)
+        delay(delayMs.toLong())
+        enter.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessLow)
+        )
+    }
+
+    val infinite = rememberInfiniteTransition(label = "battleAnim")
+    val breathScale by infinite.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.032f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "battleBreath"
+    )
+    val sheenPos by infinite.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 1.8f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, delayMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "battleSheen"
+    )
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.91f else breathScale,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium),
+        label = "battlePressScale"
+    )
+    val pressShift by animateDpAsState(
+        targetValue = if (pressed) 3.5.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "battleShift"
+    )
+    val slideX = with(density) { ((1f - enter.value) * 200.dp.toPx()) }
+    val skewPx = with(density) { 15.dp.toPx() }
+    val shape = remember(skewPx) { slantedRibbonShape(skewPx) }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                translationX = slideX
+                alpha = enter.value.coerceIn(0f, 1f)
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        // Bóng cứng comic dày
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 3.5.dp, y = 5.dp)
+                .clip(shape)
+                .background(TBC_INK)
+        )
+
+        // Thân nút BATTLE vàng-cam cháy kiểu Tank Brawl × Battle Cats
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = pressShift, y = pressShift)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(TBC_GOLD_TOP, Color(0xFFFF9800), TBC_ORANGE_HOT)
+                    )
+                )
+                .border(3.5.dp, TBC_INK, shape)
+        ) {
+            // Viền sáng vàng kem chạy bên trong + chấm halftone comic + vệt sáng lướt qua
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Chấm halftone comic góc trái-dưới
+                val dotColor = Color(0x33B71C1C)
+                val step = 9.dp.toPx()
+                for (row in 0..3) {
+                    for (col in 0..5) {
+                        val cx = 14.dp.toPx() + col * step
+                        val cy = size.height - 8.dp.toPx() - row * step * 0.8f
+                        val r = (3.2f - col * 0.35f).coerceAtLeast(0.8f).dp.toPx()
+                        drawCircle(dotColor, radius = r, center = Offset(cx, cy))
+                    }
+                }
+
+                // Dải sáng trên đỉnh nút
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0x70FFFFFF), Color.Transparent),
+                        startY = 0f,
+                        endY = size.height * 0.42f
+                    )
+                )
+
+                // Vệt sáng chéo quét qua nút định kỳ tạo cảm giác sinh động
+                val bandW = size.width * 0.24f
+                val startX = size.width * sheenPos
+                val sheenPath = Path().apply {
+                    moveTo(startX, 0f)
+                    lineTo(startX + bandW, 0f)
+                    lineTo(startX + bandW - 22.dp.toPx(), size.height)
+                    lineTo(startX - 22.dp.toPx(), size.height)
+                    close()
+                }
+                drawPath(sheenPath, color = Color(0x48FFFFFF))
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .rotate(-6f)
+                ) {
+                    drawComicGlyph(LobbyIconKind.BATTLE, TBC_INK)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedComicText(
+                    text = "BATTLE",
+                    fontSize = 25.sp,
+                    fillColor = Color.White,
+                    strokeWidthDp = 4.5.dp,
+                    shadowOffsetDp = 2.4.dp,
+                    letterSpacing = 1.2.sp
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Chữ dày đặc trưng The Battle Cats / Comic Arcade:
+ * Ruột chữ FontWeight.Black + viền đen dày bo tròn + bóng cứng phía dưới.
+ */
+@Composable
+private fun OutlinedComicText(
+    text: String,
+    fontSize: TextUnit,
+    modifier: Modifier = Modifier,
+    fillColor: Color = Color.White,
+    outlineColor: Color = TBC_INK,
+    strokeWidthDp: Dp = 3.4.dp,
+    shadowOffsetDp: Dp = 1.6.dp,
+    letterSpacing: TextUnit = 0.5.sp,
+    maxLines: Int = 1,
+    textAlign: TextAlign = TextAlign.Center
+) {
+    val strokePx = with(LocalDensity.current) { strokeWidthDp.toPx() }
+    val innerPad = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Text(
+            text = text,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Black,
+            letterSpacing = letterSpacing,
+            maxLines = maxLines,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = textAlign,
+            style = TextStyle(
+                color = outlineColor,
+                drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
+            ),
+            modifier = innerPad.offset(x = shadowOffsetDp * 0.55f, y = shadowOffsetDp)
+        )
+        Text(
+            text = text,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Black,
+            letterSpacing = letterSpacing,
+            maxLines = maxLines,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = textAlign,
+            style = TextStyle(
+                color = outlineColor,
+                drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
+            ),
+            modifier = innerPad
+        )
+        Text(
+            text = text,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Black,
+            letterSpacing = letterSpacing,
+            maxLines = maxLines,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = textAlign,
+            color = fillColor,
+            modifier = innerPad
+        )
+    }
+}
+
+private fun DrawScope.drawComicGlyph(kind: LobbyIconKind, color: Color) {
     val w = size.width
     val h = size.height
-    val stroke = Stroke(width = (w * 0.11f).coerceAtLeast(2.2f))
+    val thick = (w * 0.14f).coerceAtLeast(2.6f)
+    val stroke = Stroke(width = thick, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
     when (kind) {
         LobbyIconKind.BATTLE -> {
-            drawLine(color, Offset(w * 0.18f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), stroke.width)
-            drawLine(color, Offset(w * 0.82f, h * 0.82f), Offset(w * 0.18f, h * 0.18f), stroke.width)
-            drawLine(color, Offset(w * 0.14f, h * 0.64f), Offset(w * 0.36f, h * 0.86f), stroke.width * 0.9f)
-            drawLine(color, Offset(w * 0.86f, h * 0.64f), Offset(w * 0.64f, h * 0.86f), stroke.width * 0.9f)
+            drawLine(color, Offset(w * 0.16f, h * 0.84f), Offset(w * 0.84f, h * 0.16f), thick * 1.15f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.84f, h * 0.84f), Offset(w * 0.16f, h * 0.16f), thick * 1.15f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.12f, h * 0.62f), Offset(w * 0.38f, h * 0.88f), thick, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.88f, h * 0.62f), Offset(w * 0.62f, h * 0.88f), thick, StrokeCap.Round)
         }
         LobbyIconKind.CAT_ARMY -> {
-            val path = Path().apply {
-                moveTo(w * 0.18f, h * 0.45f)
-                lineTo(w * 0.22f, h * 0.15f)
-                lineTo(w * 0.42f, h * 0.32f)
-                lineTo(w * 0.58f, h * 0.32f)
-                lineTo(w * 0.78f, h * 0.15f)
-                lineTo(w * 0.82f, h * 0.45f)
-                lineTo(w * 0.74f, h * 0.82f)
-                lineTo(w * 0.26f, h * 0.82f)
+            // Mặt mèo tròn đặc trưng Battle Cats
+            val cat = Path().apply {
+                moveTo(w * 0.14f, h * 0.46f)
+                lineTo(w * 0.20f, h * 0.12f)
+                lineTo(w * 0.40f, h * 0.30f)
+                lineTo(w * 0.60f, h * 0.30f)
+                lineTo(w * 0.80f, h * 0.12f)
+                lineTo(w * 0.86f, h * 0.46f)
+                lineTo(w * 0.78f, h * 0.86f)
+                lineTo(w * 0.22f, h * 0.86f)
                 close()
             }
-            drawPath(path, color = color, style = stroke)
-            drawCircle(color, radius = w * 0.06f, center = Offset(w * 0.38f, h * 0.56f))
-            drawCircle(color, radius = w * 0.06f, center = Offset(w * 0.62f, h * 0.56f))
+            drawPath(cat, color = Color.White)
+            drawPath(cat, color = color, style = stroke)
+            drawCircle(color, radius = w * 0.08f, center = Offset(w * 0.36f, h * 0.56f))
+            drawCircle(color, radius = w * 0.08f, center = Offset(w * 0.64f, h * 0.56f))
+            drawLine(color, Offset(w * 0.43f, h * 0.70f), Offset(w * 0.50f, h * 0.64f), thick * 0.7f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.57f, h * 0.70f), Offset(w * 0.50f, h * 0.64f), thick * 0.7f, StrokeCap.Round)
         }
         LobbyIconKind.ENEMY -> {
-            val shield = Path().apply {
-                moveTo(w * 0.18f, h * 0.25f)
-                lineTo(w * 0.50f, h * 0.14f)
-                lineTo(w * 0.82f, h * 0.25f)
-                lineTo(w * 0.75f, h * 0.78f)
-                lineTo(w * 0.50f, h * 0.88f)
-                lineTo(w * 0.25f, h * 0.78f)
+            val skull = Path().apply {
+                moveTo(w * 0.16f, h * 0.26f)
+                lineTo(w * 0.50f, h * 0.12f)
+                lineTo(w * 0.84f, h * 0.26f)
+                lineTo(w * 0.78f, h * 0.80f)
+                lineTo(w * 0.50f, h * 0.90f)
+                lineTo(w * 0.22f, h * 0.80f)
                 close()
             }
-            drawPath(shield, color = color, style = stroke)
-            drawLine(color, Offset(w * 0.32f, h * 0.46f), Offset(w * 0.46f, h * 0.54f), stroke.width)
-            drawLine(color, Offset(w * 0.68f, h * 0.46f), Offset(w * 0.54f, h * 0.54f), stroke.width)
+            drawPath(skull, color = Color.White)
+            drawPath(skull, color = color, style = stroke)
+            drawLine(color, Offset(w * 0.30f, h * 0.46f), Offset(w * 0.46f, h * 0.56f), thick, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.70f, h * 0.46f), Offset(w * 0.54f, h * 0.56f), thick, StrokeCap.Round)
         }
         LobbyIconKind.STAGE -> {
-            drawLine(color, Offset(w * 0.24f, h * 0.16f), Offset(w * 0.24f, h * 0.86f), stroke.width)
+            drawLine(color, Offset(w * 0.22f, h * 0.14f), Offset(w * 0.22f, h * 0.88f), thick * 1.1f, StrokeCap.Round)
             val flag = Path().apply {
-                moveTo(w * 0.24f, h * 0.20f)
-                lineTo(w * 0.82f, h * 0.34f)
-                lineTo(w * 0.24f, h * 0.52f)
+                moveTo(w * 0.22f, h * 0.18f)
+                lineTo(w * 0.86f, h * 0.35f)
+                lineTo(w * 0.22f, h * 0.54f)
                 close()
             }
-            drawPath(flag, color = color)
+            drawPath(flag, color = Color.White)
+            drawPath(flag, color = color, style = stroke)
         }
         LobbyIconKind.COMBO -> {
-            drawCircle(color, radius = w * 0.18f, center = Offset(w * 0.30f, h * 0.62f), style = stroke)
-            drawCircle(color, radius = w * 0.18f, center = Offset(w * 0.70f, h * 0.62f), style = stroke)
-            drawCircle(color, radius = w * 0.18f, center = Offset(w * 0.50f, h * 0.32f), style = stroke)
+            drawCircle(Color.White, radius = w * 0.19f, center = Offset(w * 0.28f, h * 0.64f))
+            drawCircle(color, radius = w * 0.19f, center = Offset(w * 0.28f, h * 0.64f), style = stroke)
+            drawCircle(Color.White, radius = w * 0.19f, center = Offset(w * 0.72f, h * 0.64f))
+            drawCircle(color, radius = w * 0.19f, center = Offset(w * 0.72f, h * 0.64f), style = stroke)
+            drawCircle(Color.White, radius = w * 0.19f, center = Offset(w * 0.50f, h * 0.30f))
+            drawCircle(color, radius = w * 0.19f, center = Offset(w * 0.50f, h * 0.30f), style = stroke)
         }
         LobbyIconKind.MEDAL -> {
-            drawCircle(color, radius = w * 0.28f, center = Offset(w * 0.50f, h * 0.56f), style = stroke)
-            drawLine(color, Offset(w * 0.36f, h * 0.14f), Offset(w * 0.50f, h * 0.30f), stroke.width)
-            drawLine(color, Offset(w * 0.64f, h * 0.14f), Offset(w * 0.50f, h * 0.30f), stroke.width)
+            drawLine(color, Offset(w * 0.32f, h * 0.12f), Offset(w * 0.50f, h * 0.34f), thick * 1.1f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.68f, h * 0.12f), Offset(w * 0.50f, h * 0.34f), thick * 1.1f, StrokeCap.Round)
+            drawCircle(TBC_GOLD_TOP, radius = w * 0.28f, center = Offset(w * 0.50f, h * 0.60f))
+            drawCircle(color, radius = w * 0.28f, center = Offset(w * 0.50f, h * 0.60f), style = stroke)
         }
         LobbyIconKind.RANK -> {
             val crown = Path().apply {
-                moveTo(w * 0.14f, h * 0.76f)
-                lineTo(w * 0.18f, h * 0.30f)
-                lineTo(w * 0.38f, h * 0.52f)
-                lineTo(w * 0.50f, h * 0.22f)
-                lineTo(w * 0.62f, h * 0.52f)
-                lineTo(w * 0.82f, h * 0.30f)
-                lineTo(w * 0.86f, h * 0.76f)
+                moveTo(w * 0.12f, h * 0.78f)
+                lineTo(w * 0.16f, h * 0.28f)
+                lineTo(w * 0.38f, h * 0.50f)
+                lineTo(w * 0.50f, h * 0.18f)
+                lineTo(w * 0.62f, h * 0.50f)
+                lineTo(w * 0.84f, h * 0.28f)
+                lineTo(w * 0.88f, h * 0.78f)
                 close()
             }
+            drawPath(crown, color = TBC_GOLD_TOP)
             drawPath(crown, color = color, style = stroke)
         }
         LobbyIconKind.BANNER -> {
-            val diamond = Path().apply {
+            val star = Path().apply {
                 moveTo(w * 0.50f, h * 0.10f)
-                lineTo(w * 0.64f, h * 0.38f)
+                lineTo(w * 0.64f, h * 0.36f)
                 lineTo(w * 0.90f, h * 0.50f)
-                lineTo(w * 0.64f, h * 0.62f)
+                lineTo(w * 0.64f, h * 0.64f)
                 lineTo(w * 0.50f, h * 0.90f)
-                lineTo(w * 0.36f, h * 0.62f)
+                lineTo(w * 0.36f, h * 0.64f)
                 lineTo(w * 0.10f, h * 0.50f)
-                lineTo(w * 0.36f, h * 0.38f)
+                lineTo(w * 0.36f, h * 0.36f)
                 close()
             }
-            drawPath(diamond, color = color, style = stroke)
+            drawPath(star, color = Color(0xFFFF80AB))
+            drawPath(star, color = color, style = stroke)
         }
         LobbyIconKind.SEED -> {
-            drawRect(color, topLeft = Offset(w * 0.18f, h * 0.18f), size = Size(w * 0.64f, h * 0.64f), style = stroke)
-            drawCircle(color, radius = w * 0.07f, center = Offset(w * 0.36f, h * 0.36f))
-            drawCircle(color, radius = w * 0.07f, center = Offset(w * 0.64f, h * 0.64f))
-            drawCircle(color, radius = w * 0.07f, center = Offset(w * 0.50f, h * 0.50f))
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(w * 0.16f, h * 0.16f),
+                size = Size(w * 0.68f, h * 0.68f),
+                cornerRadius = CornerRadius(w * 0.14f, w * 0.14f)
+            )
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.16f, h * 0.16f),
+                size = Size(w * 0.68f, h * 0.68f),
+                cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+                style = stroke
+            )
+            drawCircle(color, radius = w * 0.08f, center = Offset(w * 0.36f, h * 0.36f))
+            drawCircle(color, radius = w * 0.08f, center = Offset(w * 0.64f, h * 0.64f))
+            drawCircle(color, radius = w * 0.08f, center = Offset(w * 0.50f, h * 0.50f))
+        }
+        LobbyIconKind.MUSIC -> {
+            drawLine(color, Offset(w * 0.42f, h * 0.72f), Offset(w * 0.42f, h * 0.22f), thick, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.80f, h * 0.64f), Offset(w * 0.80f, h * 0.16f), thick, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.42f, h * 0.22f), Offset(w * 0.80f, h * 0.16f), thick * 1.1f, StrokeCap.Round)
+            drawCircle(color, radius = w * 0.13f, center = Offset(w * 0.30f, h * 0.74f))
+            drawCircle(color, radius = w * 0.13f, center = Offset(w * 0.68f, h * 0.66f))
+        }
+        LobbyIconKind.REROLL -> {
+            drawArc(
+                color = color,
+                startAngle = 30f,
+                sweepAngle = 290f,
+                useCenter = false,
+                topLeft = Offset(w * 0.16f, h * 0.16f),
+                size = Size(w * 0.68f, h * 0.68f),
+                style = stroke
+            )
+            val arrow = Path().apply {
+                moveTo(w * 0.74f, h * 0.14f)
+                lineTo(w * 0.88f, h * 0.36f)
+                lineTo(w * 0.62f, h * 0.34f)
+                close()
+            }
+            drawPath(arrow, color = color)
+        }
+        LobbyIconKind.PACK -> {
+            drawLine(color, Offset(w * 0.50f, h * 0.14f), Offset(w * 0.50f, h * 0.64f), thick * 1.1f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.28f, h * 0.46f), Offset(w * 0.50f, h * 0.68f), thick * 1.1f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.72f, h * 0.46f), Offset(w * 0.50f, h * 0.68f), thick * 1.1f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.18f, h * 0.84f), Offset(w * 0.82f, h * 0.84f), thick * 1.1f, StrokeCap.Round)
         }
     }
 }
