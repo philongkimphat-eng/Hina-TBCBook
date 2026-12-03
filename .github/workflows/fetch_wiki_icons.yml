@@ -26,44 +26,37 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install HTTP clients
-        run: python3 -m pip install -q -U requests curl_cffi cloudscraper
+      - name: Install dependencies
+        run: python3 -m pip install -q -U requests curl_cffi
 
-      - name: Download Enemy, Trait & Ability icons from Miraheze Wiki
+      - name: Download Enemy, Trait & Ability icons
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - << 'EOF'
           import json
           import os
           import random
           import re
+          import subprocess
+          import tempfile
           import threading
           import time
-          import urllib.parse
           import zipfile
           from concurrent.futures import ThreadPoolExecutor, as_completed
 
           import requests
-          from curl_cffi import requests as cffi_requests
-          import cloudscraper
+          from curl_cffi import requests as cf_requests
+
+          OUT_DIR = "app/src/main/assets/icons"
+          os.makedirs(OUT_DIR, exist_ok=True)
+          ZIP_PATH = os.path.join(OUT_DIR, "wiki_icons.zip")
 
           API_URL = "https://battlecats.miraheze.org/w/api.php"
-          CHROME_UA = (
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-              "AppleWebKit/537.36 (KHTML, like Gecko) "
-              "Chrome/131.0.0.0 Safari/537.36"
-          )
-          BASE_HEADERS = {
-              "User-Agent": CHROME_UA,
-              "Accept": "application/json, text/plain, */*",
-              "Accept-Language": "en-US,en;q=0.9",
-              "Referer": "https://battlecats.miraheze.org/wiki/Category:Enemy_icons",
-          }
-          IMG_HEADERS = {
-              "User-Agent": CHROME_UA,
-              "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-              "Accept-Language": "en-US,en;q=0.9",
-              "Referer": "https://battlecats.miraheze.org/",
-          }
+          GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+          GH_HEADERS = {"Accept": "application/vnd.github+json"}
+          if GH_TOKEN:
+              GH_HEADERS["Authorization"] = f"Bearer {GH_TOKEN}"
 
           CATEGORIES = [
               ("enemy", "Category:Enemy icons"),
@@ -72,106 +65,34 @@ jobs:
           ]
 
           _tls = threading.local()
-          _backend_mode = "cffi"
 
-          def get_session():
-              mode = _backend_mode
+          def get_cf_session():
               sess = getattr(_tls, "session", None)
-              sess_mode = getattr(_tls, "mode", None)
-              if sess is None or sess_mode != mode:
-                  if mode == "cffi":
-                      sess = cffi_requests.Session(impersonate="chrome")
-                  elif mode == "requests":
-                      sess = requests.Session()
-                  else:
-                      sess = cloudscraper.create_scraper(
-                          browser={"browser": "chrome", "platform": "windows", "desktop": True}
-                      )
+              if sess is None:
+                  sess = cf_requests.Session(impersonate="chrome")
                   _tls.session = sess
-                  _tls.mode = mode
               return sess
 
-          def probe_backend():
-              global _backend_mode
-              test_url = f"{API_URL}?action=query&meta=siteinfo&format=json"
-              for mode in ("cffi", "requests", "cloudscraper"):
-                  _backend_mode = mode
-                  _tls.session = None
-                  try:
-                      headers = {
-                          k: v for k, v in BASE_HEADERS.items()
-                          if not (mode == "cffi" and k == "User-Agent")
-                      }
-                      resp = get_session().get(test_url, headers=headers, timeout=25)
-                      print(
-                          f"Probe [{mode}] -> HTTP {resp.status_code} "
-                          f"(server={resp.headers.get('server')})",
-                          flush=True,
-                      )
-                      if resp.status_code == 200:
-                          return True
-                  except Exception as e:
-                      print(f"Probe [{mode}] exception: {e}", flush=True)
-              return False
-
-          def http_get_bytes(url, is_image=False, retries=4):
-              raw_headers = IMG_HEADERS if is_image else BASE_HEADERS
-              headers = {
-                  k: v for k, v in raw_headers.items()
-                  if not (_backend_mode == "cffi" and k == "User-Agent")
-              }
+          def cf_get_bytes(url, retries=4):
+              s = get_cf_session()
               last_err = None
               for attempt in range(retries):
                   try:
-                      resp = get_session().get(url, headers=headers, timeout=25)
-                      if resp.status_code == 200:
-                          return resp.content
-                      last_err = RuntimeError(f"HTTP {resp.status_code} for {url}")
-                      if resp.status_code in (429, 503):
-                          time.sleep(3.5 * (attempt + 1) + random.uniform(0.2, 0.8))
-                      elif resp.status_code == 403:
-                          time.sleep(2.0 * (attempt + 1))
+                      r = s.get(url, timeout=25)
+                      if r.status_code == 200 and r.content:
+                          return r.content
+                      last_err = RuntimeError(f"HTTP {r.status_code} for {url}")
+                      if r.status_code in (429, 500, 502, 503, 504):
+                          time.sleep(2.5 * (attempt + 1) + random.uniform(0.2, 0.7))
+                      elif r.status_code == 403:
+                          return None
                       else:
                           time.sleep(1.0 * (attempt + 1))
                   except Exception as e:
                       last_err = e
                       time.sleep(1.5 * (attempt + 1))
-              raise last_err
-
-          def fetch_category_files(cat_title):
-              files = {}
-              params = {
-                  "action": "query",
-                  "generator": "categorymembers",
-                  "gcmtitle": cat_title,
-                  "gcmtype": "file",
-                  "gcmlimit": "50",
-                  "prop": "imageinfo",
-                  "iiprop": "url|size",
-                  "format": "json",
-              }
-              while True:
-                  qs = urllib.parse.urlencode(params)
-                  raw = http_get_bytes(f"{API_URL}?{qs}", is_image=False)
-                  data = json.loads(raw.decode("utf-8"))
-                  pages = data.get("query", {}).get("pages", {})
-                  for page in pages.values():
-                      title = page.get("title", "")
-                      iinfo = page.get("imageinfo")
-                      if not title or not iinfo:
-                          continue
-                      url = iinfo[0].get("url")
-                      if not url:
-                          continue
-                      filename = title.split(":", 1)[1] if ":" in title else title
-                      files[filename] = url
-
-                  cont = data.get("continue")
-                  if not cont:
-                      break
-                  params.update(cont)
-                  time.sleep(0.2)
-              return files
+              print(f"  Warn: {last_err}", flush=True)
+              return None
 
           def slugify_name(filename):
               stem, ext = os.path.splitext(filename)
@@ -179,9 +100,9 @@ jobs:
               slug = re.sub(r"[^a-z0-9]+", "_", stem.lower()).strip("_")
               return f"{slug}{ext}"
 
-          enemy_num_re = re.compile(r"enemy[\s_-]*icon[\s_-]*(\d+)", re.IGNORECASE)
+          enemy_num_re = re.compile(r"(?:enemy[\s_-]*icon[\s_-]*|edi_)(\d+)", re.IGNORECASE)
 
-          def target_arc_path(kind, wiki_filename):
+          def miraheze_arc_path(kind, wiki_filename):
               if kind == "enemy":
                   m = enemy_num_re.search(wiki_filename)
                   if m:
@@ -191,82 +112,234 @@ jobs:
                   return f"enemy/{slugify_name(wiki_filename)}"
               return f"{kind}/{slugify_name(wiki_filename)}"
 
-          if not probe_backend():
-              raise SystemExit("MIRAHEZE_BLOCKED_403: Khong ket noi duoc Miraheze tu GitHub Actions.")
+          def fetch_miraheze_category(cat_title):
+              s = get_cf_session()
+              files = {}
+              params = {
+                  "action": "query",
+                  "format": "json",
+                  "generator": "categorymembers",
+                  "gcmtitle": cat_title,
+                  "gcmtype": "file",
+                  "gcmlimit": "50",
+                  "prop": "imageinfo",
+                  "iiprop": "url",
+              }
+              while True:
+                  r = s.get(API_URL, params=params, timeout=25)
+                  if r.status_code != 200:
+                      print(f"  Miraheze tra ve HTTP {r.status_code} cho '{cat_title}'", flush=True)
+                      return None
+                  data = r.json()
+                  pages = data.get("query", {}).get("pages", {})
+                  for p in pages.values():
+                      title = p.get("title", "")
+                      ii = p.get("imageinfo")
+                      if title and ii and ii[0].get("url"):
+                          fn = title.split(":", 1)[-1]
+                          files[fn] = ii[0]["url"]
+                  cont = data.get("continue")
+                  if not cont:
+                      break
+                  params.update(cont)
+                  time.sleep(0.2)
+              return files
 
-          all_tasks = []
-          for kind, cat_title in CATEGORIES:
-              print(f"Querying {cat_title}...", flush=True)
-              items = fetch_category_files(cat_title)
-              print(f"  Found {len(items)} files in {cat_title}", flush=True)
-              for wiki_fn, url in sorted(items.items()):
-                  arc = target_arc_path(kind, wiki_fn)
-                  all_tasks.append((kind, wiki_fn, arc, url))
+          def try_miraheze():
+              print("=== Nguon 1: Thu tai truc tiep tu Miraheze (curl_cffi gia lap Chrome) ===", flush=True)
+              probe = get_cf_session().get(f"{API_URL}?action=query&meta=siteinfo&format=json", timeout=20)
+              print(f"Probe Miraheze -> HTTP {probe.status_code} (server={probe.headers.get('server')})", flush=True)
+              if probe.status_code != 200:
+                  return False
 
-          print(f"Total files to download: {len(all_tasks)}", flush=True)
+              tasks = []
+              for kind, cat_title in CATEGORIES:
+                  items = fetch_miraheze_category(cat_title)
+                  if items is None:
+                      return False
+                  print(f"  {cat_title}: {len(items)} anh", flush=True)
+                  for wiki_fn, url in sorted(items.items()):
+                      tasks.append((kind, wiki_fn, miraheze_arc_path(kind, wiki_fn), url))
 
-          downloaded = {}
-          failed = []
+              downloaded = {}
+              failed = 0
 
-          def worker(task):
-              kind, wiki_fn, arc, url = task
-              data = http_get_bytes(url, is_image=True)
-              return kind, wiki_fn, arc, data
+              def worker(task):
+                  kind, wiki_fn, arc, url = task
+                  data = cf_get_bytes(url)
+                  return kind, wiki_fn, arc, data
 
-          with ThreadPoolExecutor(max_workers=6) as pool:
-              futs = [pool.submit(worker, t) for t in all_tasks]
-              done_cnt = 0
-              for fut in as_completed(futs):
-                  try:
+              with ThreadPoolExecutor(max_workers=4) as pool:
+                  futs = [pool.submit(worker, t) for t in tasks]
+                  done = 0
+                  for fut in as_completed(futs):
                       kind, wiki_fn, arc, data = fut.result()
-                      downloaded[arc] = (kind, wiki_fn, data)
-                  except Exception as e:
-                      failed.append(str(e))
-                  done_cnt += 1
-                  if done_cnt % 100 == 0 or done_cnt == len(all_tasks):
-                      print(f"  Progress: {done_cnt}/{len(all_tasks)} (failed={len(failed)})", flush=True)
+                      done += 1
+                      if data:
+                          downloaded[arc] = (kind, wiki_fn, data)
+                      else:
+                          failed += 1
+                      if done % 100 == 0 or done == len(tasks):
+                          print(f"  Tien do Miraheze: {done}/{len(tasks)} (loi={failed})", flush=True)
 
-          if not downloaded:
-              raise SystemExit("Khong tai duoc icon nao tu Miraheze Wiki!")
+              if not downloaded:
+                  return False
 
-          os.makedirs("app/src/main/assets/icons", exist_ok=True)
-          zip_path = "app/src/main/assets/icons/wiki_icons.zip"
+              manifest = {"source": "miraheze", "enemy": [], "trait": [], "ability": []}
+              with zipfile.ZipFile(ZIP_PATH, "w", compression=zipfile.ZIP_STORED) as zf:
+                  for arc in sorted(downloaded):
+                      kind, wiki_fn, data = downloaded[arc]
+                      zf.writestr(arc, data, compress_type=zipfile.ZIP_STORED)
+                      manifest[kind].append({"file": arc, "wiki": wiki_fn})
+                  zf.writestr(
+                      "manifest.json",
+                      json.dumps(manifest, indent=2).encode("utf-8"),
+                      compress_type=zipfile.ZIP_DEFLATED,
+                  )
 
-          manifest = {"enemy": [], "trait": [], "ability": []}
-          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
-              for arc in sorted(downloaded.keys()):
-                  kind, wiki_fn, data = downloaded[arc]
-                  zf.writestr(arc, data, compress_type=zipfile.ZIP_STORED)
-                  manifest[kind].append({"file": arc, "wiki": wiki_fn})
-              zf.writestr(
-                  "manifest.json",
-                  json.dumps(manifest, indent=2).encode("utf-8"),
-                  compress_type=zipfile.ZIP_DEFLATED,
+              print(
+                  f"THANH CONG (Miraheze): {len(downloaded)} anh -> {ZIP_PATH} ({os.path.getsize(ZIP_PATH)/1024:.1f} KB)",
+                  flush=True,
               )
+              print(
+                  f"  Enemy={len(manifest['enemy'])}, Trait={len(manifest['trait'])}, Ability={len(manifest['ability'])}",
+                  flush=True,
+              )
+              return True
 
-          size_kb = os.path.getsize(zip_path) / 1024.0
-          print(f"SUCCESS: Wrote {len(downloaded)} icons to {zip_path} ({size_kb:.1f} KB)", flush=True)
-          print(f"  Enemy icons  : {len(manifest['enemy'])}", flush=True)
-          print(f"  Trait icons  : {len(manifest['trait'])}", flush=True)
-          print(f"  Ability icons: {len(manifest['ability'])}", flush=True)
-          print("--- Trait files ---", flush=True)
-          for item in manifest["trait"]:
-              print(" ", item["file"], "<--", item["wiki"], flush=True)
-          print("--- Ability files ---", flush=True)
-          for item in manifest["ability"]:
-              print(" ", item["file"], "<--", item["wiki"], flush=True)
+          def normalize_enemy_from_gh(rel_path):
+              base = os.path.basename(rel_path)
+              norm = rel_path.replace("\\", "/")
+              m = re.match(r"^(?:enemy_icon_|edi_)(\d+)\.(png|webp)$", base, re.IGNORECASE)
+              if m:
+                  return f"enemy/enemy_{int(m.group(1)):03d}.{m.group(2).lower()}"
+              m = re.search(r"(?:^|/)e/(\d+)(?:/0)?\.(png|webp)$", norm, re.IGNORECASE)
+              if m:
+                  return f"enemy/enemy_{int(m.group(1)):03d}.{m.group(2).lower()}"
+              return None
+
+          def is_cat_img(rel_path):
+              base = os.path.basename(rel_path)
+              norm = rel_path.replace("\\", "/")
+              if re.match(r"^(?:uni|udi)\d+_[fcsu]", base, re.IGNORECASE):
+                  return True
+              if re.search(r"(?:^|/)u/\d+/", norm, re.IGNORECASE):
+                  return True
+              return False
+
+          def try_github_battlecatsinfo():
+              print("=== Nguon 2: Quet kho GitHub battlecatsinfo (giong fetch_icons.yml cu) ===", flush=True)
+              r = requests.get("https://api.github.com/users/battlecatsinfo/repos?per_page=100", headers=GH_HEADERS, timeout=30)
+              if r.status_code != 200:
+                  print(f"Khong doc duoc battlecatsinfo: HTTP {r.status_code}", flush=True)
+                  return False
+
+              repos = r.json()
+              print("Cac repo battlecatsinfo:", [repo["full_name"] for repo in repos], flush=True)
+
+              repos_to_clone = []
+              for repo in repos:
+                  full_name = repo["full_name"]
+                  branch = repo.get("default_branch", "main")
+                  tr = requests.get(
+                      f"https://api.github.com/repos/{full_name}/git/trees/{branch}?recursive=1",
+                      headers=GH_HEADERS,
+                      timeout=30,
+                  )
+                  if tr.status_code != 200:
+                      continue
+                  tree = tr.json().get("tree", [])
+                  enemy_hits = 0
+                  other_icons = []
+                  for item in tree:
+                      if item.get("type") != "blob":
+                          continue
+                      p = item.get("path", "")
+                      if not p.lower().endswith((".png", ".webp", ".svg")):
+                          continue
+                      if normalize_enemy_from_gh(p):
+                          enemy_hits += 1
+                      elif not is_cat_img(p):
+                          other_icons.append(p)
+                  print(f"  {full_name} ({branch}): enemy={enemy_hits}, other_img={len(other_icons)}", flush=True)
+                  if other_icons:
+                      print("    Mau anh khac:", other_icons[:25], flush=True)
+                  if enemy_hits >= 50 or len(other_icons) >= 10:
+                      repos_to_clone.append((full_name, branch))
+
+              if not repos_to_clone:
+                  print("Khong tim thay repo chua icon Enemy/Trait/Ability trong battlecatsinfo.", flush=True)
+                  return False
+
+              enemy_packed = {}
+              extra_packed = {}
+              with tempfile.TemporaryDirectory() as tmpdir:
+                  for full_name, branch in repos_to_clone:
+                      dest = os.path.join(tmpdir, full_name.replace("/", "_"))
+                      print(f"Dang clone {full_name} ({branch})...", flush=True)
+                      subprocess.run(
+                          ["git", "clone", "--depth", "1", "--branch", branch, f"https://github.com/{full_name}.git", dest],
+                          check=True,
+                      )
+                      for root, _, fnames in os.walk(dest):
+                          if ".git" in root.split(os.sep):
+                              continue
+                          for fn in fnames:
+                              if not fn.lower().endswith((".png", ".webp")):
+                                  continue
+                              full = os.path.join(root, fn)
+                              rel = os.path.relpath(full, dest).replace("\\", "/")
+                              e_arc = normalize_enemy_from_gh(rel)
+                              if e_arc:
+                                  enemy_packed[e_arc] = full
+                              elif not is_cat_img(rel):
+                                  if os.path.getsize(full) <= 40 * 1024:
+                                      extra_packed[f"{full_name.split('/')[-1]}/{rel}"] = full
+
+              print(f"Tong ket battlecatsinfo: enemy={len(enemy_packed)}, small_extra_icons={len(extra_packed)}", flush=True)
+              print("--- Danh sach small_extra_icons (toi da 150) ---", flush=True)
+              for k in sorted(extra_packed)[:150]:
+                  print(" ", k, flush=True)
+
+              if not enemy_packed and not extra_packed:
+                  return False
+
+              manifest = {
+                  "source": "battlecatsinfo",
+                  "enemy": sorted(enemy_packed.keys()),
+                  "extra": sorted(extra_packed.keys()),
+              }
+              with zipfile.ZipFile(ZIP_PATH, "w", compression=zipfile.ZIP_STORED) as zf:
+                  for arc, fp in sorted(enemy_packed.items()):
+                      zf.write(fp, arcname=arc)
+                  for rel, fp in sorted(extra_packed.items()):
+                      zf.write(fp, arcname=f"extra/{rel}")
+                  zf.writestr(
+                      "manifest.json",
+                      json.dumps(manifest, indent=2).encode("utf-8"),
+                      compress_type=zipfile.ZIP_DEFLATED,
+                  )
+
+              print(f"DA DONG GOI (battlecatsinfo): {ZIP_PATH} ({os.path.getsize(ZIP_PATH)/1024:.1f} KB)", flush=True)
+              return True
+
+          if not try_miraheze():
+              print("Miraheze khong vao duoc tu IP GitHub -> Chuyen sang Nguon 2 (battlecatsinfo)...", flush=True)
+              if not try_github_battlecatsinfo():
+                  raise SystemExit("Ca 2 nguon deu khong tai duoc.")
           EOF
 
       - name: Commit wiki_icons.zip into repository
         if: ${{ inputs.auto_commit }}
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add app/src/main/assets/icons/wiki_icons.zip
           if git diff --cached --quiet; then
             echo "wiki_icons.zip unchanged."
           else
             git commit -m "Update wiki_icons.zip (Enemy, Trait & Ability icons)"
+            git pull --rebase origin main || true
             git push
           fi
 
