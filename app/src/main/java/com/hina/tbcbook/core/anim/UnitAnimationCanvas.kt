@@ -1,6 +1,8 @@
 package com.hina.tbcbook.core.anim
 
+import android.graphics.Bitmap
 import android.graphics.Canvas as NativeCanvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -15,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -22,15 +25,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Lõi tính toán khung xương & vẽ 1 khung hình (30 FPS) theo đúng quy tắc Battle Cats:
- * - Tọa độ con tính từ góc trên-trái của bộ phận cha (trừ đi pivot của cha)
- * - Nội suy Linear (0), Step (1), Exponential (2), và Lagrange Polynomial (3)
- * - Kế thừa độ mờ (opacity), hỗ trợ lật ngang/dọc và chế độ phát sáng cộng màu (glow = 1)
+ * Lõi tính toán khung xương & vẽ 1 khung hình (30 FPS) theo chuẩn Battle Cats:
+ * - Tọa độ (x, y) của bộ phận con tính trực tiếp từ tâm xoay (pivot) của bộ phận cha
+ * - Đo khung bao bằng pixel thực (bỏ qua viền trong suốt & hào quang glow phụ) để phóng to Uber chuẩn tỉ lệ
+ * - Nội suy Linear (0), Step (1), Exponential (2) và Lagrange Polynomial (3)
  */
 object UnitAnimRenderer {
 
@@ -55,26 +59,13 @@ object UnitAnimRenderer {
         var flipY: Boolean = false
     )
 
-    fun drawUnitFrame(
-        canvas: NativeCanvas,
-        bundle: UnitAnimBundle,
-        anim: MaAnim?,
-        frame: Float,
-        originX: Float,
-        originY: Float,
-        renderScale: Float = 1f,
-        flipHorizontal: Boolean = false,
-        paint: Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    ) {
+    private fun buildPoses(bundle: UnitAnimBundle, anim: MaAnim?, frame: Float): Array<PartPose> {
         val model = bundle.model
         val parts = model.parts
-        if (parts.isEmpty()) return
-
         val scaleUnit = model.scaleUnit.toFloat()
         val angleUnit = model.angleUnit.toFloat()
         val opacityUnit = model.opacityUnit.toFloat()
 
-        // 1. Khởi tạo tư thế mặc định từ .mamodel
         val poses = Array(parts.size) { i ->
             val p = parts[i]
             PartPose(
@@ -94,7 +85,6 @@ object UnitAnimRenderer {
             )
         }
 
-        // 2. Áp các track keyframe của .maanim tại khung hình `frame`
         if (anim != null) {
             for (track in anim.tracks) {
                 val pIdx = track.partId
@@ -123,15 +113,194 @@ object UnitAnimRenderer {
                 }
             }
         }
+        return poses
+    }
 
-        // 3. Sắp xếp thứ tự lớp vẽ theo zDepth tăng dần (trùng zDepth giữ nguyên thứ tự gốc)
+    /**
+     * Quét gọn vùng pixel thực (alpha >= 24) trong một ô cắt .imgcut để loại bỏ viền trong suốt thừa.
+     */
+    private fun computeTrimmedCutRect(bmp: Bitmap, cut: ImgCutRect): RectF? {
+        val sx = cut.x.coerceIn(0, bmp.width)
+        val sy = cut.y.coerceIn(0, bmp.height)
+        val sw = cut.w.coerceAtMost(bmp.width - sx).coerceAtLeast(0)
+        val sh = cut.h.coerceAtMost(bmp.height - sy).coerceAtLeast(0)
+        if (sw <= 0 || sh <= 0) return null
+
+        val row = IntArray(sw)
+        val stepY = if (sh > 64) 2 else 1
+        val stepX = if (sw > 64) 2 else 1
+
+        var minX = Int.MAX_VALUE
+        var maxX = -1
+        var minY = Int.MAX_VALUE
+        var maxY = -1
+
+        var y = 0
+        while (y < sh) {
+            bmp.getPixels(row, 0, sw, sx, sy + y, sw, 1)
+            var x = 0
+            while (x < sw) {
+                val alpha = (row[x] ushr 24) and 0xFF
+                if (alpha >= 24) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+
+        if (maxX < minX || maxY < minY) return null
+        val padX = stepX.toFloat()
+        val padY = stepY.toFloat()
+        return RectF(
+            (minX - padX).coerceAtLeast(0f),
+            (minY - padY).coerceAtLeast(0f),
+            (maxX + padX + 1f).coerceAtMost(cut.w.toFloat()),
+            (maxY + padY + 1f).coerceAtMost(cut.h.toFloat())
+        )
+    }
+
+    /**
+     * Đo khung bao thân hình thật của unit (ưu tiên phần thân không phải hào quang glow,
+     * đã cắt bỏ viền trong suốt) để Uber/Legend phóng to chuẩn kích thước.
+     */
+    fun measureAnimBounds(bundle: UnitAnimBundle, anim: MaAnim?): RectF {
+        val cuts = bundle.imgCut.cuts
+        val bmp = bundle.spriteSheet
+        if (bundle.model.parts.isEmpty() || cuts.isEmpty()) {
+            return RectF(-80f, -180f, 80f, 10f)
+        }
+
+        val trimmedCache = arrayOfNulls<RectF>(cuts.size)
+        val trimmedComputed = BooleanArray(cuts.size)
+
+        fun getTrimmed(cutId: Int): RectF? {
+            if (cutId !in cuts.indices) return null
+            if (!trimmedComputed[cutId]) {
+                trimmedCache[cutId] = computeTrimmedCutRect(bmp, cuts[cutId])
+                trimmedComputed[cutId] = true
+            }
+            return trimmedCache[cutId]
+        }
+
+        val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
+        val sampleFrames = if (total > 2) {
+            listOf(0f, total * 0.33f, total * 0.66f)
+        } else {
+            listOf(0f)
+        }
+
+        var coreMinX = Float.POSITIVE_INFINITY
+        var coreMaxX = Float.NEGATIVE_INFINITY
+        var coreMinY = Float.POSITIVE_INFINITY
+        var coreMaxY = Float.NEGATIVE_INFINITY
+
+        var allMinX = Float.POSITIVE_INFINITY
+        var allMaxX = Float.NEGATIVE_INFINITY
+        var allMinY = Float.POSITIVE_INFINITY
+        var allMaxY = Float.NEGATIVE_INFINITY
+
+        val matrix = Matrix()
+        val pts = FloatArray(8)
+
+        for (frame in sampleFrames) {
+            val poses = buildPoses(bundle, anim, frame)
+
+            fun applyMatrixChain(partIdx: Int, depth: Int): Triple<Float, Float, Float> {
+                if (partIdx !in poses.indices || depth > 64) {
+                    return Triple(1f, 1f, 1f)
+                }
+                val pose = poses[partIdx]
+                val hasParent = pose.parentId in poses.indices && pose.parentId != partIdx
+                val (pSx, pSy, pAlpha) = if (hasParent) {
+                    applyMatrixChain(pose.parentId, depth + 1)
+                } else {
+                    Triple(1f, 1f, 1f)
+                }
+
+                matrix.preTranslate(pose.x * pSx, pose.y * pSy)
+                val rotSign = if (pSx * pSy < 0f) -1f else 1f
+                if (pose.rotationDeg != 0f) {
+                    matrix.preRotate(pose.rotationDeg * rotSign)
+                }
+
+                return Triple(
+                    pSx * pose.scaleX,
+                    pSy * pose.scaleY,
+                    (pAlpha * pose.opacity).coerceIn(0f, 1f)
+                )
+            }
+
+            for (pose in poses) {
+                val trimmed = getTrimmed(pose.imgcutId) ?: continue
+
+                matrix.reset()
+                val (accSx, accSy, accAlpha) = applyMatrixChain(pose.index, 0)
+                if (accAlpha <= 0.05f || accSx == 0f || accSy == 0f) continue
+
+                val drawSx = accSx * if (pose.flipX) -1f else 1f
+                val drawSy = accSy * if (pose.flipY) -1f else 1f
+                matrix.preScale(drawSx, drawSy)
+                matrix.preTranslate(-pose.pivotX, -pose.pivotY)
+
+                pts[0] = trimmed.left;  pts[1] = trimmed.top
+                pts[2] = trimmed.right; pts[3] = trimmed.top
+                pts[4] = trimmed.left;  pts[5] = trimmed.bottom
+                pts[6] = trimmed.right; pts[7] = trimmed.bottom
+                matrix.mapPoints(pts)
+
+                val isCoreBody = pose.glow != 1 && accAlpha >= 0.25f
+
+                for (k in 0 until 4) {
+                    val px = pts[k * 2]
+                    val py = pts[k * 2 + 1]
+                    if (px < allMinX) allMinX = px
+                    if (px > allMaxX) allMaxX = px
+                    if (py < allMinY) allMinY = py
+                    if (py > allMaxY) allMaxY = py
+
+                    if (isCoreBody) {
+                        if (px < coreMinX) coreMinX = px
+                        if (px > coreMaxX) coreMaxX = px
+                        if (py < coreMinY) coreMinY = py
+                        if (py > coreMaxY) coreMaxY = py
+                    }
+                }
+            }
+        }
+
+        if (coreMinX.isFinite() && coreMaxX.isFinite() && coreMinY.isFinite() && coreMaxY.isFinite()) {
+            return RectF(coreMinX, coreMinY, coreMaxX, coreMaxY)
+        }
+        if (allMinX.isFinite() && allMaxX.isFinite() && allMinY.isFinite() && allMaxY.isFinite()) {
+            return RectF(allMinX, allMinY, allMaxX, allMaxY)
+        }
+        return RectF(-80f, -180f, 80f, 10f)
+    }
+
+    fun drawUnitFrame(
+        canvas: NativeCanvas,
+        bundle: UnitAnimBundle,
+        anim: MaAnim?,
+        frame: Float,
+        originX: Float,
+        originY: Float,
+        renderScale: Float = 1f,
+        flipHorizontal: Boolean = false,
+        paint: Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    ) {
+        if (bundle.model.parts.isEmpty()) return
+
+        val poses = buildPoses(bundle, anim, frame)
         val drawOrder = poses.sortedWith(compareBy<PartPose> { it.zDepth }.thenBy { it.index })
 
         val srcRect = Rect()
         val dstRect = RectF()
         val rootFlipX = if (flipHorizontal) -1f else 1f
 
-        // Hàm đệ quy áp ma trận cha -> con, trả về (accScaleX, accScaleY, accAlpha)
         fun applyChain(partIdx: Int, depth: Int): Triple<Float, Float, Float> {
             if (partIdx !in poses.indices || depth > 64) {
                 return Triple(renderScale * rootFlipX, renderScale, 1f)
@@ -144,12 +313,8 @@ object UnitAnimRenderer {
                 Triple(renderScale * rootFlipX, renderScale, 1f)
             }
 
-            val parentPivotX = if (hasParent) poses[pose.parentId].pivotX else 0f
-            val parentPivotY = if (hasParent) poses[pose.parentId].pivotY else 0f
-
-            val dx = (pose.x - parentPivotX) * pSx
-            val dy = (pose.y - parentPivotY) * pSy
-            canvas.translate(dx, dy)
+            // Tọa độ con trong .mamodel đã tính từ pivot của cha
+            canvas.translate(pose.x * pSx, pose.y * pSy)
 
             val rotSign = if (pSx * pSy < 0f) -1f else 1f
             if (pose.rotationDeg != 0f) {
@@ -163,7 +328,6 @@ object UnitAnimRenderer {
             )
         }
 
-        // 4. Vẽ từng bộ phận lên Canvas
         val cuts = bundle.imgCut.cuts
         val bmp = bundle.spriteSheet
         for (pose in drawOrder) {
@@ -277,8 +441,7 @@ object UnitAnimRenderer {
 }
 
 /**
- * Thẻ xem trước Animation 30 FPS (gắn vào màn hình chi tiết Cat / Enemy):
- * Hỗ trợ chuyển Walk / Idle / Attack / Knockback, Play/Pause, tốc độ 0.5x / 1x / 2x và tua từng frame.
+ * Thẻ xem trước Animation 30 FPS (tự động căn tỉ lệ theo mật độ màn hình cho cả Cat bé lẫn Uber/Boss).
  */
 @Composable
 fun UnitAnimationPreviewCard(
@@ -298,6 +461,9 @@ fun UnitAnimationPreviewCard(
 
     val activeAnim = bundle.animations[selectedType]
     val totalFrames = (activeAnim?.totalFrames ?: 1).coerceAtLeast(1)
+    val bounds = remember(bundle.key, selectedType) {
+        UnitAnimRenderer.measureAnimBounds(bundle, activeAnim)
+    }
 
     LaunchedEffect(bundle.key, selectedType, isPlaying, speed) {
         if (!isPlaying || activeAnim == null) return@LaunchedEffect
@@ -334,7 +500,6 @@ fun UnitAnimationPreviewCard(
                 )
             }
 
-            // Khung Canvas vẽ Unit
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -343,22 +508,32 @@ fun UnitAnimationPreviewCard(
                     .background(Color(0xFF1A1D24))
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val groundY = size.height * 0.80f
+                    val groundY = size.height * 0.87f
                     drawLine(
                         color = Color(0x44FFFFFF),
-                        start = androidx.compose.ui.geometry.Offset(0f, groundY),
-                        end = androidx.compose.ui.geometry.Offset(size.width, groundY),
+                        start = Offset(0f, groundY),
+                        end = Offset(size.width, groundY),
                         strokeWidth = 2f
                     )
-                    val renderScale = (size.height / 240f).coerceIn(0.6f, 2.2f)
+                    val bw = bounds.width().coerceAtLeast(32f)
+                    val bh = bounds.height().coerceAtLeast(32f)
+                    val renderScale = min((size.width * 0.86f) / bw, (size.height * 0.82f) / bh)
+                        .coerceIn(0.20f * density, 1.45f * density)
+                    val cx = if (flipHorizontal) {
+                        size.width * 0.5f + bounds.centerX() * renderScale
+                    } else {
+                        size.width * 0.5f - bounds.centerX() * renderScale
+                    }
+                    val originY = groundY - bounds.bottom * renderScale
+
                     drawIntoCanvas { composeCanvas ->
                         UnitAnimRenderer.drawUnitFrame(
                             canvas = composeCanvas.nativeCanvas,
                             bundle = bundle,
                             anim = activeAnim,
                             frame = currentFrame,
-                            originX = size.width * 0.5f,
-                            originY = groundY,
+                            originX = cx,
+                            originY = originY,
                             renderScale = renderScale,
                             flipHorizontal = flipHorizontal,
                             paint = paint
@@ -367,7 +542,6 @@ fun UnitAnimationPreviewCard(
                 }
             }
 
-            // Chọn động tác: Walk / Idle / Attack / Knockback
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 availableTypes.forEach { type ->
                     FilterChip(
@@ -381,7 +555,6 @@ fun UnitAnimationPreviewCard(
                 }
             }
 
-            // Thanh tua từng frame
             Slider(
                 value = currentFrame.coerceIn(0f, totalFrames.toFloat()),
                 onValueChange = {
@@ -391,7 +564,6 @@ fun UnitAnimationPreviewCard(
                 valueRange = 0f..totalFrames.toFloat()
             )
 
-            // Nút Play/Pause, tốc độ & lật hướng
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
