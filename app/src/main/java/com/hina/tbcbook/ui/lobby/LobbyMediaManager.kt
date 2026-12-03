@@ -39,6 +39,7 @@ class LobbyMediaManager(private val context: Context) {
     companion object {
         private const val BG_ASSET_DIR = "lobby/bg"
         private const val BGM_ASSET_DIR = "lobby/bgm"
+        private const val CURRENCY_ASSET_DIR = "lobby/currency"
         private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp")
         private val AUDIO_EXTS = setOf("mp3", "ogg", "wav", "m4a")
     }
@@ -75,6 +76,22 @@ class LobbyMediaManager(private val context: Context) {
             ?.sorted()
             .orEmpty()
     }.getOrDefault(emptyList())
+
+    fun loadCurrencyIcons(maxCount: Int = 2): List<ImageBitmap> {
+        val files = runCatching {
+            context.assets.list(CURRENCY_ASSET_DIR)
+                ?.filter { name ->
+                    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+                    ext in IMAGE_EXTS
+                }
+                ?.sorted()
+                .orEmpty()
+        }.getOrDefault(emptyList())
+
+        return files.take(maxCount).mapNotNull { file ->
+            decodeSampledAssetImage("$CURRENCY_ASSET_DIR/$file", reqWidth = 128, reqHeight = 128)
+        }
+    }
 
     fun loadRandomBackground(): ImageBitmap? {
         val files = listBackgroundFiles()
@@ -139,11 +156,6 @@ class LobbyMediaManager(private val context: Context) {
 
     fun currentBgmTitle(): String? = currentTrackName
 
-    /**
-     * Chọn ngẫu nhiên 1 Uber Rare (rarity == 4) hoặc Legend Rare (rarity == 5)
-     * có sẵn dữ liệu animation trong gói. Nếu máy chưa tải gói full thì fallback
-     * sang bất kỳ unit nào có sẵn trong gói mẫu để khung nhân vật không bị trống.
-     */
     fun pickRandomUberOrLegendHero(
         catGroups: List<CatGroup>,
         animLoader: AnimPackLoader?
@@ -158,7 +170,6 @@ class LobbyMediaManager(private val context: Context) {
             highTier.filter { it.id != lastHeroCatId } + highTier.filter { it.id == lastHeroCatId }
         } else highTier
 
-        // Thử chọn ngẫu nhiên trong nhóm Uber & Legend trước
         for (group in orderedHighTier) {
             val formIndices = group.forms.indices.shuffled()
             for (fIdx in formIndices) {
@@ -175,7 +186,6 @@ class LobbyMediaManager(private val context: Context) {
             }
         }
 
-        // Fallback khi người dùng chưa tải gói Full Animation (chỉ có anim_sample.zip)
         for (group in catGroups.take(10).shuffled()) {
             for (fIdx in group.forms.indices.shuffled()) {
                 val bundle = animLoader.loadCatAnim(group.id, fIdx) ?: continue
@@ -193,10 +203,6 @@ class LobbyMediaManager(private val context: Context) {
         return null
     }
 
-    /**
-     * Ước lượng khung bao thực tế của unit từ .mamodel + .imgcut để tự co giãn vừa vùng
-     * hiển thị bên trái, tránh tình trạng Uber/Legend cỡ lớn tràn sang che nút.
-     */
     fun estimateVisualBounds(bundle: UnitAnimBundle): UnitVisualBounds {
         val model = bundle.model
         val parts = model.parts
@@ -218,11 +224,9 @@ class LobbyMediaManager(private val context: Context) {
             val p = parts[idx]
             val hasParent = p.parentId in parts.indices && p.parentId != idx
             val parentTf = if (hasParent) worldTransform(p.parentId, depth + 1) else floatArrayOf(0f, 0f, 1f, 1f)
-            val parentPivotX = if (hasParent) parts[p.parentId].pivotX.toFloat() else 0f
-            val parentPivotY = if (hasParent) parts[p.parentId].pivotY.toFloat() else 0f
 
-            val wx = parentTf[0] + (p.x - parentPivotX) * parentTf[2]
-            val wy = parentTf[1] + (p.y - parentPivotY) * parentTf[3]
+            val wx = parentTf[0] + p.x * parentTf[2]
+            val wy = parentTf[1] + p.y * parentTf[3]
             val wsx = parentTf[2] * (p.scaleX / scaleUnit)
             val wsy = parentTf[3] * (p.scaleY / scaleUnit)
             return floatArrayOf(wx, wy, wsx, wsy)
