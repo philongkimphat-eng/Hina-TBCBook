@@ -1,0 +1,264 @@
+name: Publish Full Audio Packs (BGM & SFX)
+
+on:
+  workflow_dispatch:
+    inputs:
+      country_code:
+        description: "Phiên bản game (en / jp / tw)"
+        required: true
+        default: "en"
+        type: string
+      game_version:
+        description: "Phiên bản cụ thể (bỏ trống để tự lấy bản mới nhất từ v2)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Install apktool
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar
+          printf '#!/usr/bin/env bash\nexec java -Xmx2g -jar /usr/local/bin/apktool.jar "$@"\n' | sudo tee /usr/local/bin/apktool > /dev/null
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tbcml
+        run: python3 -m pip install -q -U tbcml PyQt5
+
+      - name: Extract & chunk all BGM and SFX
+        env:
+          QT_QPA_PLATFORM: offscreen
+          CC_STR: ${{ inputs.country_code }}
+          GAME_VERSION: ${{ inputs.game_version }}
+        run: |
+          python3 - << 'EOF'
+          import datetime
+          import hashlib
+          import importlib
+          import json
+          import os
+          import pkgutil
+          import re
+          import zipfile
+          import tbcml
+
+          def find_symbol(name):
+              for mod in (tbcml, getattr(tbcml, "core", None)):
+                  if mod is not None and hasattr(mod, name):
+                      return getattr(mod, name)
+              if hasattr(tbcml, "__path__"):
+                  for _, modname, _ in pkgutil.walk_packages(tbcml.__path__, tbcml.__name__ + "."):
+                      try:
+                          sub = importlib.import_module(modname)
+                          if hasattr(sub, name):
+                              return getattr(sub, name)
+                      except Exception:
+                          pass
+              return None
+
+          CountryCode = find_symbol("CountryCode")
+          Apk = find_symbol("Apk")
+          GameVersion = find_symbol("GameVersion")
+
+          cc_str = os.environ.get("CC_STR", "en").lower()
+          cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
+          gv_input = os.environ.get("GAME_VERSION", "").strip()
+
+          if gv_input:
+              gv = GameVersion.from_string(gv_input)
+          else:
+              gv = Apk.get_latest_version_v2(cc)
+              if gv is None:
+                  all_v2 = Apk.get_all_versions_v2(cc)
+                  if not all_v2:
+                      raise SystemExit("v2 khong tra ve phien ban nao.")
+                  gv = all_v2[-1]
+
+          version_str = f"{gv.to_string()}-{cc_str}"
+          print(f"Building full audio packs (BGM + SFX) for {version_str}...", flush=True)
+
+          apk = Apk(gv, cc)
+          ok = apk.download_v2(force=False)
+          if not ok:
+              ok = apk.download(force=False)
+          if not ok:
+              raise SystemExit("Khong tai duoc file APK.")
+
+          print("Extracting APK...", flush=True)
+          apk.extract(decode_resources=False, force=False)
+
+          print("Downloading & copying server files...", flush=True)
+          try:
+              apk.download_server_files(copy=True)
+              if hasattr(apk, "copy_server_files"):
+                  apk.copy_server_files()
+          except Exception as e:
+              print(f"Warning server files: {e}", flush=True)
+
+          AUDIO_EXTS = {".ogg", ".mp3", ".wav", ".m4a"}
+          found_audio = {}
+
+          def collect_dir(root_dir):
+              if not root_dir or not os.path.isdir(root_dir):
+                  return
+              for dirpath, _, filenames in os.walk(root_dir):
+                  for fn in filenames:
+                      ext = os.path.splitext(fn)[1].lower()
+                      if ext not in AUDIO_EXTS:
+                          continue
+                      full = os.path.join(dirpath, fn)
+                      sz = os.path.getsize(full)
+                      if sz <= 0:
+                          continue
+                      key = fn.lower()
+                      if key not in found_audio or sz > os.path.getsize(found_audio[key][1]):
+                          found_audio[key] = (fn, full)
+
+          candidate_dirs = set()
+          for attr in ("apk_folder", "extracted_path", "server_path", "output_path", "pkg_folder"):
+              val = getattr(apk, attr, None)
+              if val is not None:
+                  p = str(getattr(val, "path", val))
+                  if os.path.isdir(p):
+                      candidate_dirs.add(p)
+
+          if hasattr(Apk, "get_default_apk_folder"):
+              try:
+                  df = Apk.get_default_apk_folder()
+                  p = str(getattr(df, "path", df))
+                  if os.path.isdir(p):
+                      candidate_dirs.add(p)
+              except Exception:
+                  pass
+
+          if hasattr(apk, "get_asset"):
+              try:
+                  a = apk.get_asset("")
+                  p = str(getattr(a, "path", a))
+                  if os.path.isdir(p):
+                      candidate_dirs.add(p)
+              except Exception:
+                  pass
+
+          print("Scanning candidate directories:", sorted(candidate_dirs), flush=True)
+          for d in sorted(candidate_dirs):
+              collect_dir(d)
+
+          print(f"Found {len(found_audio)} audio files.", flush=True)
+          if not found_audio:
+              raise SystemExit("Khong tim thay file am thanh nao (.ogg/.mp3/.wav) trong APK/server!")
+
+          bgm_re = re.compile(r"^(\d{3})\.(ogg|mp3|wav|m4a)$", re.IGNORECASE)
+          sfx_re = re.compile(r"^snd(\d+)\.(ogg|mp3|wav|m4a)$", re.IGNORECASE)
+
+          PACK_DEFS = [
+              ("bgm_000_059", "BGM #000 - #059 (Nhạc nền 1)", "audio_bgm_000_059.zip"),
+              ("bgm_060_plus", "BGM #060+ (Nhạc nền 2)", "audio_bgm_060_plus.zip"),
+              ("sfx_all", "Sound Effects (Toàn bộ SFX)", "audio_sfx.zip"),
+          ]
+
+          os.makedirs("release_audio", exist_ok=True)
+          zip_handles = {
+              pid: zipfile.ZipFile(os.path.join("release_audio", fname), "w", compression=zipfile.ZIP_STORED)
+              for pid, _, fname in PACK_DEFS
+          }
+          file_counts = {pid: 0 for pid, _, _ in PACK_DEFS}
+          bgm_list = []
+          sfx_list = []
+
+          for key in sorted(found_audio.keys()):
+              orig_name, full_path = found_audio[key]
+              mb = bgm_re.match(orig_name)
+              ms = sfx_re.match(orig_name)
+
+              if mb:
+                  idx = int(mb.group(1))
+                  pack_id = "bgm_000_059" if idx < 60 else "bgm_060_plus"
+                  arc_path = f"bgm/{orig_name.lower()}"
+                  bgm_list.append(idx)
+              elif ms:
+                  idx = int(ms.group(1))
+                  pack_id = "sfx_all"
+                  arc_path = f"sfx/{orig_name.lower()}"
+                  sfx_list.append(idx)
+              else:
+                  pack_id = "sfx_all"
+                  arc_path = f"other/{orig_name.lower()}"
+
+              zip_handles[pack_id].write(full_path, arcname=arc_path, compress_type=zipfile.ZIP_STORED)
+              file_counts[pack_id] += 1
+
+          for zf in zip_handles.values():
+              zf.close()
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          manifest_packs = []
+          total_bytes = 0
+          for pack_id, label, filename in PACK_DEFS:
+              fpath = os.path.join("release_audio", filename)
+              if file_counts[pack_id] == 0:
+                  os.remove(fpath)
+                  continue
+              sz = os.path.getsize(fpath)
+              total_bytes += sz
+              manifest_packs.append({
+                  "id": pack_id,
+                  "label": label,
+                  "filename": filename,
+                  "size_bytes": sz,
+                  "sha256": sha256_file(fpath),
+                  "file_count": file_counts[pack_id],
+              })
+              print(f"  Pack {filename}: {file_counts[pack_id]} files, {sz / (1024*1024):.1f} MB", flush=True)
+
+          manifest = {
+              "version": version_str,
+              "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "total_bytes": total_bytes,
+              "bgm_ids": sorted(set(bgm_list)),
+              "sfx_ids": sorted(set(sfx_list)),
+              "packs": manifest_packs,
+          }
+
+          with open(os.path.join("release_audio", "audio_manifest.json"), "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+
+          print(
+              f"DONE: {len(bgm_list)} BGM + {len(sfx_list)} SFX across {len(manifest_packs)} packs "
+              f"({total_bytes / (1024*1024):.1f} MB total)",
+              flush=True,
+          )
+          EOF
+
+      - name: Upload audio packs to GitHub Release (audio-pack-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="audio-pack-latest"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_audio/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" release_audio/* \
+              --repo "${{ github.repository }}" \
+              --title "Full Audio Packs (BGM & SFX)" \
+              --notes "Gói nhạc nền (BGM) và hiệu ứng âm thanh (SFX) tự động trích xuất từ Battle Cats cho Hina TBCBook."
+          fi
