@@ -59,3 +59,59 @@ data class UnitSchemeData(
     val limitedCatIds: Set<Int>,
     val catGuideOrder: List<Int>
 )
+
+data class MeowMedal(
+    val index: Int,
+    val titleEn: String,
+    val descriptionEn: String,
+    val titleTw: String,
+    val descriptionTw: String,
+    val titleJp: String,
+    val imagePath: String
+)
+
+data class UserRankReward(
+    val rank: Int,
+    val message: String,
+    val rewardId: Int?,      // null nếu là mốc mở giới hạn cấp độ
+    val rewardCount: Int
+)
+
+data class GamatotoHelper(
+    val nameEn: String,
+    val nameTw: String,
+    val nameJp: String,
+    val nameKr: String,
+    val tierLevel: Int,      // 0..4: Intern, Lackey, Underling, Assistant, Legend
+    val tierLabelEn: String,
+    val positionTw: String,
+    val description: String,
+    val efficiency: String
+)
+
+data class CollabHistoryEntry(
+    val year: Int,
+    val dateRange: String,
+    val name: String,
+    val edition: String
+)
+
+data class CollabInfo(
+    val nameEn: String,
+    val nameTw: String,
+    val nameJp: String,
+    val stageCodes: List<String>,
+    val enemyIds: List<Int>,
+    val poolNames: List<String>,
+    val stampUnitIds: List<Int>,
+    val buyUnitIds: List<Int>,
+    val otherUnitIds: List<Int>,
+    val twDates: List<String>,
+    val jpDates: List<String>
+)
+
+data class CollabDatabase(
+    val collabs: List<CollabInfo>,
+    val twHistory: List<CollabHistoryEntry>,
+    val jpHistory: List<CollabHistoryEntry>
+)
