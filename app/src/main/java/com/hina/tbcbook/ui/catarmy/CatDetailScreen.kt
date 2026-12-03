@@ -54,6 +54,7 @@ import com.hina.tbcbook.core.anim.UnitAnimRenderer
 import com.hina.tbcbook.core.assets.AbilityIconKey
 import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.assets.TraitAbilityIconMapper
+import com.hina.tbcbook.core.assets.TraitIconKey
 import com.hina.tbcbook.core.assets.WikiIconLoader
 import com.hina.tbcbook.core.stats.CatCombo
 import com.hina.tbcbook.core.stats.CatComboScheme
@@ -75,10 +76,12 @@ import com.hina.tbcbook.core.stats.OrbType
 import com.hina.tbcbook.core.stats.StatCalculator
 import com.hina.tbcbook.core.stats.TalentOrbScheme
 import com.hina.tbcbook.core.stats.UnitEffectProfile
+import com.hina.tbcbook.ui.common.TbcAbilityIconBadge
 import com.hina.tbcbook.ui.common.TbcComicActionButton
 import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
 import com.hina.tbcbook.ui.common.TbcTopSubScreenBar
+import com.hina.tbcbook.ui.common.TbcTraitIconBadge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -90,16 +93,23 @@ private enum class CatDetailTab(val label: String) {
     ORB_COMBO("Orb & Combo")
 }
 
+private data class AbilityDisplayRow(
+    val iconKey: AbilityIconKey,
+    val description: String,
+    val isTalent: Boolean = false
+)
+
 private fun formStageLabel(formIndex: Int): String = when (formIndex) {
     0 -> "Normal"
     1 -> "Evolved"
-    2 -> "True Form"
-    3 -> "Ultra Form"
+    2 -> "True"
+    3 -> "Ultra"
     else -> "Form ${formIndex + 1}"
 }
 
 private fun fmtNum(v: Long): String = String.format(Locale.US, "%,d", v)
 private fun fmtNum(v: Int): String = String.format(Locale.US, "%,d", v)
+private fun fmtMult(v: Double): String = String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 
 private fun animSortRank(type: AnimType): Int {
     val c = type.code.lowercase(Locale.US)
@@ -113,6 +123,8 @@ private fun animSortRank(type: AnimType): Int {
     }
 }
 
+private fun isCoreCatAnim(type: AnimType): Boolean = animSortRank(type) <= 3
+
 private fun animShortButtonLabel(type: AnimType): String {
     val c = type.code.lowercase(Locale.US)
     val l = type.label.lowercase(Locale.US)
@@ -125,7 +137,7 @@ private fun animShortButtonLabel(type: AnimType): String {
     }
 }
 
-private fun effectKindToAbilityIcon(kind: EffectKind): AbilityIconKey? = when (kind) {
+private fun effectKindToAbilityIcon(kind: EffectKind): AbilityIconKey = when (kind) {
     EffectKind.STRONG_AGAINST -> AbilityIconKey.STRONG_AGAINST
     EffectKind.MASSIVE_DAMAGE -> AbilityIconKey.MASSIVE_DAMAGE
     EffectKind.INSANE_DAMAGE -> AbilityIconKey.INSANE_DAMAGE
@@ -148,6 +160,284 @@ private fun effectKindToAbilityIcon(kind: EffectKind): AbilityIconKey? = when (k
     EffectKind.EXPLOSION -> AbilityIconKey.EXPLOSION
     EffectKind.BERSERKER_ORB, EffectKind.ATTACK_UP_ORB -> AbilityIconKey.ATTACK_UP
     EffectKind.DEFENSE_UP_ORB -> AbilityIconKey.DEFENSE_UP
+}
+
+/**
+ * Dựng danh sách từng dòng [Icon Ability — Mô tả tiếng Việt dễ hiểu] cho bảng Basic Info.
+ */
+private fun buildAbilityDisplayRows(
+    catForm: CatForm,
+    computed: ComputedCatStats,
+    effective: EffectiveStatResult,
+    ccEffects: List<ComputedCcEffect>,
+    useAverageProc: Boolean
+): List<AbilityDisplayRow> {
+    val rows = mutableListOf<AbilityDisplayRow>()
+
+    // 1. Kiểu tấn công (Area / Single) + Foreswing / Backswing
+    val fs = catForm.hits.joinToString("/") { "${it.hitFrame}f" }
+    rows.add(
+        AbilityDisplayRow(
+            iconKey = if (catForm.isAreaAttack) AbilityIconKey.AREA_ATTACK else AbilityIconKey.SINGLE_TARGET,
+            description = (if (catForm.isAreaAttack) "Tấn công diện rộng" else "Đánh đơn mục tiêu") +
+                " • Foreswing $fs • Backswing ${catForm.backswingFrames}f"
+        )
+    )
+
+    // 2. Long Distance / Omni Strike
+    val ldHit = catForm.hits.firstOrNull { it.ldStart != null && it.ldWidth != null }
+    val ldRangeText = if (ldHit != null) {
+        val s = ldHit.ldStart!!
+        val e = s + ldHit.ldWidth!!
+        " [${minOf(s, e)}..${maxOf(s, e)}]"
+    } else ""
+
+    if (catForm.isOmniStrike) {
+        rows.add(
+            AbilityDisplayRow(
+                iconKey = AbilityIconKey.OMNI_STRIKE,
+                description = "Đánh xuyên tâm (Omni Strike)$ldRangeText"
+            )
+        )
+    } else if (catForm.isLongDistance) {
+        rows.add(
+            AbilityDisplayRow(
+                iconKey = AbilityIconKey.LONG_DISTANCE,
+                description = "Tầm đánh xa (Long Distance)$ldRangeText"
+            )
+        )
+    }
+
+    // 3. Multi-Hit
+    if (effective.hits.size > 1) {
+        val hitNums = effective.hits.joinToString(" + ") { h ->
+            fmtNum(if (useAverageProc) h.averageDamage else h.maxDamage)
+        }
+        rows.add(
+            AbilityDisplayRow(
+                iconKey = AbilityIconKey.MULTI_HIT,
+                description = "Đánh ${effective.hits.size} nhịp: $hitNums"
+            )
+        )
+    }
+
+    // 4. Các Ability gốc đọc trực tiếp từ rawAbilities kèm số liệu cụ thể
+    val ccByName = ccEffects.associateBy { it.name.lowercase(Locale.US) }
+    if (catForm.rawAbilities.isNotBlank()) {
+        for (token in catForm.rawAbilities.split('|')) {
+            val trimmed = token.trim()
+            if (trimmed.isEmpty()) continue
+            val sep = trimmed.indexOfFirst { it == '@' || it == '&' }
+            val id = (if (sep < 0) trimmed else trimmed.substring(0, sep)).toIntOrNull() ?: continue
+            val p = if (sep < 0) emptyList() else trimmed.substring(sep + 1).split('!').mapNotNull { it.toIntOrNull() }
+            fun at(i: Int) = p.getOrElse(i) { 0 }
+
+            val row = when (id) {
+                1 -> AbilityDisplayRow(
+                    AbilityIconKey.STRENGTHEN,
+                    "Tăng +${at(1)}% sát thương khi máu ≤ ${at(0)}%"
+                )
+                2 -> AbilityDisplayRow(
+                    AbilityIconKey.SURVIVE,
+                    "${at(0)}% tỉ lệ sống sót với 1 HP sau đòn chí tử"
+                )
+                3 -> AbilityDisplayRow(
+                    AbilityIconKey.BASE_DESTROYER,
+                    "Gây nhân 4 lần sát thương lên thành địch"
+                )
+                4 -> AbilityDisplayRow(
+                    AbilityIconKey.CRITICAL,
+                    "${at(0)}% tỉ lệ chí mạng (nhân 2 sát thương, xuyên Metal)"
+                )
+                5 -> AbilityDisplayRow(
+                    AbilityIconKey.ZOMBIE_KILLER,
+                    "Kết liễu Zombie (ngăn không cho hồi sinh)"
+                )
+                6 -> AbilityDisplayRow(
+                    AbilityIconKey.SOULSTRIKE,
+                    "Tấn công được xác Zombie đang nằm trên sân"
+                )
+                7 -> AbilityDisplayRow(
+                    AbilityIconKey.BARRIER_BREAKER,
+                    "${at(0)}% tỉ lệ phá vỡ Barrier của địch"
+                )
+                8 -> AbilityDisplayRow(
+                    AbilityIconKey.SHIELD_PIERCE,
+                    "${at(0)}% tỉ lệ xuyên phá Aku Shield"
+                )
+                9 -> {
+                    val mult = fmtMult(1.0 + at(1) / 100.0)
+                    AbilityDisplayRow(
+                        AbilityIconKey.SAVAGE_BLOW,
+                        "${at(0)}% tỉ lệ gây nhân $mult lần sát thương (+${at(1)}%)"
+                    )
+                }
+                10 -> AbilityDisplayRow(
+                    AbilityIconKey.EXTRA_MONEY,
+                    "Nhận nhân 2 lần tiền khi hạ gục địch"
+                )
+                11 -> AbilityDisplayRow(
+                    AbilityIconKey.METAL_TRAIT_ABILITY,
+                    "Cơ thể Metal: nhận tối đa 1 sát thương mỗi đòn (trừ Crit)"
+                )
+                12 -> AbilityDisplayRow(
+                    AbilityIconKey.MINI_WAVE,
+                    "${at(0)}% tỉ lệ tạo Mini-Wave Lv.${at(1)} (gây 20% sát thương)"
+                )
+                13 -> AbilityDisplayRow(
+                    AbilityIconKey.WAVE,
+                    "${at(0)}% tỉ lệ tạo sóng Wave Lv.${at(1)} (100% sát thương)"
+                )
+                14 -> AbilityDisplayRow(
+                    AbilityIconKey.MINI_SURGE,
+                    "${at(0)}% tỉ lệ tạo Mini-Surge Lv.${at(3)} tại [${at(1)}..${at(2)}]"
+                )
+                15 -> AbilityDisplayRow(
+                    AbilityIconKey.SURGE,
+                    "${at(0)}% tỉ lệ tạo Surge Lv.${at(3)} tại [${at(1)}..${at(2)}]"
+                )
+                16 -> AbilityDisplayRow(
+                    AbilityIconKey.WAVE_BLOCKER,
+                    "Chặn hoàn toàn sóng Wave của địch"
+                )
+                17 -> AbilityDisplayRow(
+                    AbilityIconKey.COLOSSUS_SLAYER,
+                    "Khắc chế Colossus (x1.6 sát thương, nhận 0.7x sát thương)"
+                )
+                18 -> AbilityDisplayRow(
+                    AbilityIconKey.BEHEMOTH_SLAYER,
+                    "Khắc chế Behemoth (x2.5 DMG, chịu 0.6x, né ${at(0)}% / ${StatCalculator.formatSec(at(1))})"
+                )
+                19 -> AbilityDisplayRow(
+                    AbilityIconKey.WITCH_KILLER,
+                    "Khắc chế Witch (x5 sát thương, nhận 0.1x sát thương)"
+                )
+                20 -> AbilityDisplayRow(
+                    AbilityIconKey.EVA_ANGEL_KILLER,
+                    "Khắc chế EVA Angel (x5 sát thương, nhận 0.2x sát thương)"
+                )
+                21 -> {
+                    val cc = ccByName["weaken"]
+                    val trStr = cc?.let { " • Treasure: ${StatCalculator.formatSec(it.treasureFrames)}" }.orEmpty()
+                    AbilityDisplayRow(
+                        AbilityIconKey.WEAKEN,
+                        "${at(0)}% tỉ lệ giảm ATK địch xuống ${at(1)}% trong ${StatCalculator.formatSec(at(2))}$trStr"
+                    )
+                }
+                22 -> {
+                    val cc = ccByName["freeze"]
+                    val trStr = cc?.let { " • Treasure: ${StatCalculator.formatSec(it.treasureFrames)}" }.orEmpty()
+                    AbilityDisplayRow(
+                        AbilityIconKey.FREEZE,
+                        "${at(0)}% tỉ lệ đóng băng trong ${StatCalculator.formatSec(at(1))}$trStr"
+                    )
+                }
+                23 -> {
+                    val cc = ccByName["slow"]
+                    val trStr = cc?.let { " • Treasure: ${StatCalculator.formatSec(it.treasureFrames)}" }.orEmpty()
+                    AbilityDisplayRow(
+                        AbilityIconKey.SLOW,
+                        "${at(0)}% tỉ lệ làm chậm trong ${StatCalculator.formatSec(at(1))}$trStr"
+                    )
+                }
+                24 -> AbilityDisplayRow(
+                    AbilityIconKey.ATTACKS_ONLY,
+                    "Chỉ tấn công các hệ mục tiêu"
+                )
+                25 -> AbilityDisplayRow(
+                    AbilityIconKey.STRONG_AGAINST,
+                    "Mạnh trước hệ mục tiêu (x1.5–1.8 DMG, chịu 0.5–0.4x)"
+                )
+                26 -> AbilityDisplayRow(
+                    AbilityIconKey.RESISTANT,
+                    "Chống chịu tốt trước hệ mục tiêu (chịu 1/4 – 1/5 sát thương)"
+                )
+                27 -> AbilityDisplayRow(
+                    AbilityIconKey.INSANELY_TOUGH,
+                    "Siêu chống chịu trước hệ mục tiêu (chịu 1/6 – 1/7 sát thương)"
+                )
+                28 -> AbilityDisplayRow(
+                    AbilityIconKey.MASSIVE_DAMAGE,
+                    "Gây sát thương lớn lên hệ mục tiêu (x3 – x4 DMG)"
+                )
+                29 -> AbilityDisplayRow(
+                    AbilityIconKey.INSANE_DAMAGE,
+                    "Gây sát thương cực đại lên hệ mục tiêu (x5 – x6 DMG)"
+                )
+                30 -> AbilityDisplayRow(
+                    AbilityIconKey.KNOCKBACK,
+                    "${at(0)}% tỉ lệ đẩy lùi hệ mục tiêu"
+                )
+                31 -> AbilityDisplayRow(
+                    AbilityIconKey.WARP,
+                    "${at(0)}% tỉ lệ dịch chuyển địch trong ${StatCalculator.formatSec(at(1))}"
+                )
+                32 -> AbilityDisplayRow(
+                    AbilityIconKey.DODGE,
+                    "${at(0)}% tỉ lệ né đòn trong ${StatCalculator.formatSec(at(1))}"
+                )
+                33 -> AbilityDisplayRow(
+                    AbilityIconKey.CURSE,
+                    "${at(0)}% tỉ lệ nguyền rủa vô hiệu hóa hiệu ứng trong ${StatCalculator.formatSec(at(1))}"
+                )
+                40 -> AbilityDisplayRow(
+                    AbilityIconKey.COUNTER_SURGE,
+                    "Phản ngược sóng Surge từ địch"
+                )
+                41 -> AbilityDisplayRow(
+                    AbilityIconKey.DEATH_SURGE,
+                    "${at(0)}% tỉ lệ tạo Surge Lv.${at(3)} khi bị hạ gục"
+                )
+                42 -> AbilityDisplayRow(
+                    AbilityIconKey.SAGE_SLAYER,
+                    "Khắc chế Sage (x1.2 DMG, chịu 0.5x, giảm 70% khống chế)"
+                )
+                43 -> AbilityDisplayRow(
+                    AbilityIconKey.CONJURE,
+                    "Triệu hồi linh hồn hỗ trợ (Spirit #${at(0)})"
+                )
+                44 -> AbilityDisplayRow(
+                    AbilityIconKey.CRITICAL,
+                    "Metal Killer: trừ ${at(0)}% HP hiện tại của địch Metal"
+                )
+                45 -> AbilityDisplayRow(
+                    AbilityIconKey.EXPLOSION,
+                    "${at(0)}% tỉ lệ tạo vụ nổ tại khoảng cách ${at(1)}"
+                )
+                else -> null
+            }
+            if (row != null) rows.add(row)
+        }
+    }
+
+    // 5. Các miễn nhiễm đọc từ immunityMask
+    val imm = catForm.immunityMask
+    val immPairs = listOf(
+        (1 shl 0) to (AbilityIconKey.IMMUNE_WEAKEN to "Miễn nhiễm giảm sát thương (Weaken)"),
+        (1 shl 1) to (AbilityIconKey.IMMUNE_FREEZE to "Miễn nhiễm đóng băng (Freeze)"),
+        (1 shl 2) to (AbilityIconKey.IMMUNE_SLOW to "Miễn nhiễm làm chậm (Slow)"),
+        (1 shl 3) to (AbilityIconKey.IMMUNE_KNOCKBACK to "Miễn nhiễm đẩy lùi (Knockback)"),
+        (1 shl 4) to (AbilityIconKey.IMMUNE_WAVE to "Miễn nhiễm sóng Wave"),
+        (1 shl 5) to (AbilityIconKey.IMMUNE_WARP to "Miễn nhiễm dịch chuyển (Warp)"),
+        (1 shl 6) to (AbilityIconKey.IMMUNE_CURSE to "Miễn nhiễm nguyền rủa (Curse)"),
+        (1 shl 7) to (AbilityIconKey.IMMUNE_TOXIC to "Miễn nhiễm độc (Toxic)"),
+        (1 shl 8) to (AbilityIconKey.IMMUNE_SURGE to "Miễn nhiễm Surge"),
+        (1 shl 9) to (AbilityIconKey.IMMUNE_BOSS_WAVE to "Miễn nhiễm sóng Boss Shockwave"),
+        (1 shl 10) to (AbilityIconKey.IMMUNE_EXPLOSION to "Miễn nhiễm vụ nổ (Explosion)")
+    )
+    for ((bit, pair) in immPairs) {
+        if ((imm and bit) != 0) {
+            rows.add(AbilityDisplayRow(iconKey = pair.first, description = pair.second))
+        }
+    }
+
+    // 6. Các Talent đang kích hoạt (nếu có)
+    for (talText in computed.activeTalentEffects) {
+        val icon = TraitAbilityIconMapper.resolveSingleAbility(talText) ?: AbilityIconKey.ATTACK_UP
+        rows.add(AbilityDisplayRow(iconKey = icon, description = talText, isTalent = true))
+    }
+
+    return rows
 }
 
 @Composable
@@ -198,7 +488,7 @@ fun CatDetailScreen(
 
     var selectedAnimType by remember(catGroup.id, safeFormIdx) { mutableStateOf(AnimType.WALK) }
 
-    // --- TÍNH TOÁN CHỈ SỐ THỜI GIAN THỰC (Level + Talent + Orb + Combo + Effect) ---
+    // --- TÍNH TOÁN CHỈ SỐ THỜI GIAN THỰC ---
     val statCtx = remember(level, chapterCostTier, talentLevels) {
         CatStatContext(
             level = level.coerceIn(1, maxTotalLevel),
@@ -265,13 +555,12 @@ fun CatDetailScreen(
         StatCalculator.computeCatCcEffects(currentForm, statCtx, computedStats, comboAgg, orbAgg)
     }
 
-    val unitBadges = remember(currentForm, computedStats) {
-        TraitAbilityIconMapper.resolveCatBadges(
-            cat = currentForm,
-            effectiveTraits = computedStats.effectiveTraits,
-            activeTalentEffects = computedStats.activeTalentEffects,
-            includeAttackShape = true
-        )
+    val traitIconKeys = remember(computedStats.effectiveTraits) {
+        TraitAbilityIconMapper.resolveTraits(computedStats.effectiveTraits)
+    }
+
+    val abilityRows = remember(currentForm, computedStats, effectiveResult, ccEffects, useAverageProc) {
+        buildAbilityDisplayRows(currentForm, computedStats, effectiveResult, ccEffects, useAverageProc)
     }
 
     val isBuffedHp = effectiveResult.effectiveHp != effectiveResult.baseHp.toLong() ||
@@ -305,7 +594,7 @@ fun CatDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // === NỬA TRÁI: Sân khấu Animation 30 FPS + Nút Idle/Walk/Attack/KB + Thẻ tên ===
+                // === NỬA TRÁI: Sân khấu Animation 30 FPS gọn thoáng (bỏ dải thẻ che nhân vật) ===
                 CatAnimationStageColumn(
                     catForm = currentForm,
                     formCount = catGroup.forms.size,
@@ -313,19 +602,17 @@ fun CatDetailScreen(
                     bundle = animBundle,
                     selectedAnimType = selectedAnimType,
                     onSelectAnimType = { selectedAnimType = it },
-                    badges = unitBadges,
-                    wikiIconLoader = wikiIconLoader,
                     hasPrev = hasPrev,
                     onPrevCat = onPrevCat,
                     modifier = Modifier
-                        .weight(0.47f)
+                        .weight(0.46f)
                         .fillMaxHeight()
                 )
 
                 // === NỬA PHẢI: Bảng 3 Tab kiểu Blue Archive × The Battle Cats ===
                 Column(
                     modifier = Modifier
-                        .weight(0.53f)
+                        .weight(0.54f)
                         .fillMaxHeight()
                 ) {
                     Row(
@@ -377,7 +664,9 @@ fun CatDetailScreen(
                                     formIcon = formIcon,
                                     computed = computedStats,
                                     effective = effectiveResult,
-                                    ccEffects = ccEffects,
+                                    traitIcons = traitIconKeys,
+                                    abilityRows = abilityRows,
+                                    wikiIconLoader = wikiIconLoader,
                                     useAverageProc = useAverageProc,
                                     onToggleAvgProc = { useAverageProc = !useAverageProc },
                                     isBuffedHp = isBuffedHp,
@@ -501,7 +790,6 @@ fun CatDetailScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CatAnimationStageColumn(
     catForm: CatForm,
@@ -510,16 +798,19 @@ private fun CatAnimationStageColumn(
     bundle: UnitAnimBundle?,
     selectedAnimType: AnimType,
     onSelectAnimType: (AnimType) -> Unit,
-    badges: com.hina.tbcbook.core.assets.UnitBadgeSet,
-    wikiIconLoader: WikiIconLoader?,
     hasPrev: Boolean,
     onPrevCat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Chỉ hiển thị 4 nút Idle / Walk / Attack / KB gọn gàng ở góc trên-trái
     val availableAnimTypes = remember(bundle?.key) {
-        val list = AnimType.entries
-            .filter { bundle == null || it in bundle.animations }
-            .sortedBy { animSortRank(it) }
+        val list = if (bundle == null) {
+            AnimType.entries.filter { isCoreCatAnim(it) }.sortedBy { animSortRank(it) }
+        } else {
+            AnimType.entries
+                .filter { it in bundle.animations && isCoreCatAnim(it) }
+                .sortedBy { animSortRank(it) }
+        }
         if (list.isEmpty()) listOf(AnimType.IDLE, AnimType.WALK) else list
     }
 
@@ -567,11 +858,12 @@ private fun CatAnimationStageColumn(
             .clipToBounds()
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val groundY = size.height * 0.69f
-            val stageTop = 44.dp.toPx()
-            val stageH = (groundY - stageTop).coerceAtLeast(size.height * 0.42f)
+            // Mở rộng tối đa không gian đứng cho nhân vật (chỉ chừa 1 dải tên mảnh ở sát đáy)
+            val groundY = size.height - 46.dp.toPx()
+            val stageTop = 42.dp.toPx()
+            val stageH = (groundY - stageTop).coerceAtLeast(size.height * 0.56f)
 
-            val glowW = size.width * 0.62f
+            val glowW = size.width * 0.64f
             val glowH = 18.dp.toPx()
             drawOval(
                 brush = Brush.radialGradient(
@@ -593,8 +885,8 @@ private fun CatAnimationStageColumn(
             if (bundle != null && bounds != null) {
                 val bw = bounds.width().coerceAtLeast(32f)
                 val bh = bounds.height().coerceAtLeast(32f)
-                val scale = min((size.width * 0.82f) / bw, (stageH * 0.90f) / bh)
-                    .coerceIn(0.22f * density, 1.45f * density)
+                val scale = min((size.width * 0.86f) / bw, (stageH * 0.94f) / bh)
+                    .coerceIn(0.24f * density, 1.55f * density)
 
                 val originX = size.width * 0.5f + bounds.centerX() * scale
                 val originY = groundY - bounds.bottom * scale
@@ -621,12 +913,11 @@ private fun CatAnimationStageColumn(
                 color = Color(0xBBFFF3C4),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .offset(y = (-24).dp)
+                modifier = Modifier.align(Alignment.Center)
             )
         }
 
+        // Góc trên-trái: 4 nút chọn Animation (Idle / Walk / Attack / KB)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -679,114 +970,56 @@ private fun CatAnimationStageColumn(
             }
         }
 
-        Column(
+        // Dải tên gọn 1 dòng duy nhất sát đáy (không còn dải thẻ che nhân vật)
+        Row(
             modifier = Modifier
-                .align(Alignment.BottomStart)
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(listOf(Color(0xCC28150A), Color(0xF51A0E07)))
-                )
-                .border(width = 1.5.dp, color = TbcPalette.GoldMid.copy(alpha = 0.55f))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .height(34.dp)
+                .background(Color(0xD81A0E07))
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(TbcPalette.OrangeHot)
+                    .border(1.2.dp, TbcPalette.Ink, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
             ) {
-                TbcOutlinedText(
-                    text = catForm.name,
-                    fontSize = 14.5.sp,
-                    fillColor = TbcPalette.GoldTop,
-                    strokeWidthDp = 2.8.dp,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier.weight(1f)
+                Text(
+                    text = "Lv.$level",
+                    color = Color.White,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Black
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(TbcPalette.rarityColor(catForm.rarity))
-                        .border(1.4.dp, TbcPalette.Ink, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "${formStageLabel(catForm.formIndex)} (${catForm.formIndex + 1}/$formCount)",
-                        color = TbcPalette.Ink,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(TbcPalette.OrangeHot)
-                        .border(1.2.dp, TbcPalette.Ink, RoundedCornerShape(5.dp))
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "Lv.$level",
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
+            TbcOutlinedText(
+                text = catForm.name,
+                fontSize = 13.5.sp,
+                fillColor = TbcPalette.GoldTop,
+                strokeWidthDp = 2.6.dp,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.weight(1f)
+            )
 
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    badges.traits.forEach { tr ->
-                        val bmp = remember(tr, wikiIconLoader) { wikiIconLoader?.getTraitIcon(tr) }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = tr.label,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        } else {
-                            MiniTextTag(tr.label, Color(0xFFFFCA28))
-                        }
-                    }
-                    badges.abilities.take(10).forEach { ab ->
-                        val bmp = remember(ab, wikiIconLoader) { wikiIconLoader?.getAbilityIcon(ab) }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = ab.label,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        } else {
-                            MiniTextTag(ab.label, Color(0xFF81D4FA))
-                        }
-                    }
-                }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(TbcPalette.rarityColor(catForm.rarity))
+                    .border(1.2.dp, TbcPalette.Ink, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = "${formStageLabel(catForm.formIndex)} ${catForm.formIndex + 1}/$formCount",
+                    color = TbcPalette.Ink,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun MiniTextTag(label: String, color: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(color.copy(alpha = 0.22f))
-            .border(1.dp, color, RoundedCornerShape(4.dp))
-            .padding(horizontal = 4.dp, vertical = 1.dp)
-    ) {
-        Text(text = label, color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -837,6 +1070,7 @@ private fun DetailPanelTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BasicInfoTabContent(
     catForm: CatForm,
@@ -844,7 +1078,9 @@ private fun BasicInfoTabContent(
     formIcon: ImageBitmap?,
     computed: ComputedCatStats,
     effective: EffectiveStatResult,
-    ccEffects: List<ComputedCcEffect>,
+    traitIcons: List<TraitIconKey>,
+    abilityRows: List<AbilityDisplayRow>,
+    wikiIconLoader: WikiIconLoader?,
     useAverageProc: Boolean,
     onToggleAvgProc: () -> Unit,
     isBuffedHp: Boolean,
@@ -860,7 +1096,7 @@ private fun BasicInfoTabContent(
     val formBtnInteraction = remember { MutableInteractionSource() }
     val formBtnPressed by formBtnInteraction.collectIsPressedAsState()
     val formBtnScale by animateFloatAsState(
-        targetValue = if (formBtnPressed) 0.91f else 1f,
+        targetValue = if (formBtnPressed) 0.90f else 1f,
         animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium),
         label = "formIconScale"
     )
@@ -872,6 +1108,7 @@ private fun BasicInfoTabContent(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // 1. Thanh tiêu đề STATS
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -921,10 +1158,11 @@ private fun BasicInfoTabContent(
             }
         }
 
+        // 2. Lưới chỉ số chính + Icon Cat trực tiếp bên phải (không khung, không nút chữ — chạm vào để đổi Form)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -959,10 +1197,11 @@ private fun BasicInfoTabContent(
                 }
             }
 
+            // Icon Cat trực tiếp hoàn toàn, chạm vào tự đổi Form
             Box(
                 modifier = Modifier
-                    .width(96.dp)
-                    .height(82.dp)
+                    .width(102.dp)
+                    .aspectRatio(110f / 85f)
                     .graphicsLayer {
                         scaleX = formBtnScale
                         scaleY = formBtnScale
@@ -972,68 +1211,28 @@ private fun BasicInfoTabContent(
                         interactionSource = formBtnInteraction,
                         indication = null,
                         onClick = onCycleForm
-                    )
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .offset(x = 2.dp, y = 3.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(TbcPalette.Ink)
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.verticalGradient(listOf(Color(0xFF4E2D16), Color(0xFF281509)))
-                        )
-                        .border(2.4.dp, TbcPalette.GoldMid, RoundedCornerShape(10.dp))
-                        .padding(3.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (formIcon != null) {
-                            Image(
-                                bitmap = formIcon,
-                                contentDescription = catForm.name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = "Form ${catForm.formIndex + 1}",
-                                color = TbcPalette.GoldTop,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (formCount > 1) TbcPalette.GoldMid else Color(0xFF6D4C41))
-                            .padding(vertical = 1.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (formCount > 1) "ĐỔI FORM ↻" else "1 FORM",
-                            color = TbcPalette.Ink,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                    }
+                if (formIcon != null) {
+                    Image(
+                        bitmap = formIcon,
+                        contentDescription = catForm.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = "Form ${catForm.formIndex + 1}",
+                        color = TbcPalette.WoodDark,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black
+                    )
                 }
             }
         }
 
+        // 3. Hàng chỉ số phụ gọn 5 ô
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1045,93 +1244,53 @@ private fun BasicInfoTabContent(
             CompactSubStatBox("FREQ", StatCalculator.formatSec(computed.attackCycleFrames), Modifier.weight(1f))
         }
 
+        // 4. Khối Trait (chỉ hiện thẳng icon) & Danh sách từng Ability ([Icon] — nội dung rõ ràng)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(9.dp))
-                .background(Color.White.copy(alpha = 0.78f))
+                .background(Color.White.copy(alpha = 0.82f))
                 .border(1.6.dp, TbcPalette.WoodMid, RoundedCornerShape(9.dp))
                 .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val attackTypeStr = buildString {
-                append(if (catForm.isAreaAttack) "Area Attack" else "Single Target")
-                if (catForm.isOmniStrike) append(" • Omni")
-                else if (catForm.isLongDistance) append(" • LD")
-                val ldHit = catForm.hits.firstOrNull { it.ldStart != null && it.ldWidth != null }
-                if (ldHit != null) {
-                    val start = ldHit.ldStart!!
-                    val end = start + ldHit.ldWidth!!
-                    val lo = minOf(start, end)
-                    val hi = maxOf(start, end)
-                    append(" [$lo..$hi]")
-                }
-            }
-            Text(
-                text = "Đòn đánh: $attackTypeStr • Foreswing ${
-                    catForm.hits.joinToString("/") { "${it.hitFrame}f" }
-                } • Backswing ${catForm.backswingFrames}f",
-                color = TbcPalette.WoodDark,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            if (effective.hits.size > 1) {
-                val hitNums = effective.hits.joinToString(" + ") { h ->
-                    val v = if (useAverageProc) h.averageDamage else h.maxDamage
-                    fmtNum(v)
-                }
-                Text(
-                    text = "Multi-Hit (${effective.hits.size}): $hitNums",
-                    color = Color(0xFFBF360C),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-
-            if (computed.effectiveTraits.isNotEmpty()) {
-                Text(
-                    text = "Target: ${computed.effectiveTraits.joinToString(", ")}",
-                    color = TbcPalette.Ink,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-
-            val allDesc = buildList {
-                addAll(catForm.abilities)
-                addAll(computed.activeTalentEffects)
-            }
-            if (allDesc.isNotEmpty()) {
-                Text(
-                    text = allDesc.joinToString(" • "),
-                    color = Color(0xFF3E2723),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 14.sp
-                )
-            } else {
-                Text(
-                    text = "Không có Ability đặc biệt.",
-                    color = Color(0xFF6D4C41),
-                    fontSize = 10.5.sp
-                )
-            }
-
-            if (ccEffects.isNotEmpty()) {
-                val ccSummary = ccEffects.joinToString(" | ") { cc ->
-                    if (cc.isDistanceEffect) {
-                        "${cc.name} ${cc.chancePct}%"
-                    } else {
-                        "${cc.name} ${cc.chancePct}% (${StatCalculator.formatSec(cc.treasureFrames)})"
+            // Hàng Icon Trait trực tiếp (không viết tên Trait bằng chữ)
+            if (traitIcons.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    traitIcons.forEach { tr ->
+                        TbcTraitIconBadge(
+                            trait = tr,
+                            wikiIconLoader = wikiIconLoader,
+                            size = 25.dp
+                        )
                     }
                 }
-                Text(
-                    text = "CC (Full Treasure): $ccSummary",
-                    color = Color(0xFF0D47A1),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            }
+
+            // Từng dòng Ability: [Icon Ability] - Nội dung chi tiết
+            abilityRows.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    TbcAbilityIconBadge(
+                        ability = row.iconKey,
+                        wikiIconLoader = wikiIconLoader,
+                        size = 22.dp
+                    )
+                    Text(
+                        text = row.description,
+                        color = if (row.isTalent) Color(0xFF6A1B9A) else TbcPalette.Ink,
+                        fontSize = 11.sp,
+                        fontWeight = if (row.isTalent) FontWeight.ExtraBold else FontWeight.Bold,
+                        lineHeight = 14.5.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -1332,9 +1491,6 @@ private fun EffectAndLevelTabContent(
                 profile.availableEffects.forEach { kind ->
                     val checked = kind in toggle.enabledEffects
                     val abIconKey = effectKindToAbilityIcon(kind)
-                    val iconBmp = remember(abIconKey, wikiIconLoader) {
-                        abIconKey?.let { wikiIconLoader?.getAbilityIcon(it) }
-                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1358,14 +1514,11 @@ private fun EffectAndLevelTabContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (iconBmp != null) {
-                                Image(
-                                    bitmap = iconBmp,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            TbcAbilityIconBadge(
+                                ability = abIconKey,
+                                wikiIconLoader = wikiIconLoader,
+                                size = 21.dp
+                            )
                             Text(
                                 text = EffectCalculator.effectLabel(kind, profile, toggle, combo, orb),
                                 color = TbcPalette.Ink,
@@ -1461,6 +1614,10 @@ private fun EffectAndLevelTabContent(
                 } else {
                     catForm.talents.forEach { talent ->
                         val curLv = talentLevels[talent.id] ?: 0
+                        val talName = StatCalculator.talentDisplayName(talent.id)
+                        val talIcon = remember(talent.id) {
+                            TraitAbilityIconMapper.resolveSingleAbility(talName) ?: AbilityIconKey.ATTACK_UP
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1470,21 +1627,31 @@ private fun EffectAndLevelTabContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = (if (talent.isUltra) "[Ultra] " else "") +
-                                        StatCalculator.talentDisplayName(talent.id),
-                                    color = if (talent.isUltra) Color(0xFF6A1B9A) else TbcPalette.Ink,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Black
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TbcAbilityIconBadge(
+                                    ability = talIcon,
+                                    wikiIconLoader = wikiIconLoader,
+                                    size = 20.dp
                                 )
-                                Text(
-                                    text = StatCalculator.describeTalentAtLevel(talent, curLv, catForm),
-                                    color = Color(0xFF4E342E),
-                                    fontSize = 9.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = (if (talent.isUltra) "[Ultra] " else "") + talName,
+                                        color = if (talent.isUltra) Color(0xFF6A1B9A) else TbcPalette.Ink,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                    Text(
+                                        text = StatCalculator.describeTalentAtLevel(talent, curLv, catForm),
+                                        color = Color(0xFF4E342E),
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1916,11 +2083,13 @@ private fun OrbPickerModalDialog(
                     topColor = TbcPalette.RedTop,
                     botColor = TbcPalette.RedBot,
                     fontSize = 11.sp,
+                    horizontalPadding = 12.dp,
                     modifier = Modifier.height(32.dp)
                 )
                 TbcComicActionButton(
                     label = "Đóng",
                     onClick = onDismiss,
+                    horizontalPadding = 14.dp,
                     modifier = Modifier.height(32.dp)
                 )
             }
