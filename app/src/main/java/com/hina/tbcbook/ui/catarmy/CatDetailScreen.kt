@@ -165,7 +165,6 @@ fun CatDetailScreen(
     onBack: () -> Unit,
     onHome: () -> Unit
 ) {
-    // Khởi tạo & reset state sạch khi chuyển sang Cat khác
     var formIndex by remember(catGroup.id) { mutableIntStateOf(0) }
     val safeFormIdx = formIndex.coerceIn(0, (catGroup.forms.size - 1).coerceAtLeast(0))
     val currentForm = catGroup.forms.getOrNull(safeFormIdx) ?: catGroup.forms.first()
@@ -174,26 +173,29 @@ fun CatDetailScreen(
     var level by remember(catGroup.id) {
         mutableIntStateOf(30.coerceAtMost(maxTotalLevel))
     }
-    var chapterCostTier by remember(catGroup.id) { mutableIntStateOf(1) } // 1 = Ch2 / SoL / UL
-    var talentLevels by remember(catGroup.id) { mutableStateOf>(emptyMap()) }
-    var equippedOrbs by remember(catGroup.id) { mutableStateOf<List<EquippedOrb?>>(listOf(null, null)) }
-    var activeComboIds by remember(catGroup.id) { mutableStateOf<Set<Int>>(emptySet()) }
+    var chapterCostTier by remember(catGroup.id) { mutableIntStateOf(1) }
+    var talentLevels by remember(catGroup.id) { mutableStateOf(emptyMap<Int, Int>()) }
+    var equippedOrbs by remember(catGroup.id) { mutableStateOf(listOf<EquippedOrb?>(null, null)) }
+    var activeComboIds by remember(catGroup.id) { mutableStateOf(emptySet<Int>()) }
     var effectToggle by remember(catGroup.id) { mutableStateOf(EffectToggleState()) }
     var useAverageProc by remember(catGroup.id) { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(CatDetailTab.BASIC_INFO) }
 
-    // Trạng thái hộp thoại chọn Orb
-    var editingOrbSlot by remember(catGroup.id) { mutableStateOf<Int?>(null) }
+    val noSlot: Int? = null
+    var editingOrbSlot by remember(catGroup.id) { mutableStateOf(noSlot) }
 
-    // Nạp Icon của Form hiện tại + Animation Bundle trên luồng IO
-    val formIcon by produceState<ImageBitmap?>(initialValue = null, catGroup.id, safeFormIdx, iconLoader) {
-        value = withContext(Dispatchers.IO) { iconLoader?.getCatIcon(catGroup.id, safeFormIdx) }
-    }
-    val animBundle by produceState<UnitAnimBundle?>(initialValue = null, catGroup.id, safeFormIdx, animLoader) {
-        value = withContext(Dispatchers.IO) { animLoader?.loadCatAnim(catGroup.id, safeFormIdx) }
+    val noBitmap: ImageBitmap? = null
+    var formIcon by remember(catGroup.id, safeFormIdx, iconLoader) { mutableStateOf(noBitmap) }
+    LaunchedEffect(catGroup.id, safeFormIdx, iconLoader) {
+        formIcon = withContext(Dispatchers.IO) { iconLoader?.getCatIcon(catGroup.id, safeFormIdx) }
     }
 
-    // Mặc định chọn Walk mỗi khi đổi Cat hoặc đổi Form
+    val noBundle: UnitAnimBundle? = null
+    var animBundle by remember(catGroup.id, safeFormIdx, animLoader) { mutableStateOf(noBundle) }
+    LaunchedEffect(catGroup.id, safeFormIdx, animLoader) {
+        animBundle = withContext(Dispatchers.IO) { animLoader?.loadCatAnim(catGroup.id, safeFormIdx) }
+    }
+
     var selectedAnimType by remember(catGroup.id, safeFormIdx) { mutableStateOf(AnimType.WALK) }
 
     // --- TÍNH TOÁN CHỈ SỐ THỜI GIAN THỰC (Level + Talent + Orb + Combo + Effect) ---
@@ -239,7 +241,6 @@ fun CatDetailScreen(
         EffectCalculator.extractCatProfile(currentForm, statCtx, computedStats, comboAgg, orbAgg)
     }
 
-    // Tự đồng bộ Fruit Treasure mặc định theo hệ của unit khi mới mở
     LaunchedEffect(catGroup.id, safeFormIdx) {
         effectToggle = effectToggle.copy(
             useFruitTreasure = effectProfile.defaultUseFruitTreasure,
@@ -287,7 +288,6 @@ fun CatDetailScreen(
                 )
             )
     ) {
-        // 1. Thanh điều hướng trên cùng
         TbcTopSubScreenBar(
             title = "CAT ARMY",
             subtitle = String.format(Locale.US, "#%03d • %s", catGroup.id, currentForm.rarityLabel),
@@ -296,7 +296,6 @@ fun CatDetailScreen(
             onHome = onHome
         )
 
-        // 2. Thân màn hình chia 2 nửa giống ảnh mẫu: Trái (Animation + tên/icon) | Phải (Bảng 3 tab)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -306,7 +305,7 @@ fun CatDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // === NỬA TRÁI: Sân khấu Animation 30 FPS + Nút Idle/Walk/Attack/KB trên-trái + Thẻ tên dưới ===
+                // === NỬA TRÁI: Sân khấu Animation 30 FPS + Nút Idle/Walk/Attack/KB + Thẻ tên ===
                 CatAnimationStageColumn(
                     catForm = currentForm,
                     formCount = catGroup.forms.size,
@@ -329,7 +328,6 @@ fun CatDetailScreen(
                         .weight(0.53f)
                         .fillMaxHeight()
                 ) {
-                    // Thanh 3 Tab: Basic Info | Effect & Lv | Orb & Combo
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -357,7 +355,6 @@ fun CatDetailScreen(
                         }
                     }
 
-                    // Khung nội dung Tab (nền kem vàng viền đen dày)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -453,7 +450,6 @@ fun CatDetailScreen(
                 }
             }
 
-            // Nút mũi tên phải `>` nổi nhẹ ở mép phải chuyển sang mèo kế tiếp
             if (hasNext) {
                 Box(
                     modifier = Modifier
@@ -472,7 +468,6 @@ fun CatDetailScreen(
         }
     }
 
-    // Hộp thoại chọn Talent Orb khi nhấn vào ô Orb
     val slotIdx = editingOrbSlot
     if (slotIdx != null) {
         OrbPickerModalDialog(
@@ -487,7 +482,6 @@ fun CatDetailScreen(
                 next[slotIdx] = chosen
                 equippedOrbs = next
 
-                // Tự bật công tắc tương ứng cho Attack Up / Defense Up / Berserker Orb để nhảy số ngay
                 val autoEnableKind = when (chosen?.type) {
                     OrbType.ATTACK_UP -> EffectKind.ATTACK_UP_ORB
                     OrbType.DEFENSE_UP -> EffectKind.DEFENSE_UP_ORB
@@ -572,13 +566,11 @@ private fun CatAnimationStageColumn(
             .border(2.6.dp, TbcPalette.Ink, RoundedCornerShape(14.dp))
             .clipToBounds()
     ) {
-        // 1. Canvas vẽ nhân vật chạy Animation 30 FPS
         Canvas(modifier = Modifier.fillMaxSize()) {
             val groundY = size.height * 0.69f
             val stageTop = 44.dp.toPx()
             val stageH = (groundY - stageTop).coerceAtLeast(size.height * 0.42f)
 
-            // Bệ sáng vàng ấm dưới chân nhân vật
             val glowW = size.width * 0.62f
             val glowH = 18.dp.toPx()
             drawOval(
@@ -591,7 +583,6 @@ private fun CatAnimationStageColumn(
                 size = Size(glowW, glowH)
             )
 
-            // Đường nền sân khấu mảnh
             drawLine(
                 color = Color(0x44FFE082),
                 start = Offset(size.width * 0.12f, groundY),
@@ -636,7 +627,6 @@ private fun CatAnimationStageColumn(
             )
         }
 
-        // 2. GÓC TRÊN-TRÁI: Cụm nút chọn Animation (Idle / Walk / Attack / KB)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -674,7 +664,6 @@ private fun CatAnimationStageColumn(
             }
         }
 
-        // Nút mũi tên trái `<` chuyển sang mèo trước đó
         if (hasPrev) {
             Box(
                 modifier = Modifier
@@ -690,7 +679,6 @@ private fun CatAnimationStageColumn(
             }
         }
 
-        // 3. ĐÁY KHUNG TRÁI: Bảng tên unit + Form + Lv + Icon Trait & Ability
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -752,7 +740,6 @@ private fun CatAnimationStageColumn(
                     )
                 }
 
-                // Dải icon Trait Target & Ability của unit
                 FlowRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -885,7 +872,6 @@ private fun BasicInfoTabContent(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Thanh tiêu đề Stats (kèm công tắc nhỏ MAX / TB nếu đang bật Effect theo %)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -935,13 +921,11 @@ private fun BasicInfoTabContent(
             }
         }
 
-        // 2. Khối Stats chính (bên trái) + Ô Icon Cat đổi Form (đặt đúng vị trí Talent Unlock góc phải)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Lưới chỉ số 2 cột nhảy số trực tiếp
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -975,7 +959,6 @@ private fun BasicInfoTabContent(
                 }
             }
 
-            // Ô ICON CAT ĐỔI FORM (đúng vị trí nút Talent Unlock trong ảnh mẫu Blue Archive)
             Box(
                 modifier = Modifier
                     .width(96.dp)
@@ -1051,7 +1034,6 @@ private fun BasicInfoTabContent(
             }
         }
 
-        // 3. Hàng chỉ số phụ gọn 5 ô (Cost, CD, Speed, KB, Freq)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1063,7 +1045,6 @@ private fun BasicInfoTabContent(
             CompactSubStatBox("FREQ", StatCalculator.formatSec(computed.attackCycleFrames), Modifier.weight(1f))
         }
 
-        // 4. Thông số đòn đánh & Chi tiết Ability gọn gàng
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1137,7 +1118,6 @@ private fun BasicInfoTabContent(
                 )
             }
 
-            // Hiển thị ngắn gọn thời gian CC sau Treasure/Combo nếu có
             if (ccEffects.isNotEmpty()) {
                 val ccSummary = ccEffects.joinToString(" | ") { cc ->
                     if (cc.isDistanceEffect) {
@@ -1240,7 +1220,6 @@ private fun EffectAndLevelTabContent(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Chỉnh Level & Chapter Cost
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1303,7 +1282,6 @@ private fun EffectAndLevelTabContent(
             }
         }
 
-        // 2. Công tắc bật áp dụng Effect / Ability trực tiếp vào chỉ số
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1438,7 +1416,6 @@ private fun EffectAndLevelTabContent(
             }
         }
 
-        // 3. Bảng Talent / Ultra Talent (nếu unit có)
         if (catForm.talents.isNotEmpty()) {
             Column(
                 modifier = Modifier
@@ -1574,7 +1551,6 @@ private fun OrbAndComboTabContent(
             }
             true
         }
-        // Ưu tiên Combo đang bật -> Combo có mặt Cat hiện tại -> các Combo buff chỉ số phổ biến
         filtered.sortedWith(
             compareByDescending<CatCombo> { it.id in activeComboIds }
                 .thenByDescending { it.units.any { u -> u.catId == catGroup.id } }
@@ -1588,7 +1564,6 @@ private fun OrbAndComboTabContent(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Khu vực TALENT ORB
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1685,7 +1660,6 @@ private fun OrbAndComboTabContent(
             }
         }
 
-        // 2. Khu vực CAT COMBO (bật công tắc là cộng thẳng vào chỉ số)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1717,7 +1691,6 @@ private fun OrbAndComboTabContent(
                 }
             }
 
-            // Ô tìm kiếm Combo
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
