@@ -15,7 +15,7 @@ permissions:
 jobs:
   fetch-wiki-icons:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -26,307 +26,141 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
-        run: python3 -m pip install -q -U requests curl_cffi
-
-      - name: Download Enemy, Trait & Ability icons
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch Enemy, Trait & Ability icons from battlecatsinfo
         run: |
           python3 - << 'EOF'
           import json
           import os
-          import random
           import re
           import subprocess
           import tempfile
-          import threading
-          import time
           import zipfile
-          from concurrent.futures import ThreadPoolExecutor, as_completed
-
-          import requests
-          from curl_cffi import requests as cf_requests
 
           OUT_DIR = "app/src/main/assets/icons"
           os.makedirs(OUT_DIR, exist_ok=True)
           ZIP_PATH = os.path.join(OUT_DIR, "wiki_icons.zip")
 
-          API_URL = "https://battlecats.miraheze.org/w/api.php"
-          GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-          GH_HEADERS = {"Accept": "application/vnd.github+json"}
-          if GH_TOKEN:
-              GH_HEADERS["Authorization"] = f"Bearer {GH_TOKEN}"
-
-          CATEGORIES = [
-              ("enemy", "Category:Enemy icons"),
-              ("trait", "Category:Enemy type icons"),
-              ("ability", "Category:Ability icons"),
-          ]
-
-          _tls = threading.local()
-
-          def get_cf_session():
-              sess = getattr(_tls, "session", None)
-              if sess is None:
-                  sess = cf_requests.Session(impersonate="chrome")
-                  _tls.session = sess
-              return sess
-
-          def cf_get_bytes(url, retries=4):
-              s = get_cf_session()
-              last_err = None
-              for attempt in range(retries):
-                  try:
-                      r = s.get(url, timeout=25)
-                      if r.status_code == 200 and r.content:
-                          return r.content
-                      last_err = RuntimeError(f"HTTP {r.status_code} for {url}")
-                      if r.status_code in (429, 500, 502, 503, 504):
-                          time.sleep(2.5 * (attempt + 1) + random.uniform(0.2, 0.7))
-                      elif r.status_code == 403:
-                          return None
-                      else:
-                          time.sleep(1.0 * (attempt + 1))
-                  except Exception as e:
-                      last_err = e
-                      time.sleep(1.5 * (attempt + 1))
-              print(f"  Warn: {last_err}", flush=True)
-              return None
-
-          def slugify_name(filename):
-              stem, ext = os.path.splitext(filename)
-              ext = ext.lower() or ".png"
-              slug = re.sub(r"[^a-z0-9]+", "_", stem.lower()).strip("_")
-              return f"{slug}{ext}"
-
-          enemy_num_re = re.compile(r"(?:enemy[\s_-]*icon[\s_-]*|edi_)(\d+)", re.IGNORECASE)
-
-          def miraheze_arc_path(kind, wiki_filename):
-              if kind == "enemy":
-                  m = enemy_num_re.search(wiki_filename)
-                  if m:
-                      num = int(m.group(1))
-                      ext = os.path.splitext(wiki_filename)[1].lower() or ".png"
-                      return f"enemy/enemy_{num:03d}{ext}"
-                  return f"enemy/{slugify_name(wiki_filename)}"
-              return f"{kind}/{slugify_name(wiki_filename)}"
-
-          def fetch_miraheze_category(cat_title):
-              s = get_cf_session()
-              files = {}
-              params = {
-                  "action": "query",
-                  "format": "json",
-                  "generator": "categorymembers",
-                  "gcmtitle": cat_title,
-                  "gcmtype": "file",
-                  "gcmlimit": "50",
-                  "prop": "imageinfo",
-                  "iiprop": "url",
-              }
-              while True:
-                  r = s.get(API_URL, params=params, timeout=25)
-                  if r.status_code != 200:
-                      print(f"  Miraheze tra ve HTTP {r.status_code} cho '{cat_title}'", flush=True)
-                      return None
-                  data = r.json()
-                  pages = data.get("query", {}).get("pages", {})
-                  for p in pages.values():
-                      title = p.get("title", "")
-                      ii = p.get("imageinfo")
-                      if title and ii and ii[0].get("url"):
-                          fn = title.split(":", 1)[-1]
-                          files[fn] = ii[0]["url"]
-                  cont = data.get("continue")
-                  if not cont:
-                      break
-                  params.update(cont)
-                  time.sleep(0.2)
-              return files
-
-          def try_miraheze():
-              print("=== Nguon 1: Thu tai truc tiep tu Miraheze (curl_cffi gia lap Chrome) ===", flush=True)
-              probe = get_cf_session().get(f"{API_URL}?action=query&meta=siteinfo&format=json", timeout=20)
-              print(f"Probe Miraheze -> HTTP {probe.status_code} (server={probe.headers.get('server')})", flush=True)
-              if probe.status_code != 200:
-                  return False
-
-              tasks = []
-              for kind, cat_title in CATEGORIES:
-                  items = fetch_miraheze_category(cat_title)
-                  if items is None:
-                      return False
-                  print(f"  {cat_title}: {len(items)} anh", flush=True)
-                  for wiki_fn, url in sorted(items.items()):
-                      tasks.append((kind, wiki_fn, miraheze_arc_path(kind, wiki_fn), url))
-
-              downloaded = {}
-              failed = 0
-
-              def worker(task):
-                  kind, wiki_fn, arc, url = task
-                  data = cf_get_bytes(url)
-                  return kind, wiki_fn, arc, data
-
-              with ThreadPoolExecutor(max_workers=4) as pool:
-                  futs = [pool.submit(worker, t) for t in tasks]
-                  done = 0
-                  for fut in as_completed(futs):
-                      kind, wiki_fn, arc, data = fut.result()
-                      done += 1
-                      if data:
-                          downloaded[arc] = (kind, wiki_fn, data)
-                      else:
-                          failed += 1
-                      if done % 100 == 0 or done == len(tasks):
-                          print(f"  Tien do Miraheze: {done}/{len(tasks)} (loi={failed})", flush=True)
-
-              if not downloaded:
-                  return False
-
-              manifest = {"source": "miraheze", "enemy": [], "trait": [], "ability": []}
-              with zipfile.ZipFile(ZIP_PATH, "w", compression=zipfile.ZIP_STORED) as zf:
-                  for arc in sorted(downloaded):
-                      kind, wiki_fn, data = downloaded[arc]
-                      zf.writestr(arc, data, compress_type=zipfile.ZIP_STORED)
-                      manifest[kind].append({"file": arc, "wiki": wiki_fn})
-                  zf.writestr(
-                      "manifest.json",
-                      json.dumps(manifest, indent=2).encode("utf-8"),
-                      compress_type=zipfile.ZIP_DEFLATED,
-                  )
-
-              print(
-                  f"THANH CONG (Miraheze): {len(downloaded)} anh -> {ZIP_PATH} ({os.path.getsize(ZIP_PATH)/1024:.1f} KB)",
-                  flush=True,
-              )
-              print(
-                  f"  Enemy={len(manifest['enemy'])}, Trait={len(manifest['trait'])}, Ability={len(manifest['ability'])}",
-                  flush=True,
-              )
-              return True
-
-          def normalize_enemy_from_gh(rel_path):
-              base = os.path.basename(rel_path)
+          def normalize_enemy_icon(rel_path):
+              # Chỉ lấy đúng e/<id>/0.png (không nhầm sang i/e/<id>.png hay e/<id>/c.png)
               norm = rel_path.replace("\\", "/")
-              m = re.match(r"^(?:enemy_icon_|edi_)(\d+)\.(png|webp)$", base, re.IGNORECASE)
-              if m:
-                  return f"enemy/enemy_{int(m.group(1)):03d}.{m.group(2).lower()}"
-              m = re.search(r"(?:^|/)e/(\d+)(?:/0)?\.(png|webp)$", norm, re.IGNORECASE)
+              m = re.match(r"^e/(\d+)/0\.(png|webp)$", norm, re.IGNORECASE)
               if m:
                   return f"enemy/enemy_{int(m.group(1)):03d}.{m.group(2).lower()}"
               return None
 
-          def is_cat_img(rel_path):
-              base = os.path.basename(rel_path)
+          def is_unit_or_enemy_dir(rel_path):
               norm = rel_path.replace("\\", "/")
-              if re.match(r"^(?:uni|udi)\d+_[fcsu]", base, re.IGNORECASE):
-                  return True
-              if re.search(r"(?:^|/)u/\d+/", norm, re.IGNORECASE):
-                  return True
-              return False
+              return norm.startswith("u/") or norm.startswith("e/")
 
-          def try_github_battlecatsinfo():
-              print("=== Nguon 2: Quet kho GitHub battlecatsinfo (giong fetch_icons.yml cu) ===", flush=True)
-              r = requests.get("https://api.github.com/users/battlecatsinfo/repos?per_page=100", headers=GH_HEADERS, timeout=30)
-              if r.status_code != 200:
-                  print(f"Khong doc duoc battlecatsinfo: HTTP {r.status_code}", flush=True)
-                  return False
+          with tempfile.TemporaryDirectory() as tmpdir:
+              img_dir = os.path.join(tmpdir, "battlecatsinfo_img")
+              site_dir = os.path.join(tmpdir, "battlecatsinfo_site")
 
-              repos = r.json()
-              print("Cac repo battlecatsinfo:", [repo["full_name"] for repo in repos], flush=True)
+              print("1. Dang clone battlecatsinfo/img...", flush=True)
+              subprocess.run(
+                  ["git", "clone", "--depth", "1", "https://github.com/battlecatsinfo/img.git", img_dir],
+                  check=True,
+              )
 
-              repos_to_clone = []
-              for repo in repos:
-                  full_name = repo["full_name"]
-                  branch = repo.get("default_branch", "main")
-                  tr = requests.get(
-                      f"https://api.github.com/repos/{full_name}/git/trees/{branch}?recursive=1",
-                      headers=GH_HEADERS,
-                      timeout=30,
-                  )
-                  if tr.status_code != 200:
+              print("2. Dang clone battlecatsinfo/battlecatsinfo.github.io (doc bang ma icon)...", flush=True)
+              subprocess.run(
+                  ["git", "clone", "--depth", "1", "https://github.com/battlecatsinfo/battlecatsinfo.github.io.git", site_dir],
+                  check=True,
+              )
+
+              top_dirs = sorted(
+                  d for d in os.listdir(img_dir)
+                  if not d.startswith(".") and os.path.isdir(os.path.join(img_dir, d))
+              )
+              print(f"Cac thu muc goc trong battlecatsinfo/img: {top_dirs}", flush=True)
+
+              enemy_files = {}
+              icon_files = {}
+              other_small = {}
+
+              for root, _, fnames in os.walk(img_dir):
+                  if ".git" in root.split(os.sep):
                       continue
-                  tree = tr.json().get("tree", [])
-                  enemy_hits = 0
-                  other_icons = []
-                  for item in tree:
-                      if item.get("type") != "blob":
+                  for fn in fnames:
+                      if not fn.lower().endswith((".png", ".webp")):
                           continue
-                      p = item.get("path", "")
-                      if not p.lower().endswith((".png", ".webp", ".svg")):
-                          continue
-                      if normalize_enemy_from_gh(p):
-                          enemy_hits += 1
-                      elif not is_cat_img(p):
-                          other_icons.append(p)
-                  print(f"  {full_name} ({branch}): enemy={enemy_hits}, other_img={len(other_icons)}", flush=True)
-                  if other_icons:
-                      print("    Mau anh khac:", other_icons[:25], flush=True)
-                  if enemy_hits >= 50 or len(other_icons) >= 10:
-                      repos_to_clone.append((full_name, branch))
+                      full = os.path.join(root, fn)
+                      rel = os.path.relpath(full, img_dir).replace("\\", "/")
 
-              if not repos_to_clone:
-                  print("Khong tim thay repo chua icon Enemy/Trait/Ability trong battlecatsinfo.", flush=True)
-                  return False
+                      e_arc = normalize_enemy_icon(rel)
+                      if e_arc:
+                          enemy_files[e_arc] = full
+                      elif rel.startswith("i/"):
+                          icon_files[rel] = full
+                      elif not is_unit_or_enemy_dir(rel):
+                          if os.path.getsize(full) <= 50 * 1024:
+                              other_small[rel] = full
 
-              enemy_packed = {}
-              extra_packed = {}
-              with tempfile.TemporaryDirectory() as tmpdir:
-                  for full_name, branch in repos_to_clone:
-                      dest = os.path.join(tmpdir, full_name.replace("/", "_"))
-                      print(f"Dang clone {full_name} ({branch})...", flush=True)
-                      subprocess.run(
-                          ["git", "clone", "--depth", "1", "--branch", branch, f"https://github.com/{full_name}.git", dest],
-                          check=True,
-                      )
-                      for root, _, fnames in os.walk(dest):
-                          if ".git" in root.split(os.sep):
-                              continue
-                          for fn in fnames:
-                              if not fn.lower().endswith((".png", ".webp")):
-                                  continue
-                              full = os.path.join(root, fn)
-                              rel = os.path.relpath(full, dest).replace("\\", "/")
-                              e_arc = normalize_enemy_from_gh(rel)
-                              if e_arc:
-                                  enemy_packed[e_arc] = full
-                              elif not is_cat_img(rel):
-                                  if os.path.getsize(full) <= 40 * 1024:
-                                      extra_packed[f"{full_name.split('/')[-1]}/{rel}"] = full
+              print(
+                  f"Ket qua quet: enemy={len(enemy_files)}, thu muc i/={len(icon_files)}, khac={len(other_small)}",
+                  flush=True,
+              )
 
-              print(f"Tong ket battlecatsinfo: enemy={len(enemy_packed)}, small_extra_icons={len(extra_packed)}", flush=True)
-              print("--- Danh sach small_extra_icons (toi da 150) ---", flush=True)
-              for k in sorted(extra_packed)[:150]:
-                  print(" ", k, flush=True)
+              print("=== DANH SACH TOAN BO FILE TRONG i/ ===", flush=True)
+              for rel in sorted(icon_files):
+                  print(" ", rel, flush=True)
 
-              if not enemy_packed and not extra_packed:
-                  return False
+              if other_small:
+                  print("=== CAC ANH NHO KHAC (NGOAI u/, e/, i/) ===", flush=True)
+                  for rel in sorted(other_small)[:60]:
+                      print(" ", rel, flush=True)
 
+              # Đóng gói NGAY bên trong khối tempfile trước khi thư mục tạm bị xóa
               manifest = {
-                  "source": "battlecatsinfo",
-                  "enemy": sorted(enemy_packed.keys()),
-                  "extra": sorted(extra_packed.keys()),
+                  "source": "battlecatsinfo/img",
+                  "enemy": sorted(enemy_files.keys()),
+                  "icons_i": sorted(icon_files.keys()),
               }
               with zipfile.ZipFile(ZIP_PATH, "w", compression=zipfile.ZIP_STORED) as zf:
-                  for arc, fp in sorted(enemy_packed.items()):
+                  for arc, fp in sorted(enemy_files.items()):
                       zf.write(fp, arcname=arc)
-                  for rel, fp in sorted(extra_packed.items()):
-                      zf.write(fp, arcname=f"extra/{rel}")
+                  for rel, fp in sorted(icon_files.items()):
+                      zf.write(fp, arcname=rel)
                   zf.writestr(
                       "manifest.json",
                       json.dumps(manifest, indent=2).encode("utf-8"),
                       compress_type=zipfile.ZIP_DEFLATED,
                   )
 
-              print(f"DA DONG GOI (battlecatsinfo): {ZIP_PATH} ({os.path.getsize(ZIP_PATH)/1024:.1f} KB)", flush=True)
-              return True
+              print(
+                  f"THANH CONG: Da dong goi {len(enemy_files)} enemy + {len(icon_files)} icon i/ -> {ZIP_PATH} ({os.path.getsize(ZIP_PATH)/1024:.1f} KB)",
+                  flush=True,
+              )
 
-          if not try_miraheze():
-              print("Miraheze khong vao duoc tu IP GitHub -> Chuyen sang Nguon 2 (battlecatsinfo)...", flush=True)
-              if not try_github_battlecatsinfo():
-                  raise SystemExit("Ca 2 nguon deu khong tai duoc.")
+              # Quét nhanh mã nguồn site để lấy bảng ánh xạ ID của i/... sang tên Trait & Ability
+              print("=== THAM CHIEU i/ TRONG battlecatsinfo.github.io ===", flush=True)
+              ref_hits = []
+              for root, _, fnames in os.walk(site_dir):
+                  if ".git" in root.split(os.sep):
+                      continue
+                  for fn in fnames:
+                      if not fn.lower().endswith((".js", ".ts", ".mjs", ".json", ".html", ".css")):
+                          continue
+                      fp = os.path.join(root, fn)
+                      if os.path.getsize(fp) > 512 * 1024:
+                          continue
+                      try:
+                          txt = open(fp, "r", encoding="utf-8", errors="ignore").read()
+                      except Exception:
+                          continue
+                      rel = os.path.relpath(fp, site_dir).replace("\\", "/")
+                      for idx, line in enumerate(txt.splitlines(), 1):
+                          if "/i/" in line or "i/e/" in line or "i/t/" in line:
+                              snippet = line.strip()
+                              if len(snippet) > 160:
+                                  snippet = snippet[:160] + "..."
+                              ref_hits.append(f"  {rel}:{idx}: {snippet}")
+                              if len(ref_hits) >= 80:
+                                  break
+                      if len(ref_hits) >= 80:
+                          break
+              for h in ref_hits:
+                  print(h, flush=True)
           EOF
 
       - name: Commit wiki_icons.zip into repository
@@ -338,7 +172,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "wiki_icons.zip unchanged."
           else
-            git commit -m "Update wiki_icons.zip (Enemy, Trait & Ability icons)"
+            git commit -m "Update wiki_icons.zip (Enemy, Trait & Ability icons from battlecatsinfo)"
             git pull --rebase origin main || true
             git push
           fi
