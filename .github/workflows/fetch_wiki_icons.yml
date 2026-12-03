@@ -1,0 +1,197 @@
+name: Fetch Wiki Icons (Enemy, Trait & Ability)
+
+on:
+  workflow_dispatch:
+    inputs:
+      auto_commit:
+        description: "Tự động commit wiki_icons.zip thẳng vào app/src/main/assets/icons/"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-wiki-icons:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download Enemy, Trait & Ability icons from Miraheze Wiki
+        run: |
+          python3 - << 'EOF'
+          import json
+          import os
+          import re
+          import time
+          import urllib.parse
+          import urllib.request
+          import zipfile
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+
+          API_URL = "https://battlecats.miraheze.org/w/api.php"
+          USER_AGENT = "HinaTBCBookIconFetcher/1.0 (https://github.com/philongkimphat-eng/Hina-TBCBook)"
+
+          CATEGORIES = [
+              ("enemy", "Category:Enemy icons"),
+              ("trait", "Category:Enemy type icons"),
+              ("ability", "Category:Ability icons"),
+          ]
+
+          def http_get_bytes(url, retries=4):
+              last_err = None
+              for attempt in range(retries):
+                  req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                  try:
+                      with urllib.request.urlopen(req, timeout=25) as resp:
+                          return resp.read()
+                  except Exception as e:
+                      last_err = e
+                      wait = 4.0 * (attempt + 1) if "429" in str(e) else 1.2 * (attempt + 1)
+                      time.sleep(wait)
+              raise last_err
+
+          def fetch_category_files(cat_title):
+              files = {}
+              params = {
+                  "action": "query",
+                  "generator": "categorymembers",
+                  "gcmtitle": cat_title,
+                  "gcmtype": "file",
+                  "gcmlimit": "50",
+                  "prop": "imageinfo",
+                  "iiprop": "url|size",
+                  "format": "json",
+              }
+              while True:
+                  qs = urllib.parse.urlencode(params)
+                  raw = http_get_bytes(f"{API_URL}?{qs}")
+                  data = json.loads(raw.decode("utf-8"))
+                  pages = data.get("query", {}).get("pages", {})
+                  for page in pages.values():
+                      title = page.get("title", "")
+                      iinfo = page.get("imageinfo")
+                      if not title or not iinfo:
+                          continue
+                      url = iinfo[0].get("url")
+                      if not url:
+                          continue
+                      filename = title.split(":", 1)[1] if ":" in title else title
+                      files[filename] = url
+
+                  cont = data.get("continue")
+                  if not cont:
+                      break
+                  params.update(cont)
+                  time.sleep(0.15)
+              return files
+
+          def slugify_name(filename):
+              stem, ext = os.path.splitext(filename)
+              ext = ext.lower() or ".png"
+              slug = re.sub(r"[^a-z0-9]+", "_", stem.lower()).strip("_")
+              return f"{slug}{ext}"
+
+          enemy_num_re = re.compile(r"enemy\s*icon\s*(\d+)", re.IGNORECASE)
+
+          def target_arc_path(kind, wiki_filename):
+              if kind == "enemy":
+                  m = enemy_num_re.search(wiki_filename)
+                  if m:
+                      num = int(m.group(1))
+                      ext = os.path.splitext(wiki_filename)[1].lower() or ".png"
+                      return f"enemy/enemy_{num:03d}{ext}"
+                  return f"enemy/{slugify_name(wiki_filename)}"
+              return f"{kind}/{slugify_name(wiki_filename)}"
+
+          all_tasks = []
+          for kind, cat_title in CATEGORIES:
+              print(f"Querying {cat_title}...", flush=True)
+              items = fetch_category_files(cat_title)
+              print(f"  Found {len(items)} files in {cat_title}", flush=True)
+              for wiki_fn, url in sorted(items.items()):
+                  arc = target_arc_path(kind, wiki_fn)
+                  all_tasks.append((kind, wiki_fn, arc, url))
+
+          print(f"Total files to download: {len(all_tasks)}", flush=True)
+
+          downloaded = {}
+          failed = []
+
+          def worker(task):
+              kind, wiki_fn, arc, url = task
+              data = http_get_bytes(url)
+              return kind, wiki_fn, arc, data
+
+          with ThreadPoolExecutor(max_workers=6) as pool:
+              futs = [pool.submit(worker, t) for t in all_tasks]
+              done_cnt = 0
+              for fut in as_completed(futs):
+                  try:
+                      kind, wiki_fn, arc, data = fut.result()
+                      downloaded[arc] = (kind, wiki_fn, data)
+                  except Exception as e:
+                      failed.append(str(e))
+                  done_cnt += 1
+                  if done_cnt % 100 == 0 or done_cnt == len(all_tasks):
+                      print(f"  Progress: {done_cnt}/{len(all_tasks)} (failed={len(failed)})", flush=True)
+
+          if not downloaded:
+              raise SystemExit("Khong tai duoc icon nao tu Miraheze Wiki!")
+
+          os.makedirs("app/src/main/assets/icons", exist_ok=True)
+          zip_path = "app/src/main/assets/icons/wiki_icons.zip"
+
+          manifest = {"enemy": [], "trait": [], "ability": []}
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+              for arc in sorted(downloaded.keys()):
+                  kind, wiki_fn, data = downloaded[arc]
+                  zf.writestr(arc, data, compress_type=zipfile.ZIP_STORED)
+                  manifest[kind].append({"file": arc, "wiki": wiki_fn})
+              zf.writestr(
+                  "manifest.json",
+                  json.dumps(manifest, indent=2).encode("utf-8"),
+                  compress_type=zipfile.ZIP_DEFLATED,
+              )
+
+          size_kb = os.path.getsize(zip_path) / 1024.0
+          print(f"SUCCESS: Wrote {len(downloaded)} icons to {zip_path} ({size_kb:.1f} KB)", flush=True)
+          print(f"  Enemy icons  : {len(manifest['enemy'])}", flush=True)
+          print(f"  Trait icons  : {len(manifest['trait'])}", flush=True)
+          print(f"  Ability icons: {len(manifest['ability'])}", flush=True)
+          print("--- Trait files ---", flush=True)
+          for item in manifest["trait"]:
+              print(" ", item["file"], "<--", item["wiki"], flush=True)
+          print("--- Ability files ---", flush=True)
+          for item in manifest["ability"]:
+              print(" ", item["file"], "<--", item["wiki"], flush=True)
+          EOF
+
+      - name: Commit wiki_icons.zip into repository
+        if: ${{ inputs.auto_commit }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/icons/wiki_icons.zip
+          if git diff --cached --quiet; then
+            echo "wiki_icons.zip unchanged."
+          else
+            git commit -m "Update wiki_icons.zip (Enemy, Trait & Ability icons)"
+            git push
+          fi
+
+      - name: Upload wiki_icons.zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wiki-icons-pack
+          path: app/src/main/assets/icons/wiki_icons.zip
+          retention-days: 7
