@@ -26,8 +26,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install browser-impersonation HTTP clients
-        run: python3 -m pip install -q -U curl_cffi cloudscraper
+      - name: Install HTTP clients
+        run: python3 -m pip install -q -U requests curl_cffi cloudscraper
 
       - name: Download Enemy, Trait & Ability icons from Miraheze Wiki
         run: |
@@ -42,16 +42,24 @@ jobs:
           import zipfile
           from concurrent.futures import ThreadPoolExecutor, as_completed
 
+          import requests
           from curl_cffi import requests as cffi_requests
           import cloudscraper
 
           API_URL = "https://battlecats.miraheze.org/w/api.php"
+          CHROME_UA = (
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+              "AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0.0.0 Safari/537.36"
+          )
           BASE_HEADERS = {
+              "User-Agent": CHROME_UA,
               "Accept": "application/json, text/plain, */*",
               "Accept-Language": "en-US,en;q=0.9",
               "Referer": "https://battlecats.miraheze.org/wiki/Category:Enemy_icons",
           }
           IMG_HEADERS = {
+              "User-Agent": CHROME_UA,
               "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
               "Accept-Language": "en-US,en;q=0.9",
               "Referer": "https://battlecats.miraheze.org/",
@@ -73,6 +81,8 @@ jobs:
               if sess is None or sess_mode != mode:
                   if mode == "cffi":
                       sess = cffi_requests.Session(impersonate="chrome")
+                  elif mode == "requests":
+                      sess = requests.Session()
                   else:
                       sess = cloudscraper.create_scraper(
                           browser={"browser": "chrome", "platform": "windows", "desktop": True}
@@ -84,14 +94,18 @@ jobs:
           def probe_backend():
               global _backend_mode
               test_url = f"{API_URL}?action=query&meta=siteinfo&format=json"
-              for mode in ("cffi", "cloudscraper"):
+              for mode in ("cffi", "requests", "cloudscraper"):
                   _backend_mode = mode
                   _tls.session = None
                   try:
-                      resp = get_session().get(test_url, headers=BASE_HEADERS, timeout=25)
+                      headers = {
+                          k: v for k, v in BASE_HEADERS.items()
+                          if not (mode == "cffi" and k == "User-Agent")
+                      }
+                      resp = get_session().get(test_url, headers=headers, timeout=25)
                       print(
                           f"Probe [{mode}] -> HTTP {resp.status_code} "
-                          f"(server={resp.headers.get('server')}, cf-mitigated={resp.headers.get('cf-mitigated')})",
+                          f"(server={resp.headers.get('server')})",
                           flush=True,
                       )
                       if resp.status_code == 200:
@@ -101,7 +115,11 @@ jobs:
               return False
 
           def http_get_bytes(url, is_image=False, retries=4):
-              headers = IMG_HEADERS if is_image else BASE_HEADERS
+              raw_headers = IMG_HEADERS if is_image else BASE_HEADERS
+              headers = {
+                  k: v for k, v in raw_headers.items()
+                  if not (_backend_mode == "cffi" and k == "User-Agent")
+              }
               last_err = None
               for attempt in range(retries):
                   try:
@@ -152,7 +170,7 @@ jobs:
                   if not cont:
                       break
                   params.update(cont)
-                  time.sleep(0.25)
+                  time.sleep(0.2)
               return files
 
           def slugify_name(filename):
@@ -161,7 +179,7 @@ jobs:
               slug = re.sub(r"[^a-z0-9]+", "_", stem.lower()).strip("_")
               return f"{slug}{ext}"
 
-          enemy_num_re = re.compile(r"enemy\s*icon\s*(\d+)", re.IGNORECASE)
+          enemy_num_re = re.compile(r"enemy[\s_-]*icon[\s_-]*(\d+)", re.IGNORECASE)
 
           def target_arc_path(kind, wiki_filename):
               if kind == "enemy":
@@ -174,9 +192,7 @@ jobs:
               return f"{kind}/{slugify_name(wiki_filename)}"
 
           if not probe_backend():
-              raise SystemExit(
-                  "MIRAHEZE_IP_BLOCKED: Ca curl_cffi va cloudscraper deu bi Cloudflare chan 403 tu IP GitHub Actions."
-              )
+              raise SystemExit("MIRAHEZE_BLOCKED_403: Khong ket noi duoc Miraheze tu GitHub Actions.")
 
           all_tasks = []
           for kind, cat_title in CATEGORIES:
@@ -197,7 +213,7 @@ jobs:
               data = http_get_bytes(url, is_image=True)
               return kind, wiki_fn, arc, data
 
-          with ThreadPoolExecutor(max_workers=4) as pool:
+          with ThreadPoolExecutor(max_workers=6) as pool:
               futs = [pool.submit(worker, t) for t in all_tasks]
               done_cnt = 0
               for fut in as_completed(futs):
