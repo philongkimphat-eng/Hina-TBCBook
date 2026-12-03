@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -178,7 +177,6 @@ private fun buildCatFilterIndex(group: CatGroup): CatFilterIndex {
         traitsBase.addAll(baseBadges.traits)
         abilitiesBase.addAll(baseBadges.abilities)
 
-        // Gộp thêm các immunityMask chuẩn (bit của battlecatsinfo) nếu có
         val imm = form.immunityMask
         if ((imm and (1 shl 0)) != 0) abilitiesBase.add(AbilityIconKey.IMMUNE_WEAKEN)
         if ((imm and (1 shl 1)) != 0) abilitiesBase.add(AbilityIconKey.IMMUNE_FREEZE)
@@ -245,14 +243,15 @@ fun CatArmyListScreen(
     var sortMode by remember { mutableStateOf(CatSortMode.ID_ASC) }
 
     var filterDialogOpen by remember { mutableStateOf(false) }
-    var selectedTraits by remember { mutableStateOf<Set<TraitIconKey>>(emptySet()) }
-    var selectedAbilities by remember { mutableStateOf<Set<AbilityIconKey>>(emptySet()) }
+    var selectedTraits by remember { mutableStateOf(emptySet<TraitIconKey>()) }
+    var selectedAbilities by remember { mutableStateOf(emptySet<AbilityIconKey>()) }
     var includeTalentsInFilter by remember { mutableStateOf(true) }
     var matchAllFilters by remember { mutableStateOf(true) }
 
-    // Lập chỉ mục lọc một lần duy nhất trên nền IO để lọc 700+ mèo trong vài mili-giây
-    val filterIndexMap by produceState>(initialValue = emptyMap(), key1 = catGroups) {
-        value = withContext(Dispatchers.Default) {
+    // Lập chỉ mục lọc một lần duy nhất trên nền Default để lọc 700+ mèo trong vài mili-giây
+    var filterIndexMap by remember { mutableStateOf(emptyMap<Int, CatFilterIndex>()) }
+    LaunchedEffect(catGroups) {
+        filterIndexMap = withContext(Dispatchers.Default) {
             catGroups.associate { g -> g.id to buildCatFilterIndex(g) }
         }
     }
@@ -371,7 +370,6 @@ fun CatArmyListScreen(
                     strokeWidthDp = 2.8.dp
                 )
 
-                // Thanh chọn Rarity (Normal mặc định)
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -387,7 +385,6 @@ fun CatArmyListScreen(
                     }
                 }
 
-                // Nút Tìm kiếm (ID / Tên)
                 val hasSearch = searchQuery.isNotBlank()
                 TbcComicActionButton(
                     label = if (hasSearch) "🔍*" else "🔍",
@@ -400,7 +397,6 @@ fun CatArmyListScreen(
                     modifier = Modifier.size(width = 38.dp, height = 30.dp)
                 )
 
-                // Nút Bộ lọc Trait / Effect / Ability (đặt đúng vị trí nút Lv. trong ảnh mẫu)
                 TbcComicActionButton(
                     label = if (activeFilterCount > 0) "Lọc ($activeFilterCount)" else "Trait / Effect",
                     onClick = { filterDialogOpen = true },
@@ -411,7 +407,6 @@ fun CatArmyListScreen(
                     modifier = Modifier.height(30.dp).widthIn(min = 104.dp)
                 )
 
-                // Nút Sắp xếp
                 TbcComicActionButton(
                     label = sortMode.label,
                     onClick = {
@@ -618,7 +613,7 @@ fun CatArmyListScreen(
         }
     }
 
-    // Hộp thoại chọn bộ lọc Trait Target / Effect / Ability (mở từ nút ở vị trí Lv.)
+    // Hộp thoại chọn bộ lọc Trait Target / Effect / Ability
     if (filterDialogOpen) {
         CatFilterModalDialog(
             selectedTraits = selectedTraits,
@@ -729,9 +724,10 @@ private fun CatArmyGridCard(
     val form = group.forms.getOrNull(displayFormIndex) ?: group.forms.firstOrNull() ?: return
     val rarityColor = TbcPalette.rarityColor(group.rarity)
 
-    // Nạp icon bất đồng bộ trên IO để cuộn danh sách không bao giờ bị khựng
-    val iconBitmap by produceState<ImageBitmap?>(initialValue = null, group.id, displayFormIndex, iconLoader) {
-        value = withContext(Dispatchers.IO) {
+    val noBitmap: ImageBitmap? = null
+    var iconBitmap by remember(group.id, displayFormIndex, iconLoader) { mutableStateOf(noBitmap) }
+    LaunchedEffect(group.id, displayFormIndex, iconLoader) {
+        iconBitmap = withContext(Dispatchers.IO) {
             iconLoader?.getCatIcon(group.id, displayFormIndex)
         }
     }
@@ -754,7 +750,6 @@ private fun CatArmyGridCard(
             }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
-        // Bóng cứng lệch comic
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -770,7 +765,6 @@ private fun CatArmyGridCard(
                 .background(TbcPalette.CreamTop)
                 .border(2.2.dp, TbcPalette.Ink, shape)
         ) {
-            // Khung ảnh Icon Unit
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -801,7 +795,6 @@ private fun CatArmyGridCard(
                     )
                 }
 
-                // Mã ID góc trên-trái
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -818,7 +811,6 @@ private fun CatArmyGridCard(
                     )
                 }
 
-                // Dấu chấm độ hiếm & số form góc trên-phải
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -837,7 +829,6 @@ private fun CatArmyGridCard(
                 }
             }
 
-            // Dải tên Unit đậm dễ đọc ở đáy thẻ
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -891,7 +882,6 @@ private fun CatFilterModalDialog(
                 .background(TbcPalette.WoodDark)
                 .border(3.dp, TbcPalette.Ink, RoundedCornerShape(16.dp))
         ) {
-            // Tiêu đề hộp lọc
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -926,7 +916,6 @@ private fun CatFilterModalDialog(
                 }
             }
 
-            // Nội dung cuộn chọn Trait / Kiểu đánh / Effect / Ability
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1001,7 +990,6 @@ private fun CatFilterModalDialog(
                 }
             }
 
-            // Thanh nút đáy hộp lọc
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
