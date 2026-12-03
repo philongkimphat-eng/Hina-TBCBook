@@ -113,7 +113,8 @@ fun MainLobbyScreen(
     lobbyMedia: LobbyMediaManager,
     hasFullAnimPacks: Boolean,
     visitTrigger: Int,
-    onOpenDownloads: () -> Unit
+    onOpenDownloads: () -> Unit,
+    onOpenCatArmy: () -> Unit = {}
 ) {
     var refreshNonce by remember { mutableIntStateOf(0) }
     val sessionKey = visitTrigger * 1000 + refreshNonce
@@ -309,7 +310,7 @@ fun MainLobbyScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                        onClick = { triggerDeadButton("CAT ARMY") }
+                        onClick = onOpenCatArmy
                     )
                     ComicBottomDockButton(
                         title = "ENEMY",
@@ -1382,7 +1383,6 @@ private fun DrawScope.drawComicGlyph(kind: LobbyIconKind, color: Color) {
             drawLine(color, Offset(w * 0.88f, h * 0.62f), Offset(w * 0.62f, h * 0.88f), thick, StrokeCap.Round)
         }
         LobbyIconKind.CAT_ARMY -> {
-            // Dự phòng khi chưa chép ảnh cat.png vào assets/lobby/icons/ (full trắng + viền ngoài, không mắt mũi)
             val cat = Path().apply {
                 moveTo(w * 0.14f, h * 0.46f)
                 lineTo(w * 0.20f, h * 0.12f)
@@ -1398,7 +1398,6 @@ private fun DrawScope.drawComicGlyph(kind: LobbyIconKind, color: Color) {
             drawPath(cat, color = color, style = stroke)
         }
         LobbyIconKind.ENEMY -> {
-            // Dự phòng khi chưa chép ảnh dog.png vào assets/lobby/icons/ (full trắng + viền ngoài)
             val dog = Path().apply {
                 moveTo(w * 0.16f, h * 0.30f)
                 lineTo(w * 0.32f, h * 0.14f)
