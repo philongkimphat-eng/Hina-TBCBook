@@ -21,6 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -39,6 +42,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hina.tbcbook.core.assets.AbilityIconKey
+import com.hina.tbcbook.core.assets.TraitIconKey
+import com.hina.tbcbook.core.assets.WikiIconLoader
 
 object TbcPalette {
     val Ink = Color(0xFF1A0F07)
@@ -154,6 +160,190 @@ fun TbcOutlinedText(
     }
 }
 
+/**
+ * Hiển thị Icon Trait: ưu tiên ảnh PNG chuẩn từ WikiIconLoader;
+ * nếu chưa có ảnh thì tự vẽ huy hiệu vuông đúng màu chuẩn The Battle Cats.
+ */
+@Composable
+fun TbcTraitIconBadge(
+    trait: TraitIconKey,
+    wikiIconLoader: WikiIconLoader?,
+    size: Dp = 24.dp,
+    modifier: Modifier = Modifier
+) {
+    val bmp = remember(trait, wikiIconLoader) { wikiIconLoader?.getTraitIcon(trait) }
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = trait.label,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size)
+        )
+        return
+    }
+
+    val (code, bgTop, bgBot, textCol) = when (trait) {
+        TraitIconKey.RED -> Quad("Red", Color(0xFFFF5252), Color(0xFFD50000), Color.White)
+        TraitIconKey.FLOATING -> Quad("Flt", Color(0xFF81C784), Color(0xFF2E7D32), Color.White)
+        TraitIconKey.BLACK -> Quad("Blk", Color(0xFF455A64), Color(0xFF1C2428), Color.White)
+        TraitIconKey.METAL -> Quad("Mtl", Color(0xFFCFD8DC), Color(0xFF607D8B), Color.White)
+        TraitIconKey.ANGEL -> Quad("Ang", Color(0xFFFFEE58), Color(0xFFF9A825), Color.White)
+        TraitIconKey.ALIEN -> Quad("Aln", Color(0xFF4DD0E1), Color(0xFF00838F), Color.White)
+        TraitIconKey.ZOMBIE -> Quad("Z", Color(0xFFBA68C8), Color(0xFF6A1B9A), Color.White)
+        TraitIconKey.RELIC -> Quad("Re", Color(0xFF9CCC65), Color(0xFF558B2F), Color.White)
+        TraitIconKey.AKU -> Quad("Aku", Color(0xFF42A5F5), Color(0xFF1565C0), Color.White)
+        TraitIconKey.TRAITLESS -> Quad("None", Color(0xFFB0BEC5), Color(0xFF78909C), Color.White)
+        TraitIconKey.BEHEMOTH -> Quad("Bhm", Color(0xFFFFE57F), Color(0xFFC79100), TbcPalette.Ink)
+        TraitIconKey.COLOSSUS -> Quad("Col", Color(0xFFFFE57F), Color(0xFFC79100), TbcPalette.Ink)
+        TraitIconKey.SAGE -> Quad("Sag", Color(0xFFFFE57F), Color(0xFFC79100), TbcPalette.Ink)
+        TraitIconKey.WITCH -> Quad("Wtc", Color(0xFFFFE57F), Color(0xFFC79100), TbcPalette.Ink)
+        TraitIconKey.EVA_ANGEL -> Quad("EVA", Color(0xFFFFE57F), Color(0xFFC79100), TbcPalette.Ink)
+        TraitIconKey.SUPERVILLAIN -> Quad("SV", Color(0xFFFFE57F), Color(0xFFC79100), TbcPalette.Ink)
+    }
+
+    val shape = RoundedCornerShape(5.dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(bgTop, bgBot)))
+            .border(1.8.dp, TbcPalette.Ink, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = code,
+            color = textCol,
+            fontSize = (size.value * (if (code.length >= 4) 0.30f else 0.36f)).sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+/**
+ * Hiển thị Icon Effect / Ability: ưu tiên ảnh PNG chuẩn từ WikiIconLoader;
+ * nếu chưa có ảnh thì tự vẽ ô vuông vàng viền đen kiểu icon Ability của game.
+ */
+@Composable
+fun TbcAbilityIconBadge(
+    ability: AbilityIconKey,
+    wikiIconLoader: WikiIconLoader?,
+    size: Dp = 22.dp,
+    modifier: Modifier = Modifier
+) {
+    val bmp = remember(ability, wikiIconLoader) { wikiIconLoader?.getAbilityIcon(ability) }
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = ability.label,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size)
+        )
+        return
+    }
+
+    val code = when (ability) {
+        AbilityIconKey.SINGLE_TARGET -> "1T"
+        AbilityIconKey.AREA_ATTACK -> "Area"
+        AbilityIconKey.LONG_DISTANCE -> "LD"
+        AbilityIconKey.OMNI_STRIKE -> "Omn"
+        AbilityIconKey.MULTI_HIT -> "MH"
+        AbilityIconKey.ATTACKS_ONLY -> "Tgt"
+        AbilityIconKey.STRONG_AGAINST -> "Str"
+        AbilityIconKey.MASSIVE_DAMAGE -> "Mas"
+        AbilityIconKey.INSANE_DAMAGE -> "Ins"
+        AbilityIconKey.RESISTANT -> "Res"
+        AbilityIconKey.INSANELY_TOUGH -> "Tgh"
+        AbilityIconKey.BASE_DESTROYER -> "Base"
+        AbilityIconKey.METAL_TRAIT_ABILITY -> "Mtl"
+        AbilityIconKey.KNOCKBACK -> "KB"
+        AbilityIconKey.FREEZE -> "Frz"
+        AbilityIconKey.SLOW -> "Slw"
+        AbilityIconKey.WEAKEN -> "Wkn"
+        AbilityIconKey.CURSE -> "Crs"
+        AbilityIconKey.WARP -> "Wrp"
+        AbilityIconKey.TOXIC -> "Tox"
+        AbilityIconKey.CRITICAL -> "Crit"
+        AbilityIconKey.SAVAGE_BLOW -> "SB"
+        AbilityIconKey.STRENGTHEN -> "ATK↑"
+        AbilityIconKey.SURVIVE -> "1HP"
+        AbilityIconKey.DODGE -> "Ddg"
+        AbilityIconKey.EXTRA_MONEY -> "2x$"
+        AbilityIconKey.ZOMBIE_KILLER -> "ZK"
+        AbilityIconKey.SOULSTRIKE -> "SlS"
+        AbilityIconKey.BARRIER -> "Bar"
+        AbilityIconKey.BARRIER_BREAKER -> "BB"
+        AbilityIconKey.AKU_SHIELD -> "Shd"
+        AbilityIconKey.SHIELD_PIERCE -> "SP"
+        AbilityIconKey.WAVE -> "Wv"
+        AbilityIconKey.MINI_WAVE -> "mWv"
+        AbilityIconKey.WAVE_BLOCKER -> "WBl"
+        AbilityIconKey.SURGE -> "Srg"
+        AbilityIconKey.MINI_SURGE -> "mSg"
+        AbilityIconKey.COUNTER_SURGE -> "CSg"
+        AbilityIconKey.DEATH_SURGE -> "DSg"
+        AbilityIconKey.EXPLOSION -> "Exp"
+        AbilityIconKey.CONJURE -> "Cnj"
+        AbilityIconKey.BURROW -> "Bur"
+        AbilityIconKey.REVIVE -> "Rev"
+        AbilityIconKey.KAMIKAZE -> "Kmk"
+        AbilityIconKey.BEHEMOTH_SLAYER -> "BhS"
+        AbilityIconKey.COLOSSUS_SLAYER -> "CoS"
+        AbilityIconKey.SAGE_SLAYER -> "SgS"
+        AbilityIconKey.WITCH_KILLER -> "WtK"
+        AbilityIconKey.EVA_ANGEL_KILLER -> "EvK"
+        AbilityIconKey.SUPERVILLAIN_SLAYER -> "SvS"
+        AbilityIconKey.IMMUNE_KNOCKBACK -> "×KB"
+        AbilityIconKey.IMMUNE_FREEZE -> "×Frz"
+        AbilityIconKey.IMMUNE_SLOW -> "×Slw"
+        AbilityIconKey.IMMUNE_WEAKEN -> "×Wk"
+        AbilityIconKey.IMMUNE_CURSE -> "×Crs"
+        AbilityIconKey.IMMUNE_WARP -> "×Wrp"
+        AbilityIconKey.IMMUNE_TOXIC -> "×Tox"
+        AbilityIconKey.IMMUNE_WAVE -> "×Wv"
+        AbilityIconKey.IMMUNE_SURGE -> "×Srg"
+        AbilityIconKey.IMMUNE_EXPLOSION -> "×Exp"
+        AbilityIconKey.IMMUNE_BOSS_WAVE -> "×BW"
+        AbilityIconKey.RESIST_KNOCKBACK -> "rKB"
+        AbilityIconKey.RESIST_FREEZE -> "rFrz"
+        AbilityIconKey.RESIST_SLOW -> "rSlw"
+        AbilityIconKey.RESIST_WEAKEN -> "rWk"
+        AbilityIconKey.RESIST_CURSE -> "rCrs"
+        AbilityIconKey.RESIST_WAVE -> "rWv"
+        AbilityIconKey.RESIST_SURGE -> "rSrg"
+        AbilityIconKey.RESIST_TOXIC -> "rTox"
+        AbilityIconKey.ATTACK_UP -> "ATK+"
+        AbilityIconKey.DEFENSE_UP -> "HP+"
+        AbilityIconKey.MOVE_SPEED_UP -> "SPD+"
+        AbilityIconKey.COST_DOWN -> "$-"
+        AbilityIconKey.RECHARGE_DOWN -> "CD-"
+    }
+
+    val shape = RoundedCornerShape(4.dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFFFFF59D), Color(0xFFD4AF37), Color(0xFF9E7B10)))
+            )
+            .border(1.6.dp, TbcPalette.Ink, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = code,
+            color = TbcPalette.Ink,
+            fontSize = (size.value * (if (code.length >= 4) 0.27f else 0.34f)).sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
 @Composable
 fun TbcCurrencySlotCompact(
     iconBitmap: ImageBitmap?,
@@ -164,7 +354,7 @@ fun TbcCurrencySlotCompact(
 
     Box(
         modifier = modifier
-            .width(92.dp)
+            .width(88.dp)
             .height(30.dp),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -217,6 +407,9 @@ fun TbcCurrencySlotCompact(
     }
 }
 
+/**
+ * Nút phong cách Comic Battle Cats: tự co vừa nội dung (không tự kéo giãn chiếm chỗ trong Row).
+ */
 @Composable
 fun TbcComicActionButton(
     label: String,
@@ -227,6 +420,7 @@ fun TbcComicActionButton(
     textColor: Color = Color.White,
     fontSize: TextUnit = 12.sp,
     cornerRadius: Dp = 10.dp,
+    horizontalPadding: Dp = 10.dp,
     enabled: Boolean = true
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -237,7 +431,7 @@ fun TbcComicActionButton(
         label = "tbcBtnScale"
     )
     val shift by animateDpAsState(
-        targetValue = if (pressed && enabled) 2.dp else 0.dp,
+        targetValue = if (pressed && enabled) 1.8.dp else 0.dp,
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
         label = "tbcBtnShift"
     )
@@ -250,37 +444,34 @@ fun TbcComicActionButton(
                 scaleY = scale
                 alpha = if (enabled) 1f else 0.5f
             }
+            .drawBehind {
+                val r = cornerRadius.toPx()
+                drawRoundRect(
+                    color = TbcPalette.Ink,
+                    topLeft = Offset(1.5.dp.toPx(), 2.2.dp.toPx()),
+                    size = size,
+                    cornerRadius = CornerRadius(r, r)
+                )
+            }
+            .offset(x = shift, y = shift)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(topColor, botColor)))
+            .border(2.2.dp, TbcPalette.Ink, shape)
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick
-            ),
-        propagateMinConstraints = true
-    ) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .offset(x = 1.5.dp, y = 2.5.dp)
-                .clip(shape)
-                .background(TbcPalette.Ink)
-        )
-        Box(
-            modifier = Modifier
-                .offset(x = shift, y = shift)
-                .clip(shape)
-                .background(Brush.verticalGradient(listOf(topColor, botColor)))
-                .border(2.2.dp, TbcPalette.Ink, shape)
-                .padding(horizontal = 10.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            TbcOutlinedText(
-                text = label,
-                fontSize = fontSize,
-                fillColor = textColor,
-                strokeWidthDp = 2.6.dp
             )
-        }
+            .padding(horizontal = horizontalPadding, vertical = 3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        TbcOutlinedText(
+            text = label,
+            fontSize = fontSize,
+            fillColor = textColor,
+            strokeWidthDp = 2.6.dp
+        )
     }
 }
 
@@ -316,7 +507,8 @@ fun TbcTopSubScreenBar(
                 botColor = TbcPalette.GoldBot,
                 fontSize = 13.sp,
                 cornerRadius = 18.dp,
-                modifier = Modifier.size(width = 40.dp, height = 30.dp)
+                horizontalPadding = 8.dp,
+                modifier = Modifier.size(width = 38.dp, height = 30.dp)
             )
             TbcOutlinedText(
                 text = title,
@@ -357,6 +549,7 @@ fun TbcTopSubScreenBar(
                 textColor = TbcPalette.GoldTop,
                 fontSize = 11.sp,
                 cornerRadius = 10.dp,
+                horizontalPadding = 10.dp,
                 modifier = Modifier.height(30.dp)
             )
         }
