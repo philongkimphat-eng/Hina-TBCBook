@@ -51,10 +51,12 @@ import com.hina.tbcbook.core.assets.TraitIconKey
 import com.hina.tbcbook.core.assets.WikiIconLoader
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.StatCalculator
+import com.hina.tbcbook.ui.common.TbcAbilityIconBadge
 import com.hina.tbcbook.ui.common.TbcComicActionButton
 import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
 import com.hina.tbcbook.ui.common.TbcTopSubScreenBar
+import com.hina.tbcbook.ui.common.TbcTraitIconBadge
 import com.hina.tbcbook.ui.common.tbcSlantedShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -248,7 +250,6 @@ fun CatArmyListScreen(
     var includeTalentsInFilter by remember { mutableStateOf(true) }
     var matchAllFilters by remember { mutableStateOf(true) }
 
-    // Lập chỉ mục lọc một lần duy nhất trên nền Default để lọc 700+ mèo trong vài mili-giây
     var filterIndexMap by remember { mutableStateOf(emptyMap<Int, CatFilterIndex>()) }
     LaunchedEffect(catGroups) {
         filterIndexMap = withContext(Dispatchers.Default) {
@@ -333,7 +334,6 @@ fun CatArmyListScreen(
                 )
             )
     ) {
-        // 1. Thanh điều hướng trên cùng
         TbcTopSubScreenBar(
             title = "CAT ARMY",
             subtitle = "${filteredCats.size} Units",
@@ -342,7 +342,6 @@ fun CatArmyListScreen(
             onHome = onHome
         )
 
-        // 2. Khung danh sách chính phong cách Blue Archive × Battle Cats
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -351,7 +350,7 @@ fun CatArmyListScreen(
                 .background(TbcPalette.WoodDark)
                 .border(3.dp, TbcPalette.Ink, RoundedCornerShape(14.dp))
         ) {
-            // A. Thanh tiêu đề + Tab Rarity + Nút Tìm kiếm + Nút Lọc (vị trí nút Lv.) + Nút Sắp xếp
+            // A. Thanh công cụ: Cat List | Các tab Rarity | Tìm kiếm | Bộ lọc Trait/Effect | Sắp xếp
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -361,15 +360,16 @@ fun CatArmyListScreen(
                     .border(width = 1.5.dp, color = TbcPalette.Ink)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 TbcOutlinedText(
                     text = "Cat List",
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fillColor = TbcPalette.GoldTop,
-                    strokeWidthDp = 2.8.dp
+                    strokeWidthDp = 2.6.dp
                 )
 
+                // Thanh chọn Rarity đầy đủ (Normal mặc định)
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -385,28 +385,33 @@ fun CatArmyListScreen(
                     }
                 }
 
+                // Nút Tìm kiếm theo ID / Tên
                 val hasSearch = searchQuery.isNotBlank()
                 TbcComicActionButton(
-                    label = if (hasSearch) "🔍*" else "🔍",
+                    label = if (hasSearch) "Tìm*" else "🔍",
                     onClick = { searchVisible = !searchVisible },
                     topColor = if (searchVisible || hasSearch) TbcPalette.GoldTop else TbcPalette.CreamTop,
                     botColor = if (searchVisible || hasSearch) TbcPalette.GoldBot else TbcPalette.CreamBot,
                     textColor = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 11.5.sp,
                     cornerRadius = 8.dp,
-                    modifier = Modifier.size(width = 38.dp, height = 30.dp)
+                    horizontalPadding = 8.dp,
+                    modifier = Modifier.height(30.dp)
                 )
 
+                // Nút Bộ lọc Trait / Effect / Ability (đặt ở vị trí nút Lv.)
                 TbcComicActionButton(
-                    label = if (activeFilterCount > 0) "Lọc ($activeFilterCount)" else "Trait / Effect",
+                    label = if (activeFilterCount > 0) "Lọc ($activeFilterCount)" else "Lọc Trait/Eff",
                     onClick = { filterDialogOpen = true },
                     topColor = if (activeFilterCount > 0) TbcPalette.OrangeHot else TbcPalette.GoldTop,
                     botColor = if (activeFilterCount > 0) Color(0xFFB71C1C) else TbcPalette.GoldBot,
                     fontSize = 11.sp,
                     cornerRadius = 8.dp,
-                    modifier = Modifier.height(30.dp).widthIn(min = 104.dp)
+                    horizontalPadding = 10.dp,
+                    modifier = Modifier.height(30.dp)
                 )
 
+                // Nút Sắp xếp
                 TbcComicActionButton(
                     label = sortMode.label,
                     onClick = {
@@ -421,11 +426,12 @@ fun CatArmyListScreen(
                     textColor = TbcPalette.GoldTop,
                     fontSize = 10.5.sp,
                     cornerRadius = 8.dp,
-                    modifier = Modifier.size(width = 52.dp, height = 30.dp)
+                    horizontalPadding = 8.dp,
+                    modifier = Modifier.height(30.dp)
                 )
             }
 
-            // B. Ô nhập tìm kiếm (mở trượt mượt khi bấm nút kính lúp)
+            // B. Ô nhập tìm kiếm (mở trượt mượt khi bấm 🔍)
             AnimatedVisibility(
                 visible = searchVisible || searchQuery.isNotBlank(),
                 enter = expandVertically() + fadeIn(),
@@ -442,7 +448,7 @@ fun CatArmyListScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(34.dp)
+                            .height(32.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(TbcPalette.CreamTop)
                             .border(2.dp, TbcPalette.Ink, RoundedCornerShape(8.dp))
@@ -451,7 +457,7 @@ fun CatArmyListScreen(
                     ) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Nhập ID (vd: 0, 45, 359) hoặc tên Cat...",
+                                text = "Nhập ID (vd: 0, 45, 519) hoặc tên Cat...",
                                 color = Color(0x884E2C16),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -478,7 +484,7 @@ fun CatArmyListScreen(
                             topColor = TbcPalette.RedTop,
                             botColor = TbcPalette.RedBot,
                             fontSize = 11.sp,
-                            modifier = Modifier.size(width = 54.dp, height = 32.dp)
+                            modifier = Modifier.height(30.dp)
                         )
                     }
 
@@ -489,13 +495,13 @@ fun CatArmyListScreen(
                             topColor = TbcPalette.GoldTop,
                             botColor = TbcPalette.GoldBot,
                             fontSize = 11.sp,
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.height(30.dp)
                         )
                     }
                 }
             }
 
-            // C. Dải chip nhỏ hiện các bộ lọc đang bật (nếu có) để xem nhanh & gỡ nhanh
+            // C. Dải chip nhỏ hiện các bộ lọc đang bật kèm icon
             if (activeFilterCount > 0) {
                 Row(
                     modifier = Modifier
@@ -507,21 +513,40 @@ fun CatArmyListScreen(
                 ) {
                     LazyRow(
                         modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         items(selectedTraits.toList()) { tr ->
-                            ActiveFilterChip(
-                                label = tr.label,
-                                color = TbcPalette.GoldMid,
-                                onRemove = { selectedTraits = selectedTraits - tr }
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0x33FFB703))
+                                    .border(1.2.dp, TbcPalette.GoldMid, RoundedCornerShape(8.dp))
+                                    .clickable { selectedTraits = selectedTraits - tr }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                TbcTraitIconBadge(trait = tr, wikiIconLoader = wikiIconLoader, size = 16.dp)
+                                Text(tr.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("×", color = TbcPalette.GoldTop, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            }
                         }
                         items(selectedAbilities.toList()) { ab ->
-                            ActiveFilterChip(
-                                label = ab.label,
-                                color = Color(0xFF4FC3F7),
-                                onRemove = { selectedAbilities = selectedAbilities - ab }
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0x334FC3F7))
+                                    .border(1.2.dp, Color(0xFF4FC3F7), RoundedCornerShape(8.dp))
+                                    .clickable { selectedAbilities = selectedAbilities - ab }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                TbcAbilityIconBadge(ability = ab, wikiIconLoader = wikiIconLoader, size = 16.dp)
+                                Text(ab.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("×", color = Color(0xFF81D4FA), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            }
                         }
                     }
                     Text(
@@ -539,14 +564,14 @@ fun CatArmyListScreen(
                 }
             }
 
-            // D. Lưới hiển thị các thẻ Cat (Icon + Tên)
+            // D. Lưới hiển thị trực tiếp Icon + Tên bên dưới (không khung viền thừa)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(listOf(Color(0xFFFDF3D2), Color(0xFFEDD69D)))
                     )
-                    .padding(8.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 if (filteredCats.isEmpty()) {
                     Column(
@@ -585,9 +610,9 @@ fun CatArmyListScreen(
                     }
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 116.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        columns = GridCells.Adaptive(minSize = 104.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(filteredCats, key = { it.id }) { group ->
@@ -600,7 +625,7 @@ fun CatArmyListScreen(
                                     if (idx >= 0) idx else 0
                                 } else 0
                             }
-                            CatArmyGridCard(
+                            CatArmyDirectIconItem(
                                 group = group,
                                 displayFormIndex = displayFormIdx,
                                 iconLoader = iconLoader,
@@ -613,7 +638,6 @@ fun CatArmyListScreen(
         }
     }
 
-    // Hộp thoại chọn bộ lọc Trait Target / Effect / Ability
     if (filterDialogOpen) {
         CatFilterModalDialog(
             selectedTraits = selectedTraits,
@@ -667,11 +691,11 @@ private fun RarityRibbonTab(
             )
             .border(
                 width = if (selected) 2.2.dp else 1.4.dp,
-                color = if (selected) TbcPalette.Ink else accent.copy(alpha = 0.65f),
+                color = if (selected) TbcPalette.Ink else accent.copy(alpha = 0.72f),
                 shape = shape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center
     ) {
         if (selected) {
@@ -693,36 +717,18 @@ private fun RarityRibbonTab(
     }
 }
 
+/**
+ * Ô chọn mèo tối giản: hiển thị trực tiếp ảnh icon chuẩn tỉ lệ 110:85 (không khung viền dư thừa)
+ * và tên unit gọn gàng ở ngay bên dưới.
+ */
 @Composable
-private fun ActiveFilterChip(
-    label: String,
-    color: Color,
-    onRemove: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(color.copy(alpha = 0.22f))
-            .border(1.2.dp, color, RoundedCornerShape(10.dp))
-            .clickable(onClick = onRemove)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(text = label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        Text(text = "×", color = color, fontSize = 11.sp, fontWeight = FontWeight.Black)
-    }
-}
-
-@Composable
-private fun CatArmyGridCard(
+private fun CatArmyDirectIconItem(
     group: CatGroup,
     displayFormIndex: Int,
     iconLoader: IconPackLoader?,
     onClick: () -> Unit
 ) {
     val form = group.forms.getOrNull(displayFormIndex) ?: group.forms.firstOrNull() ?: return
-    val rarityColor = TbcPalette.rarityColor(group.rarity)
 
     val noBitmap: ImageBitmap? = null
     var iconBitmap by remember(group.id, displayFormIndex, iconLoader) { mutableStateOf(noBitmap) }
@@ -735,122 +741,61 @@ private fun CatArmyGridCard(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
+        targetValue = if (pressed) 0.91f else 1f,
         animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
-        label = "catCardScale"
+        label = "catDirectIconScale"
     )
-    val shape = RoundedCornerShape(10.dp)
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .offset(x = 2.dp, y = 3.dp)
-                .clip(shape)
-                .background(Color(0x881A0F07))
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(TbcPalette.CreamTop)
-                .border(2.2.dp, TbcPalette.Ink, shape)
-        ) {
+        val bmp = iconBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = form.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(110f / 85f)
+            )
+        } else {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(74.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF472C19), Color(0xFF28160B))
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                val bmp = iconBitmap
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = form.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
-                } else {
-                    Text(
-                        text = "#${group.id}",
-                        color = TbcPalette.GoldTop,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(3.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xCC1A0F07))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "#%03d", group.id),
-                        color = TbcPalette.GoldTop,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(3.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(rarityColor)
-                        .border(1.2.dp, TbcPalette.Ink, RoundedCornerShape(5.dp))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "${group.forms.size}F",
-                        color = TbcPalette.Ink,
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .background(
-                        Brush.verticalGradient(listOf(TbcPalette.CreamTop, TbcPalette.CreamMid))
-                    )
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                    .aspectRatio(110f / 85f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(TbcPalette.WoodMid.copy(alpha = 0.35f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = form.name,
-                    color = TbcPalette.Ink,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
+                    text = String.format(Locale.US, "#%03d", group.id),
+                    color = TbcPalette.WoodDark,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Black
                 )
             }
         }
+
+        Text(
+            text = form.name,
+            color = TbcPalette.Ink,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            lineHeight = 13.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -886,31 +831,33 @@ private fun CatFilterModalDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(TbcPalette.WoodLight, TbcPalette.WoodMid)))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TbcOutlinedText(
                     text = "BỘ LỌC TRAIT • EFFECT • ABILITY",
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fillColor = TbcPalette.GoldTop,
-                    strokeWidthDp = 3.dp
+                    strokeWidthDp = 2.8.dp
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TbcComicActionButton(
-                        label = if (includeTalents) "Gồm Talent: BẬT" else "Gồm Talent: TẮT",
+                        label = if (includeTalents) "Talent: BẬT" else "Talent: TẮT",
                         onClick = onToggleIncludeTalents,
                         topColor = if (includeTalents) TbcPalette.GreenTop else Color(0xFFB0BEC5),
                         botColor = if (includeTalents) TbcPalette.GreenBot else Color(0xFF546E7A),
                         fontSize = 10.sp,
+                        horizontalPadding = 8.dp,
                         modifier = Modifier.height(28.dp)
                     )
                     TbcComicActionButton(
-                        label = if (matchAll) "Chế độ: Khớp TẤT CẢ" else "Chế độ: Khớp BẤT KỲ",
+                        label = if (matchAll) "Khớp TẤT CẢ" else "Khớp BẤT KỲ",
                         onClick = onToggleMatchAll,
                         topColor = TbcPalette.BlueTop,
                         botColor = TbcPalette.BlueBot,
                         fontSize = 10.sp,
+                        horizontalPadding = 8.dp,
                         modifier = Modifier.height(28.dp)
                     )
                 }
@@ -931,12 +878,17 @@ private fun CatFilterModalDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FILTERABLE_TRAITS.forEach { trait ->
-                        val icon = remember(trait, wikiIconLoader) { wikiIconLoader?.getTraitIcon(trait) }
                         FilterOptionButton(
                             label = trait.label,
-                            icon = icon,
                             selected = trait in selectedTraits,
-                            onClick = { onToggleTrait(trait) }
+                            onClick = { onToggleTrait(trait) },
+                            iconContent = {
+                                TbcTraitIconBadge(
+                                    trait = trait,
+                                    wikiIconLoader = wikiIconLoader,
+                                    size = 20.dp
+                                )
+                            }
                         )
                     }
                 }
@@ -947,12 +899,17 @@ private fun CatFilterModalDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FILTERABLE_ATTACK_TYPES.forEach { ab ->
-                        val icon = remember(ab, wikiIconLoader) { wikiIconLoader?.getAbilityIcon(ab) }
                         FilterOptionButton(
                             label = ab.label,
-                            icon = icon,
                             selected = ab in selectedAbilities,
-                            onClick = { onToggleAbility(ab) }
+                            onClick = { onToggleAbility(ab) },
+                            iconContent = {
+                                TbcAbilityIconBadge(
+                                    ability = ab,
+                                    wikiIconLoader = wikiIconLoader,
+                                    size = 20.dp
+                                )
+                            }
                         )
                     }
                 }
@@ -963,12 +920,17 @@ private fun CatFilterModalDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FILTERABLE_EFFECTS.forEach { ab ->
-                        val icon = remember(ab, wikiIconLoader) { wikiIconLoader?.getAbilityIcon(ab) }
                         FilterOptionButton(
                             label = ab.label,
-                            icon = icon,
                             selected = ab in selectedAbilities,
-                            onClick = { onToggleAbility(ab) }
+                            onClick = { onToggleAbility(ab) },
+                            iconContent = {
+                                TbcAbilityIconBadge(
+                                    ability = ab,
+                                    wikiIconLoader = wikiIconLoader,
+                                    size = 20.dp
+                                )
+                            }
                         )
                     }
                 }
@@ -979,12 +941,17 @@ private fun CatFilterModalDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FILTERABLE_ABILITIES.forEach { ab ->
-                        val icon = remember(ab, wikiIconLoader) { wikiIconLoader?.getAbilityIcon(ab) }
                         FilterOptionButton(
                             label = ab.label,
-                            icon = icon,
                             selected = ab in selectedAbilities,
-                            onClick = { onToggleAbility(ab) }
+                            onClick = { onToggleAbility(ab) },
+                            iconContent = {
+                                TbcAbilityIconBadge(
+                                    ability = ab,
+                                    wikiIconLoader = wikiIconLoader,
+                                    size = 20.dp
+                                )
+                            }
                         )
                     }
                 }
@@ -994,7 +961,7 @@ private fun CatFilterModalDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(TbcPalette.WoodDark)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1003,27 +970,30 @@ private fun CatFilterModalDialog(
                     onClick = onClearAll,
                     topColor = TbcPalette.RedTop,
                     botColor = TbcPalette.RedBot,
-                    fontSize = 11.5.sp,
-                    modifier = Modifier.height(34.dp)
+                    fontSize = 11.sp,
+                    horizontalPadding = 12.dp,
+                    modifier = Modifier.height(32.dp)
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TbcComicActionButton(
-                        label = "Áp dụng (Tab hiện tại)",
+                        label = "Áp dụng",
                         onClick = onDismiss,
                         topColor = TbcPalette.CreamTop,
                         botColor = TbcPalette.CreamBot,
                         textColor = TbcPalette.GoldTop,
-                        fontSize = 11.5.sp,
-                        modifier = Modifier.height(34.dp)
+                        fontSize = 11.sp,
+                        horizontalPadding = 12.dp,
+                        modifier = Modifier.height(32.dp)
                     )
                     TbcComicActionButton(
                         label = "Tìm trong ALL",
                         onClick = onSwitchToAllAndClose,
                         topColor = TbcPalette.GoldTop,
                         botColor = TbcPalette.GoldBot,
-                        fontSize = 12.sp,
-                        modifier = Modifier.height(34.dp)
+                        fontSize = 11.5.sp,
+                        horizontalPadding = 12.dp,
+                        modifier = Modifier.height(32.dp)
                     )
                 }
             }
@@ -1044,9 +1014,9 @@ private fun FilterSectionHeader(title: String) {
 @Composable
 private fun FilterOptionButton(
     label: String,
-    icon: ImageBitmap?,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    iconContent: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(8.dp)
     Row(
@@ -1065,18 +1035,11 @@ private fun FilterOptionButton(
                 shape = shape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 7.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        if (icon != null) {
-            Image(
-                bitmap = icon,
-                contentDescription = label,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        iconContent()
         Text(
             text = label,
             color = TbcPalette.Ink,
