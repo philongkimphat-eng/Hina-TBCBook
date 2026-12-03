@@ -1,5 +1,8 @@
 package com.hina.tbcbook
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -7,13 +10,18 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hina.tbcbook.core.anim.AnimPackLoader
 import com.hina.tbcbook.core.anim.AnimPackManager
 import com.hina.tbcbook.core.parser.TbcTsvParser
@@ -24,6 +32,7 @@ import com.hina.tbcbook.ui.lobby.MainLobbyScreen
 import com.hina.tbcbook.ui.lobby.SplashIntroScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private enum class AppStage {
     SPLASH,
@@ -33,46 +42,86 @@ private enum class AppStage {
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var lobbyMediaManager: LobbyMediaManager
+    companion object {
+        private const val CRASH_LOG_FILE = "last_crash.txt"
+
+        @Volatile
+        private var crashHandlerInstalled = false
+    }
+
+    private var lobbyMediaManager: LobbyMediaManager? = null
     private var isInLobby: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        lobbyMediaManager = LobbyMediaManager(applicationContext)
-        enableImmersiveFullscreen()
+        installCrashLogger()
+
+        val media = LobbyMediaManager(applicationContext)
+        lobbyMediaManager = media
+
+        val crashFile = File(filesDir, CRASH_LOG_FILE)
+        val previousCrashLog = runCatching {
+            if (crashFile.exists() && crashFile.length() > 0L) {
+                crashFile.readText(Charsets.UTF_8)
+            } else null
+        }.getOrNull()
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     HinaTbcBookRoot(
-                        lobbyMedia = lobbyMediaManager,
+                        lobbyMedia = media,
+                        initialCrashLog = previousCrashLog,
+                        onClearCrashLog = { runCatching { crashFile.delete() } },
                         onLobbyActiveChanged = { active -> isInLobby = active }
                     )
                 }
             }
         }
+
+        // Gọi chế độ toàn màn hình SAU setContent để tránh crash insetsController trên Android 11+
+        window.decorView.post {
+            runCatching { enableImmersiveFullscreen() }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) enableImmersiveFullscreen()
+        if (hasFocus) {
+            runCatching { enableImmersiveFullscreen() }
+        }
     }
 
     override fun onPause() {
         super.onPause()
-        lobbyMediaManager.pauseBgm()
+        runCatching { lobbyMediaManager?.pauseBgm() }
     }
 
     override fun onResume() {
         super.onResume()
         if (isInLobby) {
-            lobbyMediaManager.resumeBgm()
+            runCatching { lobbyMediaManager?.resumeBgm() }
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        lobbyMediaManager.stopBgm()
+        runCatching { lobbyMediaManager?.stopBgm() }
+    }
+
+    private fun installCrashLogger() {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                File(filesDir, CRASH_LOG_FILE).writeText(
+                    "Thread: ${thread.name}\n\n${throwable.stackTraceToString()}",
+                    Charsets.UTF_8
+                )
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -100,20 +149,25 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HinaTbcBookRoot(
     lobbyMedia: LobbyMediaManager,
+    initialCrashLog: String?,
+    onClearCrashLog: () -> Unit,
     onLobbyActiveChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val animPackManager = remember { AnimPackManager(context) }
 
+    var crashLog by remember { mutableStateOf(initialCrashLog) }
     var stage by remember { mutableStateOf(AppStage.SPLASH) }
     var catGroups by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
     var animLoader by remember { mutableStateOf<AnimPackLoader?>(null) }
-    var hasFullPacks by remember { mutableStateOf(animPackManager.hasCompleteLocalPacks()) }
+    var hasFullPacks by remember {
+        mutableStateOf(runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false))
+    }
     var lobbyVisitTrigger by remember { mutableIntStateOf(0) }
 
-    // Nạp sẵn danh sách Cat & bộ đọc Animation ngay trong lúc đang chiếu Splash 4 giây
+    // Nạp dữ liệu an toàn trên IO rồi trả về Main thread để cập nhật state
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
+        val result = withContext(Dispatchers.IO) {
             val loadedCats = runCatching {
                 fun readAsset(path: String): String =
                     context.assets.open(path).bufferedReader().use { it.readText() }
@@ -125,26 +179,40 @@ private fun HinaTbcBookRoot(
                 )
             }.getOrDefault(emptyList())
 
-            val loader = AnimPackLoader(context)
-            catGroups = loadedCats
-            animLoader = loader
-            hasFullPacks = animPackManager.hasCompleteLocalPacks()
+            val loader = runCatching { AnimPackLoader(context) }.getOrNull()
+            val complete = runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false)
+            Triple(loadedCats, loader, complete)
+        }
+        catGroups = result.first
+        animLoader = result.second
+        hasFullPacks = result.third
+    }
+
+    LaunchedEffect(stage, crashLog) {
+        val active = crashLog == null && stage == AppStage.LOBBY
+        onLobbyActiveChanged(active)
+        if (!active) {
+            runCatching { lobbyMedia.pauseBgm() }
         }
     }
 
-    LaunchedEffect(stage) {
-        val active = stage == AppStage.LOBBY
-        onLobbyActiveChanged(active)
-        if (!active) {
-            lobbyMedia.pauseBgm()
-        }
+    val activeLog = crashLog
+    if (activeLog != null) {
+        CrashLogScreen(
+            logText = activeLog,
+            onContinue = {
+                onClearCrashLog()
+                crashLog = null
+            }
+        )
+        return
     }
 
     when (stage) {
         AppStage.SPLASH -> {
             SplashIntroScreen(
                 onFinished = {
-                    val complete = animPackManager.hasCompleteLocalPacks()
+                    val complete = runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false)
                     hasFullPacks = complete
                     if (complete) {
                         lobbyVisitTrigger++
@@ -160,8 +228,8 @@ private fun HinaTbcBookRoot(
             AnimDownloadScreen(
                 packManager = animPackManager,
                 onCompleted = {
-                    animLoader?.reload()
-                    hasFullPacks = animPackManager.hasCompleteLocalPacks()
+                    runCatching { animLoader?.reload() }
+                    hasFullPacks = runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false)
                     lobbyVisitTrigger++
                     stage = AppStage.LOBBY
                 },
@@ -182,6 +250,59 @@ private fun HinaTbcBookRoot(
                 onOpenDownloads = {
                     stage = AppStage.ANIM_DOWNLOAD
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CrashLogScreen(
+    logText: String,
+    onContinue: () -> Unit
+) {
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Phát hiện lỗi crash ở lần mở trước",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFFF6E6E)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("HinaTBCBookCrash", logText))
+                    copied = true
+                }
+            ) {
+                Text(if (copied) "Đã copy lỗi!" else "Copy toàn bộ lỗi")
+            }
+            OutlinedButton(onClick = onContinue) {
+                Text("Xóa log & Thử vào app")
+            }
+        }
+        Surface(
+            color = Color(0xFF141720),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            Text(
+                text = logText,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = Color(0xFFFFCDD2),
+                modifier = Modifier
+                    .padding(10.dp)
+                    .verticalScroll(rememberScrollState())
             )
         }
     }
