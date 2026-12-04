@@ -77,7 +77,6 @@ private enum class LobbyIconKind {
     BATTLE, CAT_ARMY, ENEMY, STAGE, COMBO, MEDAL, RANK, BANNER, SEED, MUSIC, REROLL, PACK
 }
 
-// Bảng màu đặc trưng The Battle Cats × Comic Arcade
 private val TBC_INK = Color(0xFF1A0F07)
 private val TBC_GOLD_TOP = Color(0xFFFFE75A)
 private val TBC_GOLD_MID = Color(0xFFFFB703)
@@ -157,7 +156,6 @@ fun MainLobbyScreen(
             .fillMaxSize()
             .background(Color(0xFF1C130C))
     ) {
-        // 1. Nền ngẫu nhiên (từ assets/lobby/bg/) hoặc nền vàng nâu Battle Cats dự phòng
         val bg = bgBitmap
         if (bg != null) {
             Image(
@@ -178,7 +176,6 @@ fun MainLobbyScreen(
             )
         }
 
-        // Phủ vignette ấm nhẹ ở mép trên & đáy để các nút nổi bật mà vẫn giữ sắc màu nền
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -192,19 +189,16 @@ fun MainLobbyScreen(
                 )
         )
 
-        // 2. SÂN KHẤU TRUNG TÂM: Unit Idle đứng chính giữa màn hình + góc ngắm comic + hạt sáng bay
         CenterHeroStageLayer(
             hero = hero,
             enterKey = sessionKey
         )
 
-        // 3. LỚP HUD & CÁC NÚT HOẠT HÌNH BAO QUANH (không che nhân vật trung tâm)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            // A. THANH TRÊN CÙNG: Biển tên trái | 2 ô tiền tệ giữa-phải | 3 nút tròn tiện ích góc phải
             LobbyTopComicBar(
                 enterKey = sessionKey,
                 catIcon = buttonIcons.catIcon,
@@ -222,7 +216,6 @@ fun MainLobbyScreen(
                     .fillMaxWidth()
             )
 
-            // B. CỘT TRÁI: 4 thẻ hoạt hình nghiêng (Medal, Rank, Banner, Seed)
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -254,7 +247,6 @@ fun MainLobbyScreen(
                 }
             }
 
-            // C. BẢNG TÊN NHÂN VẬT UBER/LEGEND (đặt ngay phía trên thanh đáy ở chính giữa)
             val activeHero = hero
             if (activeHero != null) {
                 HeroNamePlate(
@@ -282,7 +274,6 @@ fun MainLobbyScreen(
                 }
             }
 
-            // D. THANH ĐÁY: 4 nút chính (Cat Army, Enemy, Stage, Combo) + nút BATTLE siêu nổi góc phải
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -354,7 +345,6 @@ fun MainLobbyScreen(
                     )
                 }
 
-                // Nút BATTLE lớn & nổi bật nhất (đặt góc dưới-phải)
                 ComicBattlePlayButton(
                     enterKey = sessionKey,
                     delayMs = 110,
@@ -366,7 +356,6 @@ fun MainLobbyScreen(
             }
         }
 
-        // 4. Thông báo phản hồi kiểu comic khi bấm nút chết
         AnimatedVisibility(
             visible = toastText != null,
             enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
@@ -393,10 +382,6 @@ fun MainLobbyScreen(
     }
 }
 
-/**
- * Biến ảnh PNG (mèo/chó) thành hình khối FULL TRẮNG (xóa hoàn toàn mắt mũi chi tiết bên trong
- * bằng BlendMode.SrcIn) kèm viền đen sắc nét bao quanh dáng ngoài.
- */
 @Composable
 private fun WhiteOutlinedSilhouetteIcon(
     bitmap: ImageBitmap,
@@ -520,7 +505,6 @@ private fun CenterHeroStageLayer(
         val openHeight = (groundY - topSafe).coerceAtLeast(size.height * 0.50f)
         val frameHalfW = (size.width * 0.30f).coerceAtLeast(130.dp.toPx())
 
-        // 1. 4 góc ngắm sân khấu mảnh làm nổi khu vực nhân vật trung tâm
         val cornerLen = 16.dp.toPx()
         val bracketStroke = 2.2.dp.toPx()
         val bracketColor = Color(0x80FFF3C4)
@@ -538,7 +522,6 @@ private fun CenterHeroStageLayer(
         drawLine(bracketColor, Offset(bRight, bBot), Offset(bRight - cornerLen, bBot), bracketStroke)
         drawLine(bracketColor, Offset(bRight, bBot), Offset(bRight, bBot - cornerLen), bracketStroke)
 
-        // 2. Đèn chiếu & bệ sáng vàng ấm dưới chân nhân vật
         val glowW = (frameHalfW * 1.15f).coerceAtLeast(120f)
         val glowH = 22.dp.toPx()
         drawOval(
@@ -555,7 +538,6 @@ private fun CenterHeroStageLayer(
             size = Size(glowW, glowH)
         )
 
-        // Hạt sáng nhỏ bay bổng sinh động xung quanh trung tâm
         for (i in 0 until 8) {
             val frac = (ambientPhase + i * 0.135f) % 1f
             val px = stageCenterX + ((i % 4) - 1.5f) * (frameHalfW * 0.45f) +
@@ -570,7 +552,7 @@ private fun CenterHeroStageLayer(
             )
         }
 
-        // 3. Vẽ nhân vật Uber / Legend đứng giữa màn hình
+        // Vẽ nhân vật Uber / Legend quay mặt sang TRÁI chuẩn game (flipHorizontal = false)
         if (bundle != null && bounds != null) {
             val bw = bounds.width().coerceAtLeast(32f)
             val bh = bounds.height().coerceAtLeast(32f)
@@ -580,7 +562,7 @@ private fun CenterHeroStageLayer(
                 .coerceIn(0.24f * this.density, 1.60f * this.density)
             val animatedScale = baseScale * (0.86f + 0.14f * appear.value)
 
-            val originX = stageCenterX + bounds.centerX() * animatedScale
+            val originX = stageCenterX - bounds.centerX() * animatedScale
             val originY = groundY - bounds.bottom * animatedScale
 
             drawIntoCanvas { composeCanvas ->
@@ -592,7 +574,7 @@ private fun CenterHeroStageLayer(
                     originX = originX,
                     originY = originY,
                     renderScale = animatedScale,
-                    flipHorizontal = true,
+                    flipHorizontal = false,
                     paint = paint
                 )
             }
@@ -781,7 +763,6 @@ private fun LobbyBrandRibbon(catIcon: ImageBitmap?) {
             }
         }
 
-        // Huy hiệu mèo tròn nổi đè mép trái (dùng ảnh mèo trắng viền ngoài bạn chuẩn bị)
         Box(
             modifier = Modifier
                 .size(42.dp)
