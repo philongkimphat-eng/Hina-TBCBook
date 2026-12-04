@@ -9,7 +9,12 @@ on:
         default: "jp+en"
         type: string
       game_version:
-        description: "Phiên bản cụ thể cho vùng đầu tiên (bỏ trống để tự lấy mới nhất)"
+        description: "Phiên bản cụ thể cho vùng đầu tiên (bỏ trống để tự lấy cao nhất giữa v1 & v2)"
+        required: false
+        default: ""
+        type: string
+      apk_url:
+        description: "Link tải trực tiếp file APK mới nhất (tùy chọn, dùng nếu kho tbcml bị cũ)"
         required: false
         default: ""
         type: string
@@ -43,6 +48,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           CC_STR: ${{ inputs.country_code }}
           GAME_VERSION: ${{ inputs.game_version }}
+          APK_URL: ${{ inputs.apk_url }}
         run: |
           python3 - << 'EOF'
           import datetime
@@ -54,6 +60,7 @@ jobs:
           import pkgutil
           import re
           import shutil
+          import urllib.request
           import zipfile
           import tbcml
 
@@ -107,6 +114,15 @@ jobs:
               except Exception:
                   return fn()
 
+          def version_tuple(gv):
+              if gv is None:
+                  return (-1, -1, -1)
+              s = gv.to_string() if hasattr(gv, "to_string") else str(gv)
+              nums = [int(x) for x in re.findall(r"\d+", s)]
+              while len(nums) < 3:
+                  nums.append(0)
+              return tuple(nums[:3])
+
           CountryCode = find_symbol("CountryCode")
           Apk = find_symbol("Apk")
           GamePacks = find_symbol("GamePacks")
@@ -114,6 +130,8 @@ jobs:
 
           cc_input = os.environ.get("CC_STR", "jp+en").strip().lower()
           gv_input = os.environ.get("GAME_VERSION", "").strip()
+          apk_url_input = os.environ.get("APK_URL", "").strip()
+
           cc_list = [x.strip() for x in re.split(r"[+,/\s]+", cc_input) if x.strip()]
           if not cc_list:
               cc_list = ["jp", "en"]
@@ -175,38 +193,76 @@ jobs:
                       enemy_ids_found.add(uid)
               return True
 
-          def extract_from_country(cc_str, force_gv_str=""):
-              cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
-              if force_gv_str:
-                  gv = GameVersion.from_string(force_gv_str)
-              else:
-                  gv = None
-                  if hasattr(Apk, "get_latest_version_v2"):
+          def pick_newest_version(cc, cc_str):
+              candidates = []
+              for method_name in ("get_latest_version", "get_latest_version_v2"):
+                  fn = getattr(Apk, method_name, None)
+                  if callable(fn):
                       try:
-                          gv = Apk.get_latest_version_v2(cc)
+                          v = fn(cc)
+                          if v is not None:
+                              print(f"[{cc_str}] {method_name} -> {v.to_string()}", flush=True)
+                              candidates.append((version_tuple(v), method_name, v))
                       except Exception as e:
-                          print(f"[{cc_str}] get_latest_version_v2 error: {e}", flush=True)
-                  if gv is None and hasattr(Apk, "get_all_versions_v2"):
-                      all_v2 = Apk.get_all_versions_v2(cc)
-                      if all_v2:
-                          gv = all_v2[-1]
-                  if gv is None and hasattr(Apk, "get_latest_version"):
-                      gv = Apk.get_latest_version(cc)
-                  if gv is None:
-                      raise RuntimeError(f"Khong tim thay phien ban moi nhat cho {cc_str}")
+                          print(f"[{cc_str}] {method_name} error: {e}", flush=True)
 
+              for list_name in ("get_all_versions", "get_all_versions_v2"):
+                  fn = getattr(Apk, list_name, None)
+                  if callable(fn):
+                      try:
+                          vs = fn(cc) or []
+                          if vs:
+                              sorted_vs = sorted(vs, key=version_tuple)
+                              top5 = [x.to_string() for x in sorted_vs[-5:]]
+                              print(f"[{cc_str}] {list_name} (top 5) -> {top5}", flush=True)
+                              best = sorted_vs[-1]
+                              candidates.append((version_tuple(best), list_name, best))
+                      except Exception as e:
+                          print(f"[{cc_str}] {list_name} error: {e}", flush=True)
+
+              if not candidates:
+                  raise RuntimeError(f"Khong tim thay phien ban nao cho {cc_str}")
+              candidates.sort(key=lambda x: x[0])
+              return candidates[-1][2]
+
+          def extract_from_country(cc_str, force_gv_str="", custom_apk_url=""):
+              cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
+              gv = GameVersion.from_string(force_gv_str) if force_gv_str else pick_newest_version(cc, cc_str)
               ver_label = f"{gv.to_string()}-{cc_str}"
               print(f"\n================ [{ver_label}] ================", flush=True)
 
               apk = Apk(gv, cc)
-              ok = False
-              if hasattr(apk, "download_v2"):
-                  try:
-                      ok = call_with_supported_kwargs(apk.download_v2, force=False, progress=None)
-                  except Exception as e:
-                      print(f"[{cc_str}] download_v2 err: {e}", flush=True)
-              if not ok and hasattr(apk, "download"):
-                  ok = call_with_supported_kwargs(apk.download, force=False, progress=None)
+
+              if custom_apk_url:
+                  print(f"[{cc_str}] Downloading custom APK from URL...", flush=True)
+                  local_dl = f"/tmp/custom_{cc_str}.apk"
+                  req = urllib.request.Request(custom_apk_url, headers={"User-Agent": "Mozilla/5.0"})
+                  with urllib.request.urlopen(req, timeout=180) as resp, open(local_dl, "wb") as out:
+                      shutil.copyfileobj(resp, out)
+                  if hasattr(apk, "apk_path"):
+                      dst = str(apk.apk_path)
+                      os.makedirs(os.path.dirname(dst), exist_ok=True)
+                      shutil.copy2(local_dl, dst)
+                  elif hasattr(Apk, "from_apk_path"):
+                      apk = Apk.from_apk_path(local_dl, cc=cc)
+                  ok = True
+              else:
+                  ok = False
+                  # Ưu tiên download() (v1: store mới nhất) trước, rồi mới fallback download_v2()
+                  for dl_name in ("download", "download_v2"):
+                      fn = getattr(apk, dl_name, None)
+                      if not callable(fn):
+                          continue
+                      try:
+                          print(f"[{cc_str}] Trying apk.{dl_name}()...", flush=True)
+                          res = call_with_supported_kwargs(fn, force=False, progress=None)
+                          if res:
+                              ok = True
+                              print(f"[{cc_str}] apk.{dl_name}() OK!", flush=True)
+                              break
+                      except Exception as e:
+                          print(f"[{cc_str}] apk.{dl_name}() err: {e}", flush=True)
+
               if not ok:
                   raise RuntimeError(f"Khong tai duoc APK cho {ver_label}")
 
@@ -216,7 +272,6 @@ jobs:
               print(f"[{cc_str}] Downloading server files (DLC/Collab/New Units)...", flush=True)
               if hasattr(apk, "download_server_files"):
                   try:
-                      print(f"[{cc_str}] download_server_files signature: {inspect.signature(apk.download_server_files)}", flush=True)
                       call_with_supported_kwargs(
                           apk.download_server_files,
                           display=False,
@@ -232,7 +287,6 @@ jobs:
                   except Exception as e:
                       print(f"[{cc_str}] Warning copy_server_files: {e}", flush=True)
 
-              # Đảm bảo toàn bộ .pack/.list trong thư mục server đã chép sang thư mục packs/assets
               try:
                   server_path_fn = getattr(apk, "get_server_path", None)
                   packs_path_fn = getattr(apk, "get_packs_path", None) or getattr(apk, "get_assets_folder_path", None)
@@ -248,7 +302,7 @@ jobs:
                                   if not os.path.exists(dst) or os.path.getsize(src) != os.path.getsize(dst):
                                       shutil.copy2(src, dst)
                                       copied_extra += 1
-                          print(f"[{cc_str}] Server dir={sp} -> copied {copied_extra} extra .pack/.list into {pp}", flush=True)
+                          print(f"[{cc_str}] Copied {copied_extra} extra server .pack/.list files", flush=True)
               except Exception as e:
                   print(f"[{cc_str}] Note server copy check: {e}", flush=True)
 
@@ -265,7 +319,6 @@ jobs:
               before_files = sum(file_counts.values())
               before_cats = len(cat_ids_found)
               before_enemies = len(enemy_ids_found)
-              print(f"[{cc_str}] Scanning {len(pack_objs)} pack objects...", flush=True)
 
               for pack in pack_objs:
                   entries = []
@@ -310,40 +363,6 @@ jobs:
                       if raw:
                           write_entry(fn, raw)
 
-              if sum(file_counts.values()) == before_files:
-                  lookup_fn = getattr(game_packs, "find_file", None) or getattr(game_packs, "get_file", None)
-                  if callable(lookup_fn):
-                      print(f"[{cc_str}] Fallback scanning IDs via {lookup_fn.__name__}...", flush=True)
-                      for uid in range(0, 1100):
-                          for form in ("f", "c", "s", "u"):
-                              prefix = f"{uid:03d}_{form}"
-                              png_raw = to_raw_bytes(lookup_fn(f"{prefix}.png"))
-                              if not png_raw:
-                                  continue
-                              write_entry(f"{prefix}.png", png_raw)
-                              for ext in (".imgcut", ".mamodel"):
-                                  raw = to_raw_bytes(lookup_fn(f"{prefix}{ext}"))
-                                  if raw:
-                                      write_entry(f"{prefix}{ext}", raw)
-                              for i in range(6):
-                                  raw = to_raw_bytes(lookup_fn(f"{prefix}{i:02d}.maanim"))
-                                  if raw:
-                                      write_entry(f"{prefix}{i:02d}.maanim", raw)
-                      for eid in range(0, 1050):
-                          prefix = f"{eid:03d}_e"
-                          png_raw = to_raw_bytes(lookup_fn(f"{prefix}.png"))
-                          if not png_raw:
-                              continue
-                          write_entry(f"{prefix}.png", png_raw)
-                          for ext in (".imgcut", ".mamodel"):
-                              raw = to_raw_bytes(lookup_fn(f"{prefix}{ext}"))
-                              if raw:
-                                  write_entry(f"{prefix}{ext}", raw)
-                          for i in range(6):
-                              raw = to_raw_bytes(lookup_fn(f"{prefix}{i:02d}.maanim"))
-                              if raw:
-                                  write_entry(f"{prefix}{i:02d}.maanim", raw)
-
               added_files = sum(file_counts.values()) - before_files
               added_cats = len(cat_ids_found) - before_cats
               added_enemies = len(enemy_ids_found) - before_enemies
@@ -354,7 +373,8 @@ jobs:
           for idx, code in enumerate(cc_list):
               try:
                   v_str = gv_input if (idx == 0 and gv_input) else ""
-                  ver_label = extract_from_country(code, v_str)
+                  u_str = apk_url_input if (idx == 0 and apk_url_input) else ""
+                  ver_label = extract_from_country(code, v_str, u_str)
                   version_tags.append(ver_label)
               except Exception as e:
                   print(f"ERROR extracting {code}: {e}", flush=True)
