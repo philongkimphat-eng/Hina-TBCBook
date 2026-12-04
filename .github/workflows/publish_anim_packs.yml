@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       country_code:
-        description: "Phiên bản game (jp / en / tw / jp+en)"
+        description: "Phiên bản game (jp / kr / en / jp+en)"
         required: true
         default: "jp"
         type: string
@@ -24,7 +24,7 @@ on:
         default: ""
         type: string
       apk_url:
-        description: "Link tải trực tiếp file APK/XAPK (tùy chọn, bỏ trống nếu dùng source-apk)"
+        description: "Link tải trực tiếp file APK/XAPK (tùy chọn)"
         required: false
         default: ""
         type: string
@@ -60,7 +60,7 @@ jobs:
         run: |
           mkdir -p /tmp/source_apks
           if ! gh release view source-apk --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "::error::Chưa tìm thấy Release tag 'source-apk'! Hãy tạo Release tag 'source-apk' và upload file The Battle Cats (.xapk hoặc .apk) bản mới nhất lên đó trước."
+            echo "::error::Chưa tìm thấy Release tag 'source-apk'!"
             exit 1
           fi
           gh release download source-apk --dir /tmp/source_apks --repo "${{ github.repository }}" --clobber
@@ -244,49 +244,80 @@ jobs:
                           return fp
               return files[0] if len(files) == 1 else None
 
-          def inspect_and_unpack_package(pkg_path, work_dir):
+          def inspect_and_merge_package(pkg_path, work_dir):
               unpack_dir = os.path.join(work_dir, "unpacked_pkg")
               os.makedirs(unpack_dir, exist_ok=True)
 
               with zipfile.ZipFile(pkg_path, "r") as zf:
                   names = zf.namelist()
                   inner_apks = [n for n in names if n.lower().endswith(".apk")]
-                  if inner_apks:
-                      log(f"Detected XAPK/APKS with {len(inner_apks)} inner APKs: {inner_apks}")
-                      ver = None
-                      pkg_name = None
-                      if "manifest.json" in names:
-                          try:
-                              mdata = json.loads(zf.read("manifest.json").decode("utf-8", errors="ignore"))
-                              ver = normalize_ver_str(mdata.get("version_name"))
-                              pkg_name = mdata.get("package_name")
-                              log(f"XAPK manifest -> pkg={pkg_name}, version={ver}")
-                          except Exception as e:
-                              log(f"manifest.json note: {e}")
-                      extracted_apks = []
-                      for n in inner_apks:
-                          out_p = os.path.join(unpack_dir, os.path.basename(n))
-                          with zf.open(n) as src, open(out_p, "wb") as dst:
-                              shutil.copyfileobj(src, dst)
-                          extracted_apks.append(out_p)
+                  if not inner_apks:
+                      ver, pkg_name = detect_apk_info(pkg_path)
+                      return pkg_path, ver, pkg_name
 
-                      base_apk = None
-                      for ap in extracted_apks:
-                          bn = os.path.basename(ap).lower()
-                          if bn == "base.apk" or ("ponos" in bn and "config" not in bn):
-                              base_apk = ap
-                              break
-                      if base_apk is None:
-                          base_apk = max(extracted_apks, key=lambda p: os.path.getsize(p))
+                  log(f"Detected XAPK/APKS with {len(inner_apks)} inner APKs: {inner_apks}")
+                  ver = None
+                  pkg_name = None
+                  if "manifest.json" in names:
+                      try:
+                          mdata = json.loads(zf.read("manifest.json").decode("utf-8", errors="ignore"))
+                          ver = normalize_ver_str(mdata.get("version_name"))
+                          pkg_name = mdata.get("package_name")
+                          log(f"XAPK manifest -> pkg={pkg_name}, version={ver}")
+                      except Exception as e:
+                          log(f"manifest.json note: {e}")
 
-                      if not ver or not pkg_name:
-                          dv, dp = detect_apk_info(base_apk)
-                          ver = ver or dv
-                          pkg_name = pkg_name or dp
-                      return base_apk, extracted_apks, ver, pkg_name
+                  extracted_apks = []
+                  for n in inner_apks:
+                      out_p = os.path.join(unpack_dir, os.path.basename(n))
+                      with zf.open(n) as src, open(out_p, "wb") as dst:
+                          shutil.copyfileobj(src, dst)
+                      extracted_apks.append(out_p)
 
-              ver, pkg_name = detect_apk_info(pkg_path)
-              return pkg_path, [pkg_path], ver, pkg_name
+                  base_apk = None
+                  for ap in extracted_apks:
+                      bn = os.path.basename(ap).lower()
+                      if bn == "base.apk" or ("ponos" in bn and "config" not in bn):
+                          base_apk = ap
+                          break
+                  if base_apk is None:
+                      base_apk = max(extracted_apks, key=lambda p: os.path.getsize(p))
+
+                  if not ver or not pkg_name:
+                      dv, dp = detect_apk_info(base_apk)
+                      ver = ver or dv
+                      pkg_name = pkg_name or dp
+
+                  merged_apk = os.path.join(work_dir, "merged_monolithic.apk")
+                  seen_entries = set()
+                  merged_packs = 0
+                  merged_libs = 0
+                  with zipfile.ZipFile(merged_apk, "w", compression=zipfile.ZIP_STORED) as out_zf:
+                      with zipfile.ZipFile(base_apk, "r") as bzf:
+                          for info in bzf.infolist():
+                              if info.is_dir() or info.filename in seen_entries:
+                                  continue
+                              seen_entries.add(info.filename)
+                              out_zf.writestr(info.filename, bzf.read(info.filename))
+
+                      for sub_apk in extracted_apks:
+                          if sub_apk == base_apk:
+                              continue
+                          with zipfile.ZipFile(sub_apk, "r") as szf:
+                              for info in szf.infolist():
+                                  if info.is_dir() or info.filename in seen_entries:
+                                      continue
+                                  low = info.filename.lower()
+                                  if low.startswith(("assets/", "lib/")):
+                                      seen_entries.add(info.filename)
+                                      out_zf.writestr(info.filename, szf.read(info.filename))
+                                      if low.endswith((".pack", ".list")):
+                                          merged_packs += 1
+                                      elif low.endswith(".so"):
+                                          merged_libs += 1
+
+                  log(f"Merged monolithic APK ({os.path.getsize(merged_apk)/(1024*1024):.1f} MB): +{merged_packs} .pack/.list, +{merged_libs} .so")
+                  return merged_apk, ver, pkg_name
 
           CountryCode = find_symbol("CountryCode")
           Apk = find_symbol("Apk")
@@ -378,13 +409,9 @@ jobs:
                           pkg_file = uploaded
 
                   if pkg_file is None:
-                      raise SystemExit(
-                          "CHUA CO FILE APK/XAPK MOI NHAT! "
-                          "Hay tai file The Battle Cats (.xapk hoac .apk) tren dien thoai/PC, "
-                          "upload len Release tag 'source-apk' tren repo roi chay lai workflow."
-                      )
+                      raise SystemExit("CHUA CO FILE APK/XAPK TRONG RELEASE 'source-apk'!")
 
-                  base_apk, all_apks, detected_ver, detected_pkg = inspect_and_unpack_package(pkg_file, work_dir)
+                  monolithic_apk, detected_ver, detected_pkg = inspect_and_merge_package(pkg_file, work_dir)
 
                   actual_cc_str = cc_str
                   if detected_pkg:
@@ -394,7 +421,7 @@ jobs:
                               break
 
                   cc = CountryCode.from_code(actual_cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, actual_cc_str.upper())
-                  ver_str = normalize_ver_str(force_gv_str) or detected_ver or "14.2.0"
+                  ver_str = normalize_ver_str(force_gv_str) or detected_ver or "15.7.1"
                   gv = GameVersion.from_string(ver_str)
                   ver_label = f"{gv.to_string()}-{actual_cc_str}"
                   log(f"================ [{ver_label}] (pkg={detected_pkg}) ================")
@@ -403,40 +430,19 @@ jobs:
                   apk_dst = resolve_tbcml_path(apk, "apk_path", "get_apk_path")
                   if apk_dst:
                       os.makedirs(os.path.dirname(apk_dst), exist_ok=True)
-                      shutil.copy2(base_apk, apk_dst)
-                      log(f"Placed base APK at {apk_dst}")
+                      shutil.copy2(monolithic_apk, apk_dst)
+                      log(f"Placed merged APK at {apk_dst}")
 
-                  try:
-                      call_with_supported_kwargs(apk.extract, decode_resources=False, force=True)
-                  except Exception as e:
-                      log(f"apk.extract note: {e}")
+                  log("Extracting merged APK with apktool...")
+                  call_with_supported_kwargs(apk.extract, decode_resources=False, force=True)
 
                   extracted_root = resolve_tbcml_path(apk, "extracted_path", "get_extracted_path")
-                  assets_dst = resolve_tbcml_path(apk, "get_assets_folder_path", "get_packs_path")
-                  if not assets_dst and extracted_root:
-                      assets_dst = os.path.join(extracted_root, "assets")
-                  if assets_dst:
-                      os.makedirs(assets_dst, exist_ok=True)
-
-                  # Chép đủ cả assets/*.pack, *.list lẫn lib/*.so (chứa khóa giải mã) từ toàn bộ split APKs
-                  copied_packs = 0
-                  copied_libs = 0
-                  for sub_apk in all_apks:
-                      with zipfile.ZipFile(sub_apk, "r") as zf:
-                          for name in zf.namelist():
-                              low = name.lower()
-                              if assets_dst and low.startswith("assets/") and low.endswith((".pack", ".list")):
-                                  out_file = os.path.join(assets_dst, os.path.basename(name))
-                                  with zf.open(name) as s, open(out_file, "wb") as d:
-                                      shutil.copyfileobj(s, d)
-                                  copied_packs += 1
-                              elif extracted_root and low.startswith("lib/") and low.endswith(".so"):
-                                  out_lib = os.path.join(extracted_root, name)
-                                  os.makedirs(os.path.dirname(out_lib), exist_ok=True)
-                                  with zf.open(name) as s, open(out_lib, "wb") as d:
-                                      shutil.copyfileobj(s, d)
-                                  copied_libs += 1
-                  log(f"Extracted {copied_packs} .pack/.list and {copied_libs} .so libs from {len(all_apks)} APK(s)")
+                  if extracted_root and os.path.isdir(extracted_root):
+                      assets_dir = os.path.join(extracted_root, "assets")
+                      lib_dir = os.path.join(extracted_root, "lib")
+                      p_cnt = len([f for f in os.listdir(assets_dir) if f.endswith((".pack", ".list"))]) if os.path.isdir(assets_dir) else 0
+                      s_cnt = sum(len([f for f in fs if f.endswith(".so")]) for _, _, fs in os.walk(lib_dir)) if os.path.isdir(lib_dir) else 0
+                      log(f"Extracted tree verified: {p_cnt} .pack/.list in assets/, {s_cnt} .so in lib/")
 
                   if download_server:
                       log("Downloading server files from PONOS (DLC/Collab/New Units)...")
@@ -457,27 +463,16 @@ jobs:
                           except Exception as e:
                               log(f"Warning copy_server_files: {e}")
 
-                      sp = resolve_tbcml_path(apk, "get_server_path")
-                      pp = resolve_tbcml_path(apk, "get_packs_path", "get_assets_folder_path")
-                      if sp and pp and os.path.isdir(sp) and os.path.isdir(pp):
-                          copied_extra = 0
-                          for fn in os.listdir(sp):
-                              if fn.endswith((".pack", ".list")):
-                                  src = os.path.join(sp, fn)
-                                  dst = os.path.join(pp, fn)
-                                  if not os.path.exists(dst) or os.path.getsize(src) != os.path.getsize(dst):
-                                      shutil.copy2(src, dst)
-                                      copied_extra += 1
-                          log(f"Server files copied into assets: {copied_extra}")
-
                   log("Loading GamePacks...")
                   game_packs = GamePacks.from_apk(apk)
 
                   pack_objs = []
-                  for _, v in vars(game_packs).items():
+                  for attr_name, v in vars(game_packs).items():
                       if isinstance(v, dict) and v:
+                          log(f"  GamePacks.{attr_name}: {len(v)} pack(s) -> {list(v.keys())[:8]}")
                           pack_objs.extend(v.values())
                       elif isinstance(v, (list, tuple)) and v:
+                          log(f"  GamePacks.{attr_name}: {len(v)} pack(s)")
                           pack_objs.extend(v)
 
                   before_files = sum(file_counts.values())
