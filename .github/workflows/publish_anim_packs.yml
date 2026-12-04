@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       country_code:
-        description: "Phiên bản game (en / jp / tw)"
+        description: "Phiên bản game (jp+en / jp / en / tw)"
         required: true
-        default: "en"
+        default: "jp+en"
         type: string
       game_version:
-        description: "Phiên bản cụ thể (bỏ trống để tự lấy bản mới nhất từ v2)"
+        description: "Phiên bản cụ thể cho vùng đầu tiên (bỏ trống để tự lấy mới nhất)"
         required: false
         default: ""
         type: string
@@ -20,7 +20,7 @@ permissions:
 jobs:
   build-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
 
     steps:
       - name: Install apktool
@@ -48,10 +48,12 @@ jobs:
           import datetime
           import hashlib
           import importlib
+          import inspect
           import json
           import os
           import pkgutil
           import re
+          import shutil
           import zipfile
           import tbcml
 
@@ -93,51 +95,31 @@ jobs:
                           pass
               return None
 
+          def call_with_supported_kwargs(fn, **candidate_kwargs):
+              try:
+                  sig = inspect.signature(fn)
+                  params = sig.parameters
+                  has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                  if has_varkw:
+                      return fn(**candidate_kwargs)
+                  filtered = {k: v for k, v in candidate_kwargs.items() if k in params}
+                  return fn(**filtered)
+              except Exception:
+                  return fn()
+
           CountryCode = find_symbol("CountryCode")
           Apk = find_symbol("Apk")
           GamePacks = find_symbol("GamePacks")
           GameVersion = find_symbol("GameVersion")
 
-          cc_str = os.environ.get("CC_STR", "en").lower()
-          cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
+          cc_input = os.environ.get("CC_STR", "jp+en").strip().lower()
           gv_input = os.environ.get("GAME_VERSION", "").strip()
+          cc_list = [x.strip() for x in re.split(r"[+,/\s]+", cc_input) if x.strip()]
+          if not cc_list:
+              cc_list = ["jp", "en"]
 
-          if gv_input:
-              gv = GameVersion.from_string(gv_input)
-          else:
-              gv = Apk.get_latest_version_v2(cc)
-              if gv is None:
-                  all_v2 = Apk.get_all_versions_v2(cc)
-                  if not all_v2:
-                      raise SystemExit("v2 khong tra ve phien ban nao.")
-                  gv = all_v2[-1]
-
-          version_str = f"{gv.to_string()}-{cc_str}"
-          print(f"Building full animation packs for {version_str}...", flush=True)
-
-          apk = Apk(gv, cc)
-          ok = apk.download_v2(force=False)
-          if not ok:
-              ok = apk.download(force=False)
-          if not ok:
-              raise SystemExit("Khong tai duoc file APK.")
-
-          print("Extracting APK...", flush=True)
-          apk.extract(decode_resources=False, force=False)
-
-          print("Downloading & copying server files...", flush=True)
-          try:
-              apk.download_server_files(copy=True)
-              if hasattr(apk, "copy_server_files"):
-                  apk.copy_server_files()
-          except Exception as e:
-              print(f"Warning server files: {e}", flush=True)
-
-          print("Loading GamePacks...", flush=True)
-          game_packs = GamePacks.from_apk(apk)
-
-          cat_re = re.compile(r"^(\d{3})_([fcsu])(\d{2})?\.(png|imgcut|mamodel|maanim)$")
-          enemy_re = re.compile(r"^(\d{3})_e(\d{2})?\.(png|imgcut|mamodel|maanim)$")
+          cat_re = re.compile(r"^(\d{3,4})_([fcsu])(\d{2})?\.(png|imgcut|mamodel|maanim)$", re.IGNORECASE)
+          enemy_re = re.compile(r"^(\d{3,4})_e(\d{2})?\.(png|imgcut|mamodel|maanim)$", re.IGNORECASE)
 
           PACK_DEFS = [
               ("cats_000_299", "Cats #000 - #299", "cats_000_299.zip"),
@@ -148,22 +130,25 @@ jobs:
           ]
 
           def route_file(fname):
-              mc = cat_re.match(fname)
+              low = os.path.basename(fname).lower()
+              mc = cat_re.match(low)
               if mc:
                   uid = int(mc.group(1))
                   pack_id = "cats_000_299" if uid < 300 else ("cats_300_599" if uid < 600 else "cats_600_plus")
-                  return pack_id, f"cats/{mc.group(1)}_{mc.group(2)}/{fname}"
-              me = enemy_re.match(fname)
+                  return pack_id, f"cats/{uid:03d}_{mc.group(2)}/{low}", ("cat", uid)
+              me = enemy_re.match(low)
               if me:
                   eid = int(me.group(1))
                   pack_id = "enemies_000_399" if eid < 400 else "enemies_400_plus"
-                  return pack_id, f"enemies/{me.group(1)}_e/{fname}"
-              return None, None
+                  return pack_id, f"enemies/{eid:03d}_e/{low}", ("enemy", eid)
+              return None, None, None
 
           os.makedirs("release_packs", exist_ok=True)
           zip_handles = {}
           file_counts = {}
           seen_paths = set()
+          cat_ids_found = set()
+          enemy_ids_found = set()
 
           for pack_id, _, filename in PACK_DEFS:
               zip_handles[pack_id] = zipfile.ZipFile(
@@ -175,76 +160,177 @@ jobs:
               file_counts[pack_id] = 0
 
           def write_entry(fname, raw_bytes):
-              pack_id, arc_path = route_file(fname)
+              pack_id, arc_path, meta = route_file(fname)
               if not pack_id or not raw_bytes or arc_path in seen_paths:
                   return False
               seen_paths.add(arc_path)
-              # PNG da nen san -> luu ZIP_STORED de doc tren Android tuc thi
-              comp = zipfile.ZIP_STORED if fname.endswith(".png") else zipfile.ZIP_DEFLATED
+              comp = zipfile.ZIP_STORED if arc_path.endswith(".png") else zipfile.ZIP_DEFLATED
               zip_handles[pack_id].writestr(arc_path, raw_bytes, compress_type=comp)
               file_counts[pack_id] += 1
+              if meta:
+                  kind, uid = meta
+                  if kind == "cat":
+                      cat_ids_found.add(uid)
+                  else:
+                      enemy_ids_found.add(uid)
               return True
 
-          # Quet toan bo PackFile trong GamePacks
-          pack_objs = []
-          for _, v in vars(game_packs).items():
-              if isinstance(v, dict) and v:
-                  pack_objs.extend(v.values())
-              elif isinstance(v, (list, tuple)) and v:
-                  pack_objs.extend(v)
-
-          print(f"Scanning {len(pack_objs)} pack objects...", flush=True)
-          for pack in pack_objs:
-              entries = []
-              if hasattr(pack, "get_files") and callable(pack.get_files):
-                  try:
-                      gf = pack.get_files()
-                      if isinstance(gf, dict):
-                          entries = list(gf.items())
-                      elif isinstance(gf, (list, tuple)):
-                          for item in gf:
-                              fn = getattr(item, "file_name", None) or getattr(item, "name", None)
-                              if fn:
-                                  entries.append((fn, item))
-                  except Exception:
-                      pass
-
-              if not entries and hasattr(pack, "get_file_names") and callable(pack.get_file_names):
-                  try:
-                      for fn in pack.get_file_names():
-                          entries.append((fn, None))
-                  except Exception:
-                      pass
-
-              if not entries and hasattr(pack, "__dict__"):
-                  for _, pv in vars(pack).items():
-                      if isinstance(pv, dict) and pv:
-                          first_k = next(iter(pv.keys()))
-                          if isinstance(first_k, str):
-                              entries = list(pv.items())
-                              break
-
-              for fn, fobj in entries:
-                  pack_id, arc_path = route_file(fn)
-                  if not pack_id or arc_path in seen_paths:
-                      continue
-                  if fobj is None and hasattr(pack, "get_file"):
+          def extract_from_country(cc_str, force_gv_str=""):
+              cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
+              if force_gv_str:
+                  gv = GameVersion.from_string(force_gv_str)
+              else:
+                  gv = None
+                  if hasattr(Apk, "get_latest_version_v2"):
                       try:
-                          fobj = pack.get_file(fn)
-                      except Exception:
-                          fobj = None
-                  raw = to_raw_bytes(fobj)
-                  if raw:
-                      write_entry(fn, raw)
+                          gv = Apk.get_latest_version_v2(cc)
+                      except Exception as e:
+                          print(f"[{cc_str}] get_latest_version_v2 error: {e}", flush=True)
+                  if gv is None and hasattr(Apk, "get_all_versions_v2"):
+                      all_v2 = Apk.get_all_versions_v2(cc)
+                      if all_v2:
+                          gv = all_v2[-1]
+                  if gv is None and hasattr(Apk, "get_latest_version"):
+                      gv = Apk.get_latest_version(cc)
+                  if gv is None:
+                      raise RuntimeError(f"Khong tim thay phien ban moi nhat cho {cc_str}")
 
-          # Fallback: do theo ID bang find_file/get_file neu quet pack rong
-          if sum(file_counts.values()) == 0:
-              lookup_fn = getattr(game_packs, "find_file", None) or getattr(game_packs, "get_file", None)
-              if callable(lookup_fn):
-                  print(f"Fallback scanning IDs via {lookup_fn.__name__}...", flush=True)
-                  for uid in range(0, 1000):
-                      for form in ("f", "c", "s", "u"):
-                          prefix = f"{uid:03d}_{form}"
+              ver_label = f"{gv.to_string()}-{cc_str}"
+              print(f"\n================ [{ver_label}] ================", flush=True)
+
+              apk = Apk(gv, cc)
+              ok = False
+              if hasattr(apk, "download_v2"):
+                  try:
+                      ok = call_with_supported_kwargs(apk.download_v2, force=False, progress=None)
+                  except Exception as e:
+                      print(f"[{cc_str}] download_v2 err: {e}", flush=True)
+              if not ok and hasattr(apk, "download"):
+                  ok = call_with_supported_kwargs(apk.download, force=False, progress=None)
+              if not ok:
+                  raise RuntimeError(f"Khong tai duoc APK cho {ver_label}")
+
+              print(f"[{cc_str}] Extracting APK...", flush=True)
+              call_with_supported_kwargs(apk.extract, decode_resources=False, force=False)
+
+              print(f"[{cc_str}] Downloading server files (DLC/Collab/New Units)...", flush=True)
+              if hasattr(apk, "download_server_files"):
+                  try:
+                      print(f"[{cc_str}] download_server_files signature: {inspect.signature(apk.download_server_files)}", flush=True)
+                      call_with_supported_kwargs(
+                          apk.download_server_files,
+                          display=False,
+                          force=False,
+                          copy=True,
+                          all_langs=False,
+                      )
+                  except Exception as e:
+                      print(f"[{cc_str}] Warning download_server_files: {e}", flush=True)
+              if hasattr(apk, "copy_server_files"):
+                  try:
+                      call_with_supported_kwargs(apk.copy_server_files)
+                  except Exception as e:
+                      print(f"[{cc_str}] Warning copy_server_files: {e}", flush=True)
+
+              # Đảm bảo toàn bộ .pack/.list trong thư mục server đã chép sang thư mục packs/assets
+              try:
+                  server_path_fn = getattr(apk, "get_server_path", None)
+                  packs_path_fn = getattr(apk, "get_packs_path", None) or getattr(apk, "get_assets_folder_path", None)
+                  if callable(server_path_fn) and callable(packs_path_fn):
+                      sp = str(server_path_fn())
+                      pp = str(packs_path_fn())
+                      if os.path.isdir(sp) and os.path.isdir(pp):
+                          copied_extra = 0
+                          for fn in os.listdir(sp):
+                              if fn.endswith((".pack", ".list")):
+                                  src = os.path.join(sp, fn)
+                                  dst = os.path.join(pp, fn)
+                                  if not os.path.exists(dst) or os.path.getsize(src) != os.path.getsize(dst):
+                                      shutil.copy2(src, dst)
+                                      copied_extra += 1
+                          print(f"[{cc_str}] Server dir={sp} -> copied {copied_extra} extra .pack/.list into {pp}", flush=True)
+              except Exception as e:
+                  print(f"[{cc_str}] Note server copy check: {e}", flush=True)
+
+              print(f"[{cc_str}] Loading GamePacks...", flush=True)
+              game_packs = GamePacks.from_apk(apk)
+
+              pack_objs = []
+              for _, v in vars(game_packs).items():
+                  if isinstance(v, dict) and v:
+                      pack_objs.extend(v.values())
+                  elif isinstance(v, (list, tuple)) and v:
+                      pack_objs.extend(v)
+
+              before_files = sum(file_counts.values())
+              before_cats = len(cat_ids_found)
+              before_enemies = len(enemy_ids_found)
+              print(f"[{cc_str}] Scanning {len(pack_objs)} pack objects...", flush=True)
+
+              for pack in pack_objs:
+                  entries = []
+                  if hasattr(pack, "get_files") and callable(pack.get_files):
+                      try:
+                          gf = pack.get_files()
+                          if isinstance(gf, dict):
+                              entries = list(gf.items())
+                          elif isinstance(gf, (list, tuple)):
+                              for item in gf:
+                                  fn = getattr(item, "file_name", None) or getattr(item, "name", None)
+                                  if fn:
+                                      entries.append((fn, item))
+                      except Exception:
+                          pass
+
+                  if not entries and hasattr(pack, "get_file_names") and callable(pack.get_file_names):
+                      try:
+                          for fn in pack.get_file_names():
+                              entries.append((fn, None))
+                      except Exception:
+                          pass
+
+                  if not entries and hasattr(pack, "__dict__"):
+                      for _, pv in vars(pack).items():
+                          if isinstance(pv, dict) and pv:
+                              first_k = next(iter(pv.keys()))
+                              if isinstance(first_k, str):
+                                  entries = list(pv.items())
+                                  break
+
+                  for fn, fobj in entries:
+                      pack_id, arc_path, _ = route_file(fn)
+                      if not pack_id or arc_path in seen_paths:
+                          continue
+                      if fobj is None and hasattr(pack, "get_file"):
+                          try:
+                              fobj = pack.get_file(fn)
+                          except Exception:
+                              fobj = None
+                      raw = to_raw_bytes(fobj)
+                      if raw:
+                          write_entry(fn, raw)
+
+              if sum(file_counts.values()) == before_files:
+                  lookup_fn = getattr(game_packs, "find_file", None) or getattr(game_packs, "get_file", None)
+                  if callable(lookup_fn):
+                      print(f"[{cc_str}] Fallback scanning IDs via {lookup_fn.__name__}...", flush=True)
+                      for uid in range(0, 1100):
+                          for form in ("f", "c", "s", "u"):
+                              prefix = f"{uid:03d}_{form}"
+                              png_raw = to_raw_bytes(lookup_fn(f"{prefix}.png"))
+                              if not png_raw:
+                                  continue
+                              write_entry(f"{prefix}.png", png_raw)
+                              for ext in (".imgcut", ".mamodel"):
+                                  raw = to_raw_bytes(lookup_fn(f"{prefix}{ext}"))
+                                  if raw:
+                                      write_entry(f"{prefix}{ext}", raw)
+                              for i in range(6):
+                                  raw = to_raw_bytes(lookup_fn(f"{prefix}{i:02d}.maanim"))
+                                  if raw:
+                                      write_entry(f"{prefix}{i:02d}.maanim", raw)
+                      for eid in range(0, 1050):
+                          prefix = f"{eid:03d}_e"
                           png_raw = to_raw_bytes(lookup_fn(f"{prefix}.png"))
                           if not png_raw:
                               continue
@@ -257,20 +343,23 @@ jobs:
                               raw = to_raw_bytes(lookup_fn(f"{prefix}{i:02d}.maanim"))
                               if raw:
                                   write_entry(f"{prefix}{i:02d}.maanim", raw)
-                  for eid in range(0, 950):
-                      prefix = f"{eid:03d}_e"
-                      png_raw = to_raw_bytes(lookup_fn(f"{prefix}.png"))
-                      if not png_raw:
-                          continue
-                      write_entry(f"{prefix}.png", png_raw)
-                      for ext in (".imgcut", ".mamodel"):
-                          raw = to_raw_bytes(lookup_fn(f"{prefix}{ext}"))
-                          if raw:
-                              write_entry(f"{prefix}{ext}", raw)
-                      for i in range(6):
-                          raw = to_raw_bytes(lookup_fn(f"{prefix}{i:02d}.maanim"))
-                          if raw:
-                              write_entry(f"{prefix}{i:02d}.maanim", raw)
+
+              added_files = sum(file_counts.values()) - before_files
+              added_cats = len(cat_ids_found) - before_cats
+              added_enemies = len(enemy_ids_found) - before_enemies
+              print(f"[{ver_label}] Added: +{added_files} files (+{added_cats} cats, +{added_enemies} enemies)", flush=True)
+              return ver_label
+
+          version_tags = []
+          for idx, code in enumerate(cc_list):
+              try:
+                  v_str = gv_input if (idx == 0 and gv_input) else ""
+                  ver_label = extract_from_country(code, v_str)
+                  version_tags.append(ver_label)
+              except Exception as e:
+                  print(f"ERROR extracting {code}: {e}", flush=True)
+                  if not version_tags and idx == len(cc_list) - 1:
+                      raise
 
           for zf in zip_handles.values():
               zf.close()
@@ -278,6 +367,12 @@ jobs:
           total_files = sum(file_counts.values())
           if total_files == 0:
               raise SystemExit("0 animation files extracted!")
+
+          print("\n================ COVERAGE SUMMARY ================", flush=True)
+          print(f"Cats extracted   : {len(cat_ids_found)} unique IDs (max ID = {max(cat_ids_found) if cat_ids_found else -1})", flush=True)
+          print(f"Enemies extracted: {len(enemy_ids_found)} unique IDs (max ID = {max(enemy_ids_found) if enemy_ids_found else -1})", flush=True)
+          print(f"Check #791 in packs: {791 in cat_ids_found} | Check #881 in packs: {881 in cat_ids_found}", flush=True)
+          print(f"Top 15 highest Cat IDs: {sorted(cat_ids_found)[-15:]}", flush=True)
 
           def sha256_file(path):
               h = hashlib.sha256()
@@ -306,7 +401,7 @@ jobs:
               print(f"  Pack {filename}: {file_counts[pack_id]} files, {sz / (1024*1024):.1f} MB", flush=True)
 
           manifest = {
-              "version": version_str,
+              "version": "+".join(version_tags),
               "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "total_bytes": total_bytes,
               "packs": manifest_packs,
@@ -330,5 +425,5 @@ jobs:
             gh release create "$TAG" release_packs/* \
               --repo "${{ github.repository }}" \
               --title "Full Unit Animation Packs" \
-              --notes "Gói tài nguyên Full Animation tự động trích xuất từ server Battle Cats cho Hina TBCBook."
+              --notes "Gói tài nguyên Full Animation tự động trích xuất từ server Battle Cats (JP + EN) cho Hina TBCBook."
           fi
