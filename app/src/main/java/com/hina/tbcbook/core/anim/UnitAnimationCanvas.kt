@@ -32,9 +32,9 @@ import kotlin.math.sqrt
 
 /**
  * Lõi tính toán khung xương & vẽ 1 khung hình (30 FPS) theo chuẩn Battle Cats:
- * - Bỏ qua vẽ các xương giả (dummy bone có unitId < 0) nhưng vẫn kế thừa transform cho xương con
- * - Xử lý đầy đủ modId = 1 (unitId ẩn/hiện) và các kênh biến đổi vị trí, góc xoay, tỉ lệ, độ mờ, lật
- * - Đo khung bao theo pixel thực (alpha >= 24) để phóng to Uber/Legend chuẩn tỉ lệ
+ * - Bỏ qua vẽ xương giả (dummy bone có unitId < 0) nhưng vẫn kế thừa transform cho xương con
+ * - Kênh opacity (modId = 12) gán trực tiếp theo giá trị keyframe để hiệu ứng ẩn ban đầu vẫn hiện khi đánh
+ * - Đo khung bao theo pixel thực (alpha >= 24) để căn giữa & phóng to chuẩn tỉ lệ
  */
 object UnitAnimRenderer {
 
@@ -110,7 +110,7 @@ object UnitAnimRenderer {
                     9 -> pose.scaleX *= (value / scaleUnit)
                     10 -> pose.scaleY *= (value / scaleUnit)
                     11 -> pose.rotationDeg += value * 360f / angleUnit
-                    12 -> pose.opacity *= (value / opacityUnit)
+                    12 -> pose.opacity = (value / opacityUnit).coerceIn(0f, 1f)
                     13 -> pose.flipX = value.roundToInt() != 0
                     14 -> pose.flipY = value.roundToInt() != 0
                 }
@@ -119,9 +119,6 @@ object UnitAnimRenderer {
         return poses
     }
 
-    /**
-     * Quét gọn vùng pixel thực (alpha >= 24) trong một ô cắt .imgcut để loại bỏ viền trong suốt thừa.
-     */
     private fun computeTrimmedCutRect(bmp: Bitmap, cut: ImgCutRect): RectF? {
         val sx = cut.x.coerceIn(0, bmp.width)
         val sy = cut.y.coerceIn(0, bmp.height)
@@ -166,9 +163,6 @@ object UnitAnimRenderer {
         )
     }
 
-    /**
-     * Đo khung bao thân hình thật của unit (bỏ qua xương dummy unitId < 0, viền trong suốt & hào quang glow phụ).
-     */
     fun measureAnimBounds(bundle: UnitAnimBundle, anim: MaAnim?): RectF {
         val cuts = bundle.imgCut.cuts
         val bmp = bundle.spriteSheet
@@ -237,7 +231,6 @@ object UnitAnimRenderer {
             }
 
             for (pose in poses) {
-                // Xương dummy / bị ẩn theo unitId < 0 không hiển thị nên không tính vào khung bao
                 if (pose.unitId < 0) continue
                 val trimmed = getTrimmed(pose.imgcutId) ?: continue
 
@@ -334,7 +327,6 @@ object UnitAnimRenderer {
         val cuts = bundle.imgCut.cuts
         val bmp = bundle.spriteSheet
         for (pose in drawOrder) {
-            // Bỏ qua xương dummy (unitId = -1) để không vẽ ảnh gốc đứng im gây phân thân
             if (pose.unitId < 0) continue
             val cutId = pose.imgcutId
             if (cutId !in cuts.indices) continue
@@ -445,9 +437,6 @@ object UnitAnimRenderer {
     }
 }
 
-/**
- * Thẻ xem trước Animation 30 FPS (tự động căn tỉ lệ theo mật độ màn hình cho cả Cat bé lẫn Uber/Boss).
- */
 @Composable
 fun UnitAnimationPreviewCard(
     bundle: UnitAnimBundle,
