@@ -43,6 +43,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -96,7 +97,9 @@ private enum class CatDetailTab(val label: String) {
 private data class AbilityDisplayRow(
     val iconKey: AbilityIconKey,
     val description: String,
-    val isTalent: Boolean = false
+    val isTalent: Boolean = false,
+    val traitIconKey: TraitIconKey? = null,
+    val talentId: Int? = null
 )
 
 private fun formStageLabel(formIndex: Int): String = when (formIndex) {
@@ -137,6 +140,20 @@ private fun animShortButtonLabel(type: AnimType): String {
     }
 }
 
+private fun talentIdToTargetTrait(talentId: Int): TraitIconKey? = when (talentId) {
+    33 -> TraitIconKey.RED
+    34 -> TraitIconKey.FLOATING
+    35 -> TraitIconKey.BLACK
+    36 -> TraitIconKey.METAL
+    37 -> TraitIconKey.ANGEL
+    38 -> TraitIconKey.ALIEN
+    39 -> TraitIconKey.ZOMBIE
+    40 -> TraitIconKey.RELIC
+    41 -> TraitIconKey.TRAITLESS
+    57 -> TraitIconKey.AKU
+    else -> null
+}
+
 private fun effectKindToAbilityIcon(kind: EffectKind): AbilityIconKey = when (kind) {
     EffectKind.STRONG_AGAINST -> AbilityIconKey.STRONG_AGAINST
     EffectKind.MASSIVE_DAMAGE -> AbilityIconKey.MASSIVE_DAMAGE
@@ -162,12 +179,40 @@ private fun effectKindToAbilityIcon(kind: EffectKind): AbilityIconKey = when (ki
     EffectKind.DEFENSE_UP_ORB -> AbilityIconKey.DEFENSE_UP
 }
 
+@Composable
+private fun TalentIconBadge(
+    talentId: Int,
+    fallbackAbility: AbilityIconKey,
+    wikiIconLoader: WikiIconLoader?,
+    size: Dp = 22.dp
+) {
+    // 1. Nhóm Talent thêm Target hệ -> hiển thị trực tiếp icon Trait chuẩn (Alien, Red, Aku...)
+    val targetTrait = talentIdToTargetTrait(talentId)
+    if (targetTrait != null) {
+        TbcTraitIconBadge(trait = targetTrait, wikiIconLoader = wikiIconLoader, size = size)
+        return
+    }
+    // 2. Các Talent khác -> ưu tiên ảnh theo đúng ID i/t/<id>.png trong wiki_icons.zip
+    val directBmp = remember(talentId, wikiIconLoader) { wikiIconLoader?.getTalentIconById(talentId) }
+    if (directBmp != null) {
+        Image(
+            bitmap = directBmp,
+            contentDescription = StatCalculator.talentDisplayName(talentId),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(size)
+        )
+        return
+    }
+    // 3. Dự phòng
+    TbcAbilityIconBadge(ability = fallbackAbility, wikiIconLoader = wikiIconLoader, size = size)
+}
+
 /**
- * Dựng danh sách từng dòng [Icon Ability — Mô tả tiếng Việt dễ hiểu] cho bảng Basic Info.
+ * Dựng danh sách từng dòng [Icon Ability / Trait — Mô tả tiếng Việt dễ hiểu] cho bảng Basic Info.
  */
 private fun buildAbilityDisplayRows(
     catForm: CatForm,
-    computed: ComputedCatStats,
+    talentLevels: Map<Int, Int>,
     effective: EffectiveStatResult,
     ccEffects: List<ComputedCcEffect>,
     useAverageProc: Boolean
@@ -431,10 +476,28 @@ private fun buildAbilityDisplayRows(
         }
     }
 
-    // 6. Các Talent đang kích hoạt (nếu có)
-    for (talText in computed.activeTalentEffects) {
-        val icon = TraitAbilityIconMapper.resolveSingleAbility(talText) ?: AbilityIconKey.ATTACK_UP
-        rows.add(AbilityDisplayRow(iconKey = icon, description = talText, isTalent = true))
+    // 6. Các Talent đang kích hoạt ở Form >= 3 (giữ đúng ID & gắn đúng Trait Icon cho Target Talent)
+    if (catForm.formIndex >= 2) {
+        for (talent in catForm.talents) {
+            val lv = talentLevels[talent.id] ?: 0
+            if (lv <= 0) continue
+            val tag = if (talent.isUltra) "[Ultra] " else ""
+            val desc = tag + StatCalculator.describeTalentAtLevel(talent, lv, catForm)
+            val targetTrait = talentIdToTargetTrait(talent.id)
+            val fallbackIcon = TraitAbilityIconMapper.resolveSingleAbility(
+                StatCalculator.talentDisplayName(talent.id)
+            ) ?: AbilityIconKey.ATTACK_UP
+
+            rows.add(
+                AbilityDisplayRow(
+                    iconKey = fallbackIcon,
+                    description = desc,
+                    isTalent = true,
+                    traitIconKey = targetTrait,
+                    talentId = talent.id
+                )
+            )
+        }
     }
 
     return rows
@@ -559,8 +622,8 @@ fun CatDetailScreen(
         TraitAbilityIconMapper.resolveTraits(computedStats.effectiveTraits)
     }
 
-    val abilityRows = remember(currentForm, computedStats, effectiveResult, ccEffects, useAverageProc) {
-        buildAbilityDisplayRows(currentForm, computedStats, effectiveResult, ccEffects, useAverageProc)
+    val abilityRows = remember(currentForm, talentLevels, effectiveResult, ccEffects, useAverageProc) {
+        buildAbilityDisplayRows(currentForm, talentLevels, effectiveResult, ccEffects, useAverageProc)
     }
 
     val isBuffedHp = effectiveResult.effectiveHp != effectiveResult.baseHp.toLong() ||
@@ -594,7 +657,7 @@ fun CatDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // === NỬA TRÁI: Sân khấu Animation 30 FPS gọn thoáng (bỏ dải thẻ che nhân vật) ===
+                // === NỬA TRÁI: Sân khấu Animation 30 FPS gọn thoáng ===
                 CatAnimationStageColumn(
                     catForm = currentForm,
                     formCount = catGroup.forms.size,
@@ -802,7 +865,6 @@ private fun CatAnimationStageColumn(
     onPrevCat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Chỉ hiển thị 4 nút Idle / Walk / Attack / KB gọn gàng ở góc trên-trái
     val availableAnimTypes = remember(bundle?.key) {
         val list = if (bundle == null) {
             AnimType.entries.filter { isCoreCatAnim(it) }.sortedBy { animSortRank(it) }
@@ -858,7 +920,6 @@ private fun CatAnimationStageColumn(
             .clipToBounds()
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Mở rộng tối đa không gian đứng cho nhân vật (chỉ chừa 1 dải tên mảnh ở sát đáy)
             val groundY = size.height - 46.dp.toPx()
             val stageTop = 42.dp.toPx()
             val stageH = (groundY - stageTop).coerceAtLeast(size.height * 0.56f)
@@ -917,7 +978,6 @@ private fun CatAnimationStageColumn(
             )
         }
 
-        // Góc trên-trái: 4 nút chọn Animation (Idle / Walk / Attack / KB)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -970,7 +1030,6 @@ private fun CatAnimationStageColumn(
             }
         }
 
-        // Dải tên gọn 1 dòng duy nhất sát đáy (không còn dải thẻ che nhân vật)
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1108,7 +1167,6 @@ private fun BasicInfoTabContent(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Thanh tiêu đề STATS
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1158,7 +1216,6 @@ private fun BasicInfoTabContent(
             }
         }
 
-        // 2. Lưới chỉ số chính + Icon Cat trực tiếp bên phải (không khung, không nút chữ — chạm vào để đổi Form)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1197,7 +1254,6 @@ private fun BasicInfoTabContent(
                 }
             }
 
-            // Icon Cat trực tiếp hoàn toàn, chạm vào tự đổi Form
             Box(
                 modifier = Modifier
                     .width(102.dp)
@@ -1232,7 +1288,6 @@ private fun BasicInfoTabContent(
             }
         }
 
-        // 3. Hàng chỉ số phụ gọn 5 ô
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1244,7 +1299,6 @@ private fun BasicInfoTabContent(
             CompactSubStatBox("FREQ", StatCalculator.formatSec(computed.attackCycleFrames), Modifier.weight(1f))
         }
 
-        // 4. Khối Trait (chỉ hiện thẳng icon) & Danh sách từng Ability ([Icon] — nội dung rõ ràng)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1254,7 +1308,7 @@ private fun BasicInfoTabContent(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Hàng Icon Trait trực tiếp (không viết tên Trait bằng chữ)
+            // Hàng Icon Trait trực tiếp
             if (traitIcons.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1270,18 +1324,37 @@ private fun BasicInfoTabContent(
                 }
             }
 
-            // Từng dòng Ability: [Icon Ability] - Nội dung chi tiết
+            // Từng dòng Ability & Talent: đúng Icon Trait (với Target Talent) hoặc Icon Ability / Talent
             abilityRows.forEach { row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    TbcAbilityIconBadge(
-                        ability = row.iconKey,
-                        wikiIconLoader = wikiIconLoader,
-                        size = 22.dp
-                    )
+                    when {
+                        row.traitIconKey != null -> {
+                            TbcTraitIconBadge(
+                                trait = row.traitIconKey,
+                                wikiIconLoader = wikiIconLoader,
+                                size = 22.dp
+                            )
+                        }
+                        row.talentId != null -> {
+                            TalentIconBadge(
+                                talentId = row.talentId,
+                                fallbackAbility = row.iconKey,
+                                wikiIconLoader = wikiIconLoader,
+                                size = 22.dp
+                            )
+                        }
+                        else -> {
+                            TbcAbilityIconBadge(
+                                ability = row.iconKey,
+                                wikiIconLoader = wikiIconLoader,
+                                size = 22.dp
+                            )
+                        }
+                    }
                     Text(
                         text = row.description,
                         color = if (row.isTalent) Color(0xFF6A1B9A) else TbcPalette.Ink,
@@ -1615,7 +1688,7 @@ private fun EffectAndLevelTabContent(
                     catForm.talents.forEach { talent ->
                         val curLv = talentLevels[talent.id] ?: 0
                         val talName = StatCalculator.talentDisplayName(talent.id)
-                        val talIcon = remember(talent.id) {
+                        val fallbackIcon = remember(talent.id) {
                             TraitAbilityIconMapper.resolveSingleAbility(talName) ?: AbilityIconKey.ATTACK_UP
                         }
                         Row(
@@ -1632,8 +1705,9 @@ private fun EffectAndLevelTabContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                TbcAbilityIconBadge(
-                                    ability = talIcon,
+                                TalentIconBadge(
+                                    talentId = talent.id,
+                                    fallbackAbility = fallbackIcon,
                                     wikiIconLoader = wikiIconLoader,
                                     size = 20.dp
                                 )
