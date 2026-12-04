@@ -32,9 +32,9 @@ import kotlin.math.sqrt
 
 /**
  * Lõi tính toán khung xương & vẽ 1 khung hình (30 FPS) theo chuẩn Battle Cats:
- * - Tọa độ (x, y) của bộ phận con tính trực tiếp từ tâm xoay (pivot) của bộ phận cha
- * - Đo khung bao bằng pixel thực (bỏ qua viền trong suốt & hào quang glow phụ) để phóng to Uber chuẩn tỉ lệ
- * - Nội suy Linear (0), Step (1), Exponential (2) và Lagrange Polynomial (3)
+ * - Bỏ qua vẽ các xương giả (dummy bone có unitId < 0) nhưng vẫn kế thừa transform cho xương con
+ * - Xử lý đầy đủ modId = 1 (unitId ẩn/hiện) và các kênh biến đổi vị trí, góc xoay, tỉ lệ, độ mờ, lật
+ * - Đo khung bao theo pixel thực (alpha >= 24) để phóng to Uber/Legend chuẩn tỉ lệ
  */
 object UnitAnimRenderer {
 
@@ -44,6 +44,7 @@ object UnitAnimRenderer {
     private class PartPose(
         val index: Int,
         var parentId: Int,
+        var unitId: Int,
         var imgcutId: Int,
         var zDepth: Int,
         var x: Float,
@@ -71,6 +72,7 @@ object UnitAnimRenderer {
             PartPose(
                 index = i,
                 parentId = p.parentId,
+                unitId = p.unitId,
                 imgcutId = p.imgcutId,
                 zDepth = p.zDepth,
                 x = p.x.toFloat(),
@@ -93,6 +95,7 @@ object UnitAnimRenderer {
                 val pose = poses[pIdx]
                 when (track.modId) {
                     0 -> pose.parentId = value.roundToInt()
+                    1 -> pose.unitId = value.roundToInt()
                     2 -> pose.imgcutId = value.roundToInt()
                     3 -> pose.zDepth = value.roundToInt()
                     4 -> pose.x += value
@@ -108,8 +111,8 @@ object UnitAnimRenderer {
                     10 -> pose.scaleY *= (value / scaleUnit)
                     11 -> pose.rotationDeg += value * 360f / angleUnit
                     12 -> pose.opacity *= (value / opacityUnit)
-                    13 -> if (value.roundToInt() != 0) pose.flipX = !pose.flipX
-                    14 -> if (value.roundToInt() != 0) pose.flipY = !pose.flipY
+                    13 -> pose.flipX = value.roundToInt() != 0
+                    14 -> pose.flipY = value.roundToInt() != 0
                 }
             }
         }
@@ -164,8 +167,7 @@ object UnitAnimRenderer {
     }
 
     /**
-     * Đo khung bao thân hình thật của unit (ưu tiên phần thân không phải hào quang glow,
-     * đã cắt bỏ viền trong suốt) để Uber/Legend phóng to chuẩn kích thước.
+     * Đo khung bao thân hình thật của unit (bỏ qua xương dummy unitId < 0, viền trong suốt & hào quang glow phụ).
      */
     fun measureAnimBounds(bundle: UnitAnimBundle, anim: MaAnim?): RectF {
         val cuts = bundle.imgCut.cuts
@@ -235,6 +237,8 @@ object UnitAnimRenderer {
             }
 
             for (pose in poses) {
+                // Xương dummy / bị ẩn theo unitId < 0 không hiển thị nên không tính vào khung bao
+                if (pose.unitId < 0) continue
                 val trimmed = getTrimmed(pose.imgcutId) ?: continue
 
                 matrix.reset()
@@ -313,7 +317,6 @@ object UnitAnimRenderer {
                 Triple(renderScale * rootFlipX, renderScale, 1f)
             }
 
-            // Tọa độ con trong .mamodel đã tính từ pivot của cha
             canvas.translate(pose.x * pSx, pose.y * pSy)
 
             val rotSign = if (pSx * pSy < 0f) -1f else 1f
@@ -331,6 +334,8 @@ object UnitAnimRenderer {
         val cuts = bundle.imgCut.cuts
         val bmp = bundle.spriteSheet
         for (pose in drawOrder) {
+            // Bỏ qua xương dummy (unitId = -1) để không vẽ ảnh gốc đứng im gây phân thân
+            if (pose.unitId < 0) continue
             val cutId = pose.imgcutId
             if (cutId !in cuts.indices) continue
             val cut = cuts[cutId]
