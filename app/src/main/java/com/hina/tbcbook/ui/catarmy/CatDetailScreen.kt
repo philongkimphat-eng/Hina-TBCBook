@@ -186,13 +186,11 @@ private fun TalentIconBadge(
     wikiIconLoader: WikiIconLoader?,
     size: Dp = 22.dp
 ) {
-    // 1. Nhóm Talent thêm Target hệ -> hiển thị trực tiếp icon Trait chuẩn (Alien, Red, Aku...)
     val targetTrait = talentIdToTargetTrait(talentId)
     if (targetTrait != null) {
         TbcTraitIconBadge(trait = targetTrait, wikiIconLoader = wikiIconLoader, size = size)
         return
     }
-    // 2. Các Talent khác -> ưu tiên ảnh theo đúng ID i/t/<id>.png trong wiki_icons.zip
     val directBmp = remember(talentId, wikiIconLoader) { wikiIconLoader?.getTalentIconById(talentId) }
     if (directBmp != null) {
         Image(
@@ -203,13 +201,9 @@ private fun TalentIconBadge(
         )
         return
     }
-    // 3. Dự phòng
     TbcAbilityIconBadge(ability = fallbackAbility, wikiIconLoader = wikiIconLoader, size = size)
 }
 
-/**
- * Dựng danh sách từng dòng [Icon Ability / Trait — Mô tả tiếng Việt dễ hiểu] cho bảng Basic Info.
- */
 private fun buildAbilityDisplayRows(
     catForm: CatForm,
     talentLevels: Map<Int, Int>,
@@ -219,7 +213,6 @@ private fun buildAbilityDisplayRows(
 ): List<AbilityDisplayRow> {
     val rows = mutableListOf<AbilityDisplayRow>()
 
-    // 1. Kiểu tấn công (Area / Single) + Foreswing / Backswing
     val fs = catForm.hits.joinToString("/") { "${it.hitFrame}f" }
     rows.add(
         AbilityDisplayRow(
@@ -229,7 +222,6 @@ private fun buildAbilityDisplayRows(
         )
     )
 
-    // 2. Long Distance / Omni Strike
     val ldHit = catForm.hits.firstOrNull { it.ldStart != null && it.ldWidth != null }
     val ldRangeText = if (ldHit != null) {
         val s = ldHit.ldStart!!
@@ -253,7 +245,6 @@ private fun buildAbilityDisplayRows(
         )
     }
 
-    // 3. Multi-Hit
     if (effective.hits.size > 1) {
         val hitNums = effective.hits.joinToString(" + ") { h ->
             fmtNum(if (useAverageProc) h.averageDamage else h.maxDamage)
@@ -266,7 +257,6 @@ private fun buildAbilityDisplayRows(
         )
     }
 
-    // 4. Các Ability gốc đọc trực tiếp từ rawAbilities kèm số liệu cụ thể
     val ccByName = ccEffects.associateBy { it.name.lowercase(Locale.US) }
     if (catForm.rawAbilities.isNotBlank()) {
         for (token in catForm.rawAbilities.split('|')) {
@@ -455,7 +445,6 @@ private fun buildAbilityDisplayRows(
         }
     }
 
-    // 5. Các miễn nhiễm đọc từ immunityMask
     val imm = catForm.immunityMask
     val immPairs = listOf(
         (1 shl 0) to (AbilityIconKey.IMMUNE_WEAKEN to "Miễn nhiễm giảm sát thương (Weaken)"),
@@ -476,7 +465,6 @@ private fun buildAbilityDisplayRows(
         }
     }
 
-    // 6. Các Talent đang kích hoạt ở Form >= 3 (giữ đúng ID & gắn đúng Trait Icon cho Target Talent)
     if (catForm.formIndex >= 2) {
         for (talent in catForm.talents) {
             val lv = talentLevels[talent.id] ?: 0
@@ -551,7 +539,6 @@ fun CatDetailScreen(
 
     var selectedAnimType by remember(catGroup.id, safeFormIdx) { mutableStateOf(AnimType.WALK) }
 
-    // --- TÍNH TOÁN CHỈ SỐ THỜI GIAN THỰC ---
     val statCtx = remember(level, chapterCostTier, talentLevels) {
         CatStatContext(
             level = level.coerceIn(1, maxTotalLevel),
@@ -657,7 +644,6 @@ fun CatDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // === NỬA TRÁI: Sân khấu Animation 30 FPS gọn thoáng ===
                 CatAnimationStageColumn(
                     catForm = currentForm,
                     formCount = catGroup.forms.size,
@@ -672,7 +658,6 @@ fun CatDetailScreen(
                         .fillMaxHeight()
                 )
 
-                // === NỬA PHẢI: Bảng 3 Tab kiểu Blue Archive × The Battle Cats ===
                 Column(
                     modifier = Modifier
                         .weight(0.54f)
@@ -865,6 +850,9 @@ private fun CatAnimationStageColumn(
     onPrevCat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Mặc định quay mặt sang TRÁI chuẩn game The Battle Cats
+    var flipHorizontal by remember(catForm.id, catForm.formIndex) { mutableStateOf(false) }
+
     val availableAnimTypes = remember(bundle?.key) {
         val list = if (bundle == null) {
             AnimType.entries.filter { isCoreCatAnim(it) }.sortedBy { animSortRank(it) }
@@ -949,7 +937,11 @@ private fun CatAnimationStageColumn(
                 val scale = min((size.width * 0.86f) / bw, (stageH * 0.94f) / bh)
                     .coerceIn(0.24f * density, 1.55f * density)
 
-                val originX = size.width * 0.5f + bounds.centerX() * scale
+                val originX = if (flipHorizontal) {
+                    size.width * 0.5f + bounds.centerX() * scale
+                } else {
+                    size.width * 0.5f - bounds.centerX() * scale
+                }
                 val originY = groundY - bounds.bottom * scale
 
                 drawIntoCanvas { composeCanvas ->
@@ -961,7 +953,7 @@ private fun CatAnimationStageColumn(
                         originX = originX,
                         originY = originY,
                         renderScale = scale,
-                        flipHorizontal = true,
+                        flipHorizontal = flipHorizontal,
                         paint = paint
                     )
                 }
@@ -1012,6 +1004,34 @@ private fun CatAnimationStageColumn(
                         fontWeight = FontWeight.Black
                     )
                 }
+            }
+
+            // Nút phụ nhỏ để lật hướng khi muốn soi góc khác
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(
+                        if (flipHorizontal) {
+                            Brush.verticalGradient(listOf(TbcPalette.BlueTop, TbcPalette.BlueBot))
+                        } else {
+                            Brush.verticalGradient(listOf(Color(0xCC3A2010), Color(0xCC1E1008)))
+                        }
+                    )
+                    .border(
+                        width = 1.2.dp,
+                        color = TbcPalette.GoldMid.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(7.dp)
+                    )
+                    .clickable { flipHorizontal = !flipHorizontal }
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "⇄",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black
+                )
             }
         }
 
@@ -1308,7 +1328,6 @@ private fun BasicInfoTabContent(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Hàng Icon Trait trực tiếp
             if (traitIcons.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1324,7 +1343,6 @@ private fun BasicInfoTabContent(
                 }
             }
 
-            // Từng dòng Ability & Talent: đúng Icon Trait (với Target Talent) hoặc Icon Ability / Talent
             abilityRows.forEach { row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
