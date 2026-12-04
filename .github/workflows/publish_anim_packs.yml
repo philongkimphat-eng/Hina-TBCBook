@@ -9,15 +9,20 @@ on:
         default: "jp+en"
         type: string
       game_version:
-        description: "Phiên bản cụ thể cho vùng đầu tiên (bỏ trống để tự lấy cao nhất giữa v1 & v2)"
+        description: "Phiên bản cụ thể (bỏ trống để tự đọc từ APK/XAPK)"
         required: false
         default: ""
         type: string
       apk_url:
-        description: "Link tải trực tiếp file APK mới nhất (tùy chọn, dùng nếu kho tbcml bị cũ)"
+        description: "Link tải trực tiếp file APK/XAPK mới nhất (tùy chọn)"
         required: false
         default: ""
         type: string
+      use_source_release:
+        description: "Đọc file APK/XAPK bạn đã upload lên Release tag 'source-apk'"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -40,8 +45,17 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install tbcml
-        run: python3 -m pip install -q -U tbcml PyQt5
+      - name: Install tbcml & curl_cffi
+        run: python3 -m pip install -q -U tbcml PyQt5 curl_cffi
+
+      - name: Download uploaded APK/XAPK from source-apk release (if enabled)
+        if: ${{ inputs.use_source_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/source_apks
+          gh release download source-apk --dir /tmp/source_apks --repo "${{ github.repository }}" --clobber
+          ls -lh /tmp/source_apks
 
       - name: Extract & chunk all unit animations
         env:
@@ -60,9 +74,18 @@ jobs:
           import pkgutil
           import re
           import shutil
-          import urllib.request
+          import subprocess
+          import tempfile
           import zipfile
           import tbcml
+          from curl_cffi import requests as cf_requests
+
+          PKG_BY_CC = {
+              "jp": "jp.co.ponos.battlecats",
+              "en": "jp.co.ponos.battlecatsen",
+              "tw": "jp.co.ponos.battlecatstw",
+              "kr": "jp.co.ponos.battlecatskr",
+          }
 
           def find_symbol(name):
               for mod in (tbcml, getattr(tbcml, "core", None)):
@@ -123,6 +146,157 @@ jobs:
                   nums.append(0)
               return tuple(nums[:3])
 
+          def normalize_ver_str(raw):
+              if not raw:
+                  return None
+              nums = re.findall(r"\d+", str(raw))
+              if len(nums) >= 3:
+                  return f"{int(nums[0])}.{int(nums[1])}.{int(nums[2])}"
+              if len(nums) == 2:
+                  return f"{int(nums[0])}.{int(nums[1])}.0"
+              return None
+
+          def resolve_tbcml_path(obj, *names):
+              for n in names:
+                  attr = getattr(obj, n, None)
+                  if attr is None:
+                      continue
+                  try:
+                      val = attr() if callable(attr) else attr
+                      if val is not None:
+                          p = getattr(val, "path", None)
+                          return str(p) if p is not None else str(val)
+                  except Exception:
+                      pass
+              return None
+
+          def find_aapt():
+              for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+                  root = os.environ.get(env_key, "")
+                  bt = os.path.join(root, "build-tools")
+                  if os.path.isdir(bt):
+                      for v in reversed(sorted(os.listdir(bt))):
+                          cand = os.path.join(bt, v, "aapt")
+                          if os.path.isfile(cand):
+                              return cand
+              return shutil.which("aapt")
+
+          def detect_apk_version(apk_file):
+              aapt = find_aapt()
+              if aapt:
+                  try:
+                      out = subprocess.check_output(
+                          [aapt, "dump", "badging", apk_file],
+                          text=True,
+                          errors="ignore",
+                          timeout=20,
+                      )
+                      m = re.search(r"versionName='([^']+)'", out)
+                      if m:
+                          return normalize_ver_str(m.group(1))
+                  except Exception as e:
+                      print(f"  aapt version detect note: {e}", flush=True)
+              return None
+
+          def download_zip_file(url, dest_path, label=""):
+              print(f"  Downloading {label}: {url}", flush=True)
+              try:
+                  sess = cf_requests.Session(impersonate="chrome")
+                  resp = sess.get(url, timeout=180, allow_redirects=True)
+                  ct = resp.headers.get("content-type", "")
+                  print(
+                      f"    -> HTTP {resp.status_code}, size={len(resp.content)/(1024*1024):.1f} MB, type={ct}",
+                      flush=True,
+                  )
+                  if resp.status_code == 200 and len(resp.content) > 15 * 1024 * 1024 and resp.content[:4] == b"PK\x03\x04":
+                      with open(dest_path, "wb") as f:
+                          f.write(resp.content)
+                      return True
+              except Exception as e:
+                  print(f"    -> Download failed: {e}", flush=True)
+              return False
+
+          def try_download_latest_from_apkpure(cc_str, work_dir):
+              pkg = PKG_BY_CC.get(cc_str)
+              if not pkg:
+                  return None
+              urls = [
+                  ("XAPK", f"https://d.apkpure.com/b/XAPK/{pkg}?version=latest"),
+                  ("APK", f"https://d.apkpure.com/b/APK/{pkg}?version=latest"),
+              ]
+              for kind, url in urls:
+                  dest = os.path.join(work_dir, f"apkpure_{cc_str}.{kind.lower()}")
+                  if download_zip_file(url, dest, f"APKPure {kind} ({pkg})"):
+                      return dest
+              return None
+
+          def find_uploaded_source_apk(cc_str, source_dir):
+              if not os.path.isdir(source_dir):
+                  return None
+              files = [
+                  os.path.join(source_dir, fn)
+                  for fn in sorted(os.listdir(source_dir))
+                  if fn.lower().endswith((".apk", ".xapk", ".apks"))
+              ]
+              if not files:
+                  return None
+              pkg = PKG_BY_CC.get(cc_str, "")
+              for fp in files:
+                  low = os.path.basename(fp).lower()
+                  if pkg and pkg in low:
+                      return fp
+              if cc_str == "en":
+                  for fp in files:
+                      low = os.path.basename(fp).lower()
+                      if "_en" in low or "-en" in low or "battlecatsen" in low:
+                          return fp
+              if cc_str == "jp":
+                  for fp in files:
+                      low = os.path.basename(fp).lower()
+                      if "battlecatsen" not in low and "_en" not in low and "-en" not in low:
+                          return fp
+              return files[0] if len(files) == 1 else None
+
+          def inspect_and_unpack_package(pkg_path, work_dir):
+              unpack_dir = os.path.join(work_dir, "unpacked_pkg")
+              os.makedirs(unpack_dir, exist_ok=True)
+
+              with zipfile.ZipFile(pkg_path, "r") as zf:
+                  names = zf.namelist()
+                  inner_apks = [n for n in names if n.lower().endswith(".apk")]
+                  if inner_apks:
+                      print(f"  Detected XAPK/APKS with {len(inner_apks)} inner APKs: {inner_apks}", flush=True)
+                      ver = None
+                      if "manifest.json" in names:
+                          try:
+                              mdata = json.loads(zf.read("manifest.json").decode("utf-8", errors="ignore"))
+                              ver = normalize_ver_str(mdata.get("version_name"))
+                              print(f"  XAPK manifest.json -> pkg={mdata.get('package_name')}, version={ver}", flush=True)
+                          except Exception as e:
+                              print(f"  manifest.json parse note: {e}", flush=True)
+                      extracted_apks = []
+                      for n in inner_apks:
+                          out_p = os.path.join(unpack_dir, os.path.basename(n))
+                          with zf.open(n) as src, open(out_p, "wb") as dst:
+                              shutil.copyfileobj(src, dst)
+                          extracted_apks.append(out_p)
+
+                      base_apk = None
+                      for ap in extracted_apks:
+                          bn = os.path.basename(ap).lower()
+                          if "base.apk" == bn or ("ponos" in bn and "config" not in bn):
+                              base_apk = ap
+                              break
+                      if base_apk is None:
+                          base_apk = max(extracted_apks, key=lambda p: os.path.getsize(p))
+
+                      if not ver:
+                          ver = detect_apk_version(base_apk)
+                      return base_apk, extracted_apks, ver
+
+              ver = detect_apk_version(pkg_path)
+              return pkg_path, [pkg_path], ver
+
           CountryCode = find_symbol("CountryCode")
           Apk = find_symbol("Apk")
           GamePacks = find_symbol("GamePacks")
@@ -131,6 +305,7 @@ jobs:
           cc_input = os.environ.get("CC_STR", "jp+en").strip().lower()
           gv_input = os.environ.get("GAME_VERSION", "").strip()
           apk_url_input = os.environ.get("APK_URL", "").strip()
+          source_dir = "/tmp/source_apks"
 
           cc_list = [x.strip() for x in re.split(r"[+,/\s]+", cc_input) if x.strip()]
           if not cc_list:
@@ -193,181 +368,175 @@ jobs:
                       enemy_ids_found.add(uid)
               return True
 
-          def pick_newest_version(cc, cc_str):
-              candidates = []
-              for method_name in ("get_latest_version", "get_latest_version_v2"):
-                  fn = getattr(Apk, method_name, None)
-                  if callable(fn):
-                      try:
-                          v = fn(cc)
-                          if v is not None:
-                              print(f"[{cc_str}] {method_name} -> {v.to_string()}", flush=True)
-                              candidates.append((version_tuple(v), method_name, v))
-                      except Exception as e:
-                          print(f"[{cc_str}] {method_name} error: {e}", flush=True)
-
-              for list_name in ("get_all_versions", "get_all_versions_v2"):
-                  fn = getattr(Apk, list_name, None)
-                  if callable(fn):
-                      try:
-                          vs = fn(cc) or []
-                          if vs:
-                              sorted_vs = sorted(vs, key=version_tuple)
-                              top5 = [x.to_string() for x in sorted_vs[-5:]]
-                              print(f"[{cc_str}] {list_name} (top 5) -> {top5}", flush=True)
-                              best = sorted_vs[-1]
-                              candidates.append((version_tuple(best), list_name, best))
-                      except Exception as e:
-                          print(f"[{cc_str}] {list_name} error: {e}", flush=True)
-
-              if not candidates:
-                  raise RuntimeError(f"Khong tim thay phien ban nao cho {cc_str}")
-              candidates.sort(key=lambda x: x[0])
-              return candidates[-1][2]
-
           def extract_from_country(cc_str, force_gv_str="", custom_apk_url=""):
               cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
-              gv = GameVersion.from_string(force_gv_str) if force_gv_str else pick_newest_version(cc, cc_str)
-              ver_label = f"{gv.to_string()}-{cc_str}"
-              print(f"\n================ [{ver_label}] ================", flush=True)
 
-              apk = Apk(gv, cc)
+              with tempfile.TemporaryDirectory() as work_dir:
+                  pkg_file = None
 
-              if custom_apk_url:
-                  print(f"[{cc_str}] Downloading custom APK from URL...", flush=True)
-                  local_dl = f"/tmp/custom_{cc_str}.apk"
-                  req = urllib.request.Request(custom_apk_url, headers={"User-Agent": "Mozilla/5.0"})
-                  with urllib.request.urlopen(req, timeout=180) as resp, open(local_dl, "wb") as out:
-                      shutil.copyfileobj(resp, out)
-                  if hasattr(apk, "apk_path"):
-                      dst = str(apk.apk_path)
-                      os.makedirs(os.path.dirname(dst), exist_ok=True)
-                      shutil.copy2(local_dl, dst)
-                  elif hasattr(Apk, "from_apk_path"):
-                      apk = Apk.from_apk_path(local_dl, cc=cc)
-                  ok = True
-              else:
-                  ok = False
-                  # Ưu tiên download() (v1: store mới nhất) trước, rồi mới fallback download_v2()
-                  for dl_name in ("download", "download_v2"):
-                      fn = getattr(apk, dl_name, None)
-                      if not callable(fn):
-                          continue
+                  # 1. Link APK/XAPK người dùng nhập trực tiếp
+                  if custom_apk_url:
+                      dest = os.path.join(work_dir, f"custom_{cc_str}.xapk")
+                      if download_zip_file(custom_apk_url, dest, "Custom APK_URL"):
+                          pkg_file = dest
+                      else:
+                          raise RuntimeError("Khong tai duoc file APK/XAPK hop le tu apk_url!")
+
+                  # 2. File APK/XAPK upload trên Release tag 'source-apk'
+                  if pkg_file is None:
+                      uploaded = find_uploaded_source_apk(cc_str, source_dir)
+                      if uploaded:
+                          print(f"[{cc_str}] Using uploaded file from source-apk: {os.path.basename(uploaded)}", flush=True)
+                          pkg_file = uploaded
+
+                  # 3. Tự động kéo bản mới nhất từ APKPure bằng curl_cffi
+                  if pkg_file is None:
+                      pkg_file = try_download_latest_from_apkpure(cc_str, work_dir)
+
+                  if pkg_file is not None:
+                      base_apk, all_apks, detected_ver = inspect_and_unpack_package(pkg_file, work_dir)
+                      ver_str = normalize_ver_str(force_gv_str) or detected_ver or "14.0.0"
+                      gv = GameVersion.from_string(ver_str)
+                      ver_label = f"{gv.to_string()}-{cc_str}"
+                      print(f"\n================ [{ver_label}] (Direct APK/XAPK) ================", flush=True)
+
+                      apk = Apk(gv, cc)
+                      apk_dst = resolve_tbcml_path(apk, "apk_path", "get_apk_path")
+                      if apk_dst:
+                          os.makedirs(os.path.dirname(apk_dst), exist_ok=True)
+                          shutil.copy2(base_apk, apk_dst)
+                          print(f"[{cc_str}] Placed base APK at {apk_dst}", flush=True)
+
                       try:
-                          print(f"[{cc_str}] Trying apk.{dl_name}()...", flush=True)
-                          res = call_with_supported_kwargs(fn, force=False, progress=None)
-                          if res:
-                              ok = True
-                              print(f"[{cc_str}] apk.{dl_name}() OK!", flush=True)
-                              break
+                          call_with_supported_kwargs(apk.extract, decode_resources=False, force=True)
                       except Exception as e:
-                          print(f"[{cc_str}] apk.{dl_name}() err: {e}", flush=True)
+                          print(f"[{cc_str}] apk.extract note (fallback to zipfile assets): {e}", flush=True)
 
-              if not ok:
-                  raise RuntimeError(f"Khong tai duoc APK cho {ver_label}")
+                      assets_dst = resolve_tbcml_path(apk, "get_assets_folder_path", "get_packs_path", "extracted_path")
+                      if assets_dst and not assets_dst.endswith("assets"):
+                          cand_assets = os.path.join(assets_dst, "assets")
+                          if os.path.isdir(cand_assets) or not os.path.isdir(assets_dst):
+                              assets_dst = cand_assets
+                      if assets_dst:
+                          os.makedirs(assets_dst, exist_ok=True)
+                          copied_from_apks = 0
+                          for sub_apk in all_apks:
+                              with zipfile.ZipFile(sub_apk, "r") as zf:
+                                  for name in zf.namelist():
+                                      low = name.lower()
+                                      if low.startswith("assets/") and low.endswith((".pack", ".list")):
+                                          out_file = os.path.join(assets_dst, os.path.basename(name))
+                                          with zf.open(name) as s, open(out_file, "wb") as d:
+                                              shutil.copyfileobj(s, d)
+                                          copied_from_apks += 1
+                          print(f"[{cc_str}] Extracted {copied_from_apks} .pack/.list files into {assets_dst}", flush=True)
+                  else:
+                      # 4. Fallback về kho tbcml v2 nếu APKPure bị chặn
+                      print(f"[{cc_str}] APKPure khong tai duoc -> fallback ve kho tbcml v2...", flush=True)
+                      gv = GameVersion.from_string(force_gv_str) if force_gv_str else Apk.get_latest_version_v2(cc)
+                      if gv is None:
+                          all_v2 = Apk.get_all_versions_v2(cc)
+                          gv = sorted(all_v2, key=version_tuple)[-1]
+                      ver_label = f"{gv.to_string()}-{cc_str}"
+                      print(f"\n================ [{ver_label}] (tbcml v2 fallback) ================", flush=True)
+                      apk = Apk(gv, cc)
+                      if not call_with_supported_kwargs(apk.download_v2, force=False, progress=None):
+                          raise RuntimeError(f"Khong tai duoc APK cho {ver_label}")
+                      call_with_supported_kwargs(apk.extract, decode_resources=False, force=False)
 
-              print(f"[{cc_str}] Extracting APK...", flush=True)
-              call_with_supported_kwargs(apk.extract, decode_resources=False, force=False)
-
-              print(f"[{cc_str}] Downloading server files (DLC/Collab/New Units)...", flush=True)
-              if hasattr(apk, "download_server_files"):
-                  try:
-                      call_with_supported_kwargs(
-                          apk.download_server_files,
-                          display=False,
-                          force=False,
-                          copy=True,
-                          all_langs=False,
-                      )
-                  except Exception as e:
-                      print(f"[{cc_str}] Warning download_server_files: {e}", flush=True)
-              if hasattr(apk, "copy_server_files"):
-                  try:
-                      call_with_supported_kwargs(apk.copy_server_files)
-                  except Exception as e:
-                      print(f"[{cc_str}] Warning copy_server_files: {e}", flush=True)
-
-              try:
-                  server_path_fn = getattr(apk, "get_server_path", None)
-                  packs_path_fn = getattr(apk, "get_packs_path", None) or getattr(apk, "get_assets_folder_path", None)
-                  if callable(server_path_fn) and callable(packs_path_fn):
-                      sp = str(server_path_fn())
-                      pp = str(packs_path_fn())
-                      if os.path.isdir(sp) and os.path.isdir(pp):
-                          copied_extra = 0
-                          for fn in os.listdir(sp):
-                              if fn.endswith((".pack", ".list")):
-                                  src = os.path.join(sp, fn)
-                                  dst = os.path.join(pp, fn)
-                                  if not os.path.exists(dst) or os.path.getsize(src) != os.path.getsize(dst):
-                                      shutil.copy2(src, dst)
-                                      copied_extra += 1
-                          print(f"[{cc_str}] Copied {copied_extra} extra server .pack/.list files", flush=True)
-              except Exception as e:
-                  print(f"[{cc_str}] Note server copy check: {e}", flush=True)
-
-              print(f"[{cc_str}] Loading GamePacks...", flush=True)
-              game_packs = GamePacks.from_apk(apk)
-
-              pack_objs = []
-              for _, v in vars(game_packs).items():
-                  if isinstance(v, dict) and v:
-                      pack_objs.extend(v.values())
-                  elif isinstance(v, (list, tuple)) and v:
-                      pack_objs.extend(v)
-
-              before_files = sum(file_counts.values())
-              before_cats = len(cat_ids_found)
-              before_enemies = len(enemy_ids_found)
-
-              for pack in pack_objs:
-                  entries = []
-                  if hasattr(pack, "get_files") and callable(pack.get_files):
+                  print(f"[{cc_str}] Downloading server files (DLC/Collab)...", flush=True)
+                  if hasattr(apk, "download_server_files"):
                       try:
-                          gf = pack.get_files()
-                          if isinstance(gf, dict):
-                              entries = list(gf.items())
-                          elif isinstance(gf, (list, tuple)):
-                              for item in gf:
-                                  fn = getattr(item, "file_name", None) or getattr(item, "name", None)
-                                  if fn:
-                                      entries.append((fn, item))
-                      except Exception:
-                          pass
-
-                  if not entries and hasattr(pack, "get_file_names") and callable(pack.get_file_names):
+                          call_with_supported_kwargs(
+                              apk.download_server_files,
+                              display=False,
+                              force=False,
+                              copy=True,
+                              all_langs=False,
+                          )
+                      except Exception as e:
+                          print(f"[{cc_str}] Warning download_server_files: {e}", flush=True)
+                  if hasattr(apk, "copy_server_files"):
                       try:
-                          for fn in pack.get_file_names():
-                              entries.append((fn, None))
-                      except Exception:
-                          pass
+                          call_with_supported_kwargs(apk.copy_server_files)
+                      except Exception as e:
+                          print(f"[{cc_str}] Warning copy_server_files: {e}", flush=True)
 
-                  if not entries and hasattr(pack, "__dict__"):
-                      for _, pv in vars(pack).items():
-                          if isinstance(pv, dict) and pv:
-                              first_k = next(iter(pv.keys()))
-                              if isinstance(first_k, str):
-                                  entries = list(pv.items())
-                                  break
+                  sp = resolve_tbcml_path(apk, "get_server_path")
+                  pp = resolve_tbcml_path(apk, "get_packs_path", "get_assets_folder_path")
+                  if sp and pp and os.path.isdir(sp) and os.path.isdir(pp):
+                      copied_extra = 0
+                      for fn in os.listdir(sp):
+                          if fn.endswith((".pack", ".list")):
+                              src = os.path.join(sp, fn)
+                              dst = os.path.join(pp, fn)
+                              if not os.path.exists(dst) or os.path.getsize(src) != os.path.getsize(dst):
+                                  shutil.copy2(src, dst)
+                                  copied_extra += 1
+                      print(f"[{cc_str}] Server files copied: {copied_extra}", flush=True)
 
-                  for fn, fobj in entries:
-                      pack_id, arc_path, _ = route_file(fn)
-                      if not pack_id or arc_path in seen_paths:
-                          continue
-                      if fobj is None and hasattr(pack, "get_file"):
+                  print(f"[{cc_str}] Loading GamePacks...", flush=True)
+                  game_packs = GamePacks.from_apk(apk)
+
+                  pack_objs = []
+                  for _, v in vars(game_packs).items():
+                      if isinstance(v, dict) and v:
+                          pack_objs.extend(v.values())
+                      elif isinstance(v, (list, tuple)) and v:
+                          pack_objs.extend(v)
+
+                  before_files = sum(file_counts.values())
+                  before_cats = len(cat_ids_found)
+                  before_enemies = len(enemy_ids_found)
+
+                  for pack in pack_objs:
+                      entries = []
+                      if hasattr(pack, "get_files") and callable(pack.get_files):
                           try:
-                              fobj = pack.get_file(fn)
+                              gf = pack.get_files()
+                              if isinstance(gf, dict):
+                                  entries = list(gf.items())
+                              elif isinstance(gf, (list, tuple)):
+                                  for item in gf:
+                                      fn = getattr(item, "file_name", None) or getattr(item, "name", None)
+                                      if fn:
+                                          entries.append((fn, item))
                           except Exception:
-                              fobj = None
-                      raw = to_raw_bytes(fobj)
-                      if raw:
-                          write_entry(fn, raw)
+                              pass
 
-              added_files = sum(file_counts.values()) - before_files
-              added_cats = len(cat_ids_found) - before_cats
-              added_enemies = len(enemy_ids_found) - before_enemies
-              print(f"[{ver_label}] Added: +{added_files} files (+{added_cats} cats, +{added_enemies} enemies)", flush=True)
-              return ver_label
+                      if not entries and hasattr(pack, "get_file_names") and callable(pack.get_file_names):
+                          try:
+                              for fn in pack.get_file_names():
+                                  entries.append((fn, None))
+                          except Exception:
+                              pass
+
+                      if not entries and hasattr(pack, "__dict__"):
+                          for _, pv in vars(pack).items():
+                              if isinstance(pv, dict) and pv:
+                                  first_k = next(iter(pv.keys()))
+                                  if isinstance(first_k, str):
+                                      entries = list(pv.items())
+                                      break
+
+                      for fn, fobj in entries:
+                          pack_id, arc_path, _ = route_file(fn)
+                          if not pack_id or arc_path in seen_paths:
+                              continue
+                          if fobj is None and hasattr(pack, "get_file"):
+                              try:
+                                  fobj = pack.get_file(fn)
+                              except Exception:
+                                  fobj = None
+                          raw = to_raw_bytes(fobj)
+                          if raw:
+                              write_entry(fn, raw)
+
+                  added_files = sum(file_counts.values()) - before_files
+                  added_cats = len(cat_ids_found) - before_cats
+                  added_enemies = len(enemy_ids_found) - before_enemies
+                  print(f"[{ver_label}] Added: +{added_files} files (+{added_cats} cats, +{added_enemies} enemies)", flush=True)
+                  return ver_label
 
           version_tags = []
           for idx, code in enumerate(cc_list):
@@ -445,5 +614,5 @@ jobs:
             gh release create "$TAG" release_packs/* \
               --repo "${{ github.repository }}" \
               --title "Full Unit Animation Packs" \
-              --notes "Gói tài nguyên Full Animation tự động trích xuất từ server Battle Cats (JP + EN) cho Hina TBCBook."
+              --notes "Gói tài nguyên Full Animation tự động trích xuất từ bản Battle Cats mới nhất cho Hina TBCBook."
           fi
