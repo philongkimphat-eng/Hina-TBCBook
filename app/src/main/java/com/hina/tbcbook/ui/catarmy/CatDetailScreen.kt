@@ -2242,4 +2242,3 @@ private fun SmallGoldPill(label: String, onClick: () -> Unit) {
         )
     }
 }
-```[cite: 29, 30]
