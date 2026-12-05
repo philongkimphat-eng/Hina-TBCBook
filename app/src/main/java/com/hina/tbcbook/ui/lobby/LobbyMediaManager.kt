@@ -44,6 +44,7 @@ class LobbyMediaManager(private val context: Context) {
     companion object {
         private const val BG_ASSET_DIR = "lobby/bg"
         private const val BGM_ASSET_DIR = "lobby/bgm"
+        private const val CAT_ARMY_BGM_DIR = "lobby/CatstatTheme"
         private const val CURRENCY_ASSET_DIR = "lobby/currency"
         private const val BUTTON_ICON_ASSET_DIR = "lobby/icons"
         private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp")
@@ -52,6 +53,7 @@ class LobbyMediaManager(private val context: Context) {
 
     private var mediaPlayer: MediaPlayer? = null
     private var currentTrackName: String? = null
+    private var currentZoneKey: String? = null
     private var lastBgFile: String? = null
     private var lastBgmFile: String? = null
     private var lastHeroCatId: Int? = null
@@ -77,7 +79,7 @@ class LobbyMediaManager(private val context: Context) {
         context.assets.list(BGM_ASSET_DIR)
             ?.filter { name ->
                 val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
-                ext in AUDIO_EXTS
+                ext in AUDIO_EXTS && !name.lowercase(Locale.US).contains("catstattheme")
             }
             ?.sorted()
             .orEmpty()
@@ -152,8 +154,60 @@ class LobbyMediaManager(private val context: Context) {
         lastBgmFile = chosen
 
         val cachedFile = ensureCachedAudio("$BGM_ASSET_DIR/$chosen", chosen) ?: return null
-        stopBgm()
+        return playLoopingFile(
+            file = cachedFile,
+            trackTitle = chosen.substringBeforeLast('.'),
+            zoneKey = "LOBBY:$chosen"
+        )
+    }
 
+    /**
+     * Phát nhạc nền CatstatTheme.mp3 cho toàn bộ khu vực Cat Army (List + Detail).
+     * Nếu đang phát sẵn thì giữ nguyên vị trí nhạc, không khởi động lại từ đầu.
+     */
+    fun startCatArmyBgm(): String? {
+        val existing = mediaPlayer
+        if (currentZoneKey == "CAT_ARMY" && existing != null) {
+            val vol = if (isMuted) 0f else 0.75f
+            runCatching {
+                existing.setVolume(vol, vol)
+                if (!existing.isPlaying) existing.start()
+            }
+            return currentTrackName
+        }
+
+        val candidates = LinkedHashSet<Pair<String, String>>()
+        runCatching {
+            context.assets.list(CAT_ARMY_BGM_DIR)
+                ?.filter { name ->
+                    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+                    ext in AUDIO_EXTS
+                }
+                ?.sorted()
+                ?.forEach { fileName ->
+                    candidates.add("$CAT_ARMY_BGM_DIR/$fileName" to "catarmy_$fileName")
+                }
+        }
+        candidates.add("$CAT_ARMY_BGM_DIR/CatstatTheme.mp3" to "catarmy_CatstatTheme.mp3")
+        candidates.add("lobby/CatstatTheme.mp3" to "catarmy_CatstatTheme.mp3")
+        candidates.add("$BGM_ASSET_DIR/CatstatTheme.mp3" to "catarmy_CatstatTheme.mp3")
+
+        var cachedFile: File? = null
+        for ((assetPath, cacheName) in candidates) {
+            cachedFile = ensureCachedAudio(assetPath, cacheName)
+            if (cachedFile != null) break
+        }
+        val readyFile = cachedFile ?: return null
+
+        return playLoopingFile(
+            file = readyFile,
+            trackTitle = "CatstatTheme",
+            zoneKey = "CAT_ARMY"
+        )
+    }
+
+    private fun playLoopingFile(file: File, trackTitle: String, zoneKey: String): String? {
+        stopBgm()
         return runCatching {
             val vol = if (isMuted) 0f else 0.75f
             val mp = MediaPlayer().apply {
@@ -163,15 +217,16 @@ class LobbyMediaManager(private val context: Context) {
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                setDataSource(cachedFile.absolutePath)
+                setDataSource(file.absolutePath)
                 isLooping = true
                 setVolume(vol, vol)
                 prepare()
                 start()
             }
             mediaPlayer = mp
-            currentTrackName = chosen.substringBeforeLast('.')
-            currentTrackName
+            currentTrackName = trackTitle
+            currentZoneKey = zoneKey
+            trackTitle
         }.getOrNull()
     }
 
@@ -190,6 +245,7 @@ class LobbyMediaManager(private val context: Context) {
         }
         mediaPlayer = null
         currentTrackName = null
+        currentZoneKey = null
     }
 
     fun currentBgmTitle(): String? = currentTrackName
