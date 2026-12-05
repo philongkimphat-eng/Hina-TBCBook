@@ -33,13 +33,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/**
- * Lõi tính toán khung xương & vẽ 1 khung hình (30 FPS) theo chuẩn Battle Cats:
- * - Mỗi track tính từ giá trị gốc .mamodel (không cộng/nhân chồng giữa nhiều track cùng modId)
- * - Tách riêng modId = 8 (globalScale) khỏi modId = 9/10 (scaleX/scaleY) và modId = 50/51 (extendX/Y)
- * - Bỏ qua vẽ xương giả (dummy bone có unitId < 0) nhưng vẫn kế thừa transform cho xương con
- * - Kênh opacity (modId = 12) gán trực tiếp theo giá trị keyframe để hiệu ứng ẩn ban đầu vẫn hiện khi đánh
- */
 object UnitAnimRenderer {
 
     private val DISCRETE_MODS = setOf(0, 1, 2, 3, 13, 14)
@@ -114,8 +107,8 @@ object UnitAnimRenderer {
                     6 -> pose.pivotX = base.pivotX.toFloat() + value
                     7 -> pose.pivotY = base.pivotY.toFloat() + value
                     8 -> pose.globalScale = value / scaleUnit
-                    9 -> pose.scaleX = (base.scaleX / scaleUnit) * (value / scaleUnit)
-                    10 -> pose.scaleY = (base.scaleY / scaleUnit) * (value / scaleUnit)
+                    9 -> pose.scaleX = value / scaleUnit
+                    10 -> pose.scaleY = value / scaleUnit
                     11 -> pose.rotationDeg = (base.rotation + value) * 360f / angleUnit
                     12 -> pose.opacity = (value / opacityUnit).coerceIn(0f, 1f)
                     13 -> pose.flipX = value.roundToInt() != 0
