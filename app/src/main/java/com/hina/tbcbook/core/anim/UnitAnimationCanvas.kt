@@ -24,17 +24,21 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
  * Lõi tính toán khung xương & vẽ 1 khung hình (30 FPS) theo chuẩn Battle Cats:
+ * - Mỗi track tính từ giá trị gốc .mamodel (không cộng/nhân chồng giữa nhiều track cùng modId)
+ * - Tách riêng modId = 8 (globalScale) khỏi modId = 9/10 (scaleX/scaleY) và modId = 50/51 (extendX/Y)
  * - Bỏ qua vẽ xương giả (dummy bone có unitId < 0) nhưng vẫn kế thừa transform cho xương con
  * - Kênh opacity (modId = 12) gán trực tiếp theo giá trị keyframe để hiệu ứng ẩn ban đầu vẫn hiện khi đánh
- * - Đo khung bao theo pixel thực (alpha >= 24) để căn giữa & phóng to chuẩn tỉ lệ
  */
 object UnitAnimRenderer {
 
@@ -53,12 +57,18 @@ object UnitAnimRenderer {
         var pivotY: Float,
         var scaleX: Float,
         var scaleY: Float,
+        var globalScale: Float = 1f,
+        var extendX: Float = 1f,
+        var extendY: Float = 1f,
         var rotationDeg: Float,
         var opacity: Float,
         var glow: Int,
         var flipX: Boolean = false,
         var flipY: Boolean = false
-    )
+    ) {
+        val effectiveScaleX: Float get() = scaleX * globalScale
+        val effectiveScaleY: Float get() = scaleY * globalScale
+    }
 
     private fun buildPoses(bundle: UnitAnimBundle, anim: MaAnim?, frame: Float): Array<PartPose> {
         val model = bundle.model
@@ -92,27 +102,28 @@ object UnitAnimRenderer {
                 val pIdx = track.partId
                 if (pIdx !in poses.indices) continue
                 val value = evaluateTrack(track, frame) ?: continue
+                val base = parts[pIdx]
                 val pose = poses[pIdx]
                 when (track.modId) {
                     0 -> pose.parentId = value.roundToInt()
                     1 -> pose.unitId = value.roundToInt()
                     2 -> pose.imgcutId = value.roundToInt()
                     3 -> pose.zDepth = value.roundToInt()
-                    4 -> pose.x += value
-                    5 -> pose.y += value
-                    6 -> pose.pivotX += value
-                    7 -> pose.pivotY += value
-                    8 -> {
-                        val s = value / scaleUnit
-                        pose.scaleX *= s
-                        pose.scaleY *= s
-                    }
-                    9 -> pose.scaleX *= (value / scaleUnit)
-                    10 -> pose.scaleY *= (value / scaleUnit)
-                    11 -> pose.rotationDeg += value * 360f / angleUnit
+                    4 -> pose.x = base.x.toFloat() + value
+                    5 -> pose.y = base.y.toFloat() + value
+                    6 -> pose.pivotX = base.pivotX.toFloat() + value
+                    7 -> pose.pivotY = base.pivotY.toFloat() + value
+                    8 -> pose.globalScale = value / scaleUnit
+                    9 -> pose.scaleX = (base.scaleX / scaleUnit) * (value / scaleUnit)
+                    10 -> pose.scaleY = (base.scaleY / scaleUnit) * (value / scaleUnit)
+                    11 -> pose.rotationDeg = (base.rotation + value) * 360f / angleUnit
                     12 -> pose.opacity = (value / opacityUnit).coerceIn(0f, 1f)
                     13 -> pose.flipX = value.roundToInt() != 0
                     14 -> pose.flipY = value.roundToInt() != 0
+                    50 -> pose.extendX = value / scaleUnit
+                    51 -> pose.extendY = value / scaleUnit
+                    52 -> pose.globalScale = value / scaleUnit
+                    53 -> pose.opacity = (value / opacityUnit).coerceIn(0f, 1f)
                 }
             }
         }
@@ -224,8 +235,8 @@ object UnitAnimRenderer {
                 }
 
                 return Triple(
-                    pSx * pose.scaleX,
-                    pSy * pose.scaleY,
+                    pSx * pose.effectiveScaleX,
+                    pSy * pose.effectiveScaleY,
                     (pAlpha * pose.opacity).coerceIn(0f, 1f)
                 )
             }
@@ -238,8 +249,10 @@ object UnitAnimRenderer {
                 val (accSx, accSy, accAlpha) = applyMatrixChain(pose.index, 0)
                 if (accAlpha <= 0.05f || accSx == 0f || accSy == 0f) continue
 
-                val drawSx = accSx * if (pose.flipX) -1f else 1f
-                val drawSy = accSy * if (pose.flipY) -1f else 1f
+                val drawSx = accSx * pose.extendX * if (pose.flipX) -1f else 1f
+                val drawSy = accSy * pose.extendY * if (pose.flipY) -1f else 1f
+                if (drawSx == 0f || drawSy == 0f) continue
+
                 matrix.preScale(drawSx, drawSy)
                 matrix.preTranslate(-pose.pivotX, -pose.pivotY)
 
@@ -318,8 +331,8 @@ object UnitAnimRenderer {
             }
 
             return Triple(
-                pSx * pose.scaleX,
-                pSy * pose.scaleY,
+                pSx * pose.effectiveScaleX,
+                pSy * pose.effectiveScaleY,
                 (pAlpha * pose.opacity).coerceIn(0f, 1f)
             )
         }
@@ -338,9 +351,10 @@ object UnitAnimRenderer {
             val (accSx, accSy, accAlpha) = applyChain(pose.index, 0)
 
             val alphaInt = (accAlpha * 255f).roundToInt().coerceIn(0, 255)
-            if (alphaInt > 0 && accSx != 0f && accSy != 0f) {
-                val drawSx = accSx * if (pose.flipX) -1f else 1f
-                val drawSy = accSy * if (pose.flipY) -1f else 1f
+            val drawSx = accSx * pose.extendX * if (pose.flipX) -1f else 1f
+            val drawSy = accSy * pose.extendY * if (pose.flipY) -1f else 1f
+
+            if (alphaInt > 0 && drawSx != 0f && drawSy != 0f) {
                 canvas.scale(drawSx, drawSy)
                 canvas.translate(-pose.pivotX, -pose.pivotY)
 
@@ -409,6 +423,15 @@ object UnitAnimRenderer {
                 k0.value + (k1.value - k0.value) * factor
             }
             3 -> evaluateLagrange(kfs, idx, localFrame)
+            4 -> {
+                val p = k0.easePower
+                val factor = when {
+                    p > 0 -> (1.0 - cos(PI * t.toDouble() * 0.5)).toFloat()
+                    p < 0 -> sin(PI * t.toDouble() * 0.5).toFloat()
+                    else -> ((1.0 - cos(PI * t.toDouble())) * 0.5).toFloat()
+                }
+                k0.value + (k1.value - k0.value) * factor
+            }
             else -> k0.value + (k1.value - k0.value) * t
         }
     }
