@@ -50,6 +50,12 @@ private enum class AppStage {
     CAT_DETAIL
 }
 
+private enum class ActiveAudioZone {
+    NONE,
+    LOBBY,
+    CAT_ARMY
+}
+
 private data class LoadedAppCore(
     val catGroups: List<CatGroup>,
     val catCombos: List<CatCombo>,
@@ -70,7 +76,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var lobbyMediaManager: LobbyMediaManager? = null
-    private var isInLobby: Boolean = false
+    private var activeAudioZone: ActiveAudioZone = ActiveAudioZone.NONE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,7 +99,7 @@ class MainActivity : ComponentActivity() {
                         lobbyMedia = media,
                         initialCrashLog = previousCrashLog,
                         onClearCrashLog = { runCatching { crashFile.delete() } },
-                        onLobbyActiveChanged = { active -> isInLobby = active }
+                        onAudioZoneChanged = { zone -> activeAudioZone = zone }
                     )
                 }
             }
@@ -118,7 +124,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (isInLobby) {
+        if (activeAudioZone != ActiveAudioZone.NONE) {
             runCatching { lobbyMediaManager?.resumeBgm() }
         }
     }
@@ -170,13 +176,14 @@ private fun HinaTbcBookRoot(
     lobbyMedia: LobbyMediaManager,
     initialCrashLog: String?,
     onClearCrashLog: () -> Unit,
-    onLobbyActiveChanged: (Boolean) -> Unit
+    onAudioZoneChanged: (ActiveAudioZone) -> Unit
 ) {
     val context = LocalContext.current
     val animPackManager = remember { AnimPackManager(context) }
 
     var crashLog by remember { mutableStateOf(initialCrashLog) }
     var stage by remember { mutableStateOf(AppStage.SPLASH) }
+    var isMuted by remember { mutableStateOf(lobbyMedia.isMuted) }
     var catGroups by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
     var catCombos by remember { mutableStateOf<List<CatCombo>>(emptyList()) }
     var animLoader by remember { mutableStateOf<AnimPackLoader?>(null) }
@@ -188,9 +195,14 @@ private fun HinaTbcBookRoot(
     }
     var lobbyVisitTrigger by remember { mutableIntStateOf(0) }
 
-    // Trạng thái Cat đang mở trong màn hình Chi tiết & danh sách để lướt < >
     var activeCatList by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
     var selectedCatIndex by remember { mutableIntStateOf(0) }
+
+    val toggleMute: () -> Unit = {
+        val next = !isMuted
+        isMuted = next
+        lobbyMedia.isMuted = next
+    }
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
@@ -232,14 +244,28 @@ private fun HinaTbcBookRoot(
     }
 
     LaunchedEffect(stage, crashLog) {
-        val active = crashLog == null && stage == AppStage.LOBBY
-        onLobbyActiveChanged(active)
-        if (!active) {
+        if (crashLog != null) {
+            onAudioZoneChanged(ActiveAudioZone.NONE)
             runCatching { lobbyMedia.pauseBgm() }
+            return@LaunchedEffect
+        }
+        when (stage) {
+            AppStage.LOBBY -> {
+                onAudioZoneChanged(ActiveAudioZone.LOBBY)
+            }
+            AppStage.CAT_ARMY_LIST, AppStage.CAT_DETAIL -> {
+                onAudioZoneChanged(ActiveAudioZone.CAT_ARMY)
+                withContext(Dispatchers.IO) {
+                    runCatching { lobbyMedia.startCatArmyBgm() }
+                }
+            }
+            AppStage.SPLASH, AppStage.ANIM_DOWNLOAD -> {
+                onAudioZoneChanged(ActiveAudioZone.NONE)
+                runCatching { lobbyMedia.pauseBgm() }
+            }
         }
     }
 
-    // Xử lý nút Back hệ thống của Android
     BackHandler(enabled = stage == AppStage.CAT_DETAIL || stage == AppStage.CAT_ARMY_LIST) {
         when (stage) {
             AppStage.CAT_DETAIL -> stage = AppStage.CAT_ARMY_LIST
@@ -313,6 +339,8 @@ private fun HinaTbcBookRoot(
                 iconLoader = iconLoader,
                 wikiIconLoader = wikiIconLoader,
                 currencyIcons = currencyIcons,
+                isMuted = isMuted,
+                onToggleMute = toggleMute,
                 onBack = {
                     lobbyVisitTrigger++
                     stage = AppStage.LOBBY
@@ -343,6 +371,8 @@ private fun HinaTbcBookRoot(
                     wikiIconLoader = wikiIconLoader,
                     animLoader = animLoader,
                     currencyIcons = currencyIcons,
+                    isMuted = isMuted,
+                    onToggleMute = toggleMute,
                     hasPrev = selectedCatIndex > 0,
                     hasNext = selectedCatIndex < list.lastIndex,
                     onPrevCat = { if (selectedCatIndex > 0) selectedCatIndex-- },
