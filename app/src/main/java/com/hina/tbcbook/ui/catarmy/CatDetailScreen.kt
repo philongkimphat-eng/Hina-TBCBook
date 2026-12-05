@@ -499,6 +499,8 @@ fun CatDetailScreen(
     wikiIconLoader: WikiIconLoader?,
     animLoader: AnimPackLoader?,
     currencyIcons: List<ImageBitmap>,
+    isMuted: Boolean = false,
+    onToggleMute: () -> Unit = {},
     hasPrev: Boolean,
     hasNext: Boolean,
     onPrevCat: () -> Unit,
@@ -651,6 +653,8 @@ fun CatDetailScreen(
                     bundle = animBundle,
                     selectedAnimType = selectedAnimType,
                     onSelectAnimType = { selectedAnimType = it },
+                    isMuted = isMuted,
+                    onToggleMute = onToggleMute,
                     hasPrev = hasPrev,
                     onPrevCat = onPrevCat,
                     modifier = Modifier
@@ -846,6 +850,8 @@ private fun CatAnimationStageColumn(
     bundle: UnitAnimBundle?,
     selectedAnimType: AnimType,
     onSelectAnimType: (AnimType) -> Unit,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
     hasPrev: Boolean,
     onPrevCat: () -> Unit,
     modifier: Modifier = Modifier
@@ -1028,6 +1034,34 @@ private fun CatAnimationStageColumn(
             ) {
                 Text(
                     text = "⇄",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+
+            // Nút bật / tắt nhạc nền Cat Army
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(
+                        if (isMuted) {
+                            Brush.verticalGradient(listOf(Color(0xCC546E7A), Color(0xCC263238)))
+                        } else {
+                            Brush.verticalGradient(listOf(TbcPalette.BlueTop, TbcPalette.BlueBot))
+                        }
+                    )
+                    .border(
+                        width = 1.2.dp,
+                        color = TbcPalette.GoldMid.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(7.dp)
+                    )
+                    .clickable { onToggleMute() }
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isMuted) "🔇" else "🔊",
                     color = Color.White,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Black
@@ -2208,3 +2242,4 @@ private fun SmallGoldPill(label: String, onClick: () -> Unit) {
         )
     }
 }
+```[cite: 29, 30]
