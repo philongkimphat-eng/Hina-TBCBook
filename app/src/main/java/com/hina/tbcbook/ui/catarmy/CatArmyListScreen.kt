@@ -234,6 +234,8 @@ fun CatArmyListScreen(
     iconLoader: IconPackLoader?,
     wikiIconLoader: WikiIconLoader?,
     currencyIcons: List<ImageBitmap>,
+    isMuted: Boolean = false,
+    onToggleMute: () -> Unit = {},
     onBack: () -> Unit,
     onHome: () -> Unit,
     onSelectCat: (selected: CatGroup, currentList: List<CatGroup>) -> Unit
@@ -350,7 +352,7 @@ fun CatArmyListScreen(
                 .background(TbcPalette.WoodDark)
                 .border(3.dp, TbcPalette.Ink, RoundedCornerShape(14.dp))
         ) {
-            // A. Thanh công cụ: Cat List | Các tab Rarity | Tìm kiếm | Bộ lọc Trait/Effect | Sắp xếp
+            // A. Thanh công cụ: Cat List | Các tab Rarity | Tìm kiếm | Bộ lọc Trait/Effect | Sắp xếp | Nhạc nền
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -399,7 +401,7 @@ fun CatArmyListScreen(
                     modifier = Modifier.height(30.dp)
                 )
 
-                // Nút Bộ lọc Trait / Effect / Ability (đặt ở vị trí nút Lv.)
+                // Nút Bộ lọc Trait / Effect / Ability
                 TbcComicActionButton(
                     label = if (activeFilterCount > 0) "Lọc ($activeFilterCount)" else "Lọc Trait/Eff",
                     onClick = { filterDialogOpen = true },
@@ -427,6 +429,19 @@ fun CatArmyListScreen(
                     fontSize = 10.5.sp,
                     cornerRadius = 8.dp,
                     horizontalPadding = 8.dp,
+                    modifier = Modifier.height(30.dp)
+                )
+
+                // Nút Bật / Tắt nhạc nền Cat Army
+                TbcComicActionButton(
+                    label = if (isMuted) "🔇" else "🔊",
+                    onClick = onToggleMute,
+                    topColor = if (isMuted) Color(0xFFB0BEC5) else Color(0xFF81D4FA),
+                    botColor = if (isMuted) Color(0xFF546E7A) else Color(0xFF0288D1),
+                    textColor = Color.White,
+                    fontSize = 11.sp,
+                    cornerRadius = 8.dp,
+                    horizontalPadding = 7.dp,
                     modifier = Modifier.height(30.dp)
                 )
             }
