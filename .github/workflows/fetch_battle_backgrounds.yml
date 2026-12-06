@@ -1,0 +1,312 @@
+name: Fetch Battle Backgrounds (tbcml)
+
+on:
+  workflow_dispatch:
+    inputs:
+      country_code:
+        description: "Phiên bản game (en / jp / tw)"
+        required: true
+        default: "en"
+        type: string
+      game_version:
+        description: "Phiên bản cụ thể (bỏ trống để tự lấy bản mới nhất)"
+        required: false
+        default: ""
+        type: string
+      bg_ids:
+        description: "Danh sách ID background (vd: all hoặc 0-30,45)"
+        required: true
+        default: "all"
+        type: string
+      commit_to_repo:
+        description: "Tự động commit vào app/src/main/assets/battle/backgrounds (true / false)"
+        required: true
+        default: "true"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  extract-battle-backgrounds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Hina-TBCBook
+        uses: actions/checkout@v4
+
+      - name: Install apktool
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar
+          printf '#!/usr/bin/env bash\nexec java -Xmx2g -jar /usr/local/bin/apktool.jar "$@"\n' | sudo tee /usr/local/bin/apktool > /dev/null
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tbcml
+        run: python3 -m pip install -q -U tbcml PyQt5
+
+      - name: Extract battle backgrounds from GamePacks
+        env:
+          QT_QPA_PLATFORM: offscreen
+          CC_STR: ${{ inputs.country_code }}
+          GAME_VERSION: ${{ inputs.game_version }}
+          BG_IDS: ${{ inputs.bg_ids }}
+        run: |
+          python3 - << 'EOF'
+          import importlib
+          import json
+          import os
+          import pkgutil
+          import re
+          import shutil
+          import zipfile
+          import tbcml
+
+          def find_symbol(name):
+              for mod in (tbcml, getattr(tbcml, "core", None)):
+                  if mod is not None and hasattr(mod, name):
+                      return getattr(mod, name)
+              if hasattr(tbcml, "__path__"):
+                  for _, modname, _ in pkgutil.walk_packages(tbcml.__path__, tbcml.__name__ + "."):
+                      try:
+                          sub = importlib.import_module(modname)
+                          if hasattr(sub, name):
+                              return getattr(sub, name)
+                      except Exception:
+                          pass
+              return None
+
+          def to_raw_bytes(obj):
+              if obj is None:
+                  return None
+              if isinstance(obj, (bytes, bytearray)):
+                  return bytes(obj)
+              for attr in ("dec_data", "data"):
+                  inner = getattr(obj, attr, None)
+                  if inner is not None and inner is not obj:
+                      res = to_raw_bytes(inner)
+                      if res is not None:
+                          return res
+              for method in ("to_bytes", "get_bytes", "to_bytes_io"):
+                  fn = getattr(obj, method, None)
+                  if callable(fn):
+                      try:
+                          val = fn()
+                          if isinstance(val, (bytes, bytearray)):
+                              return bytes(val)
+                          if hasattr(val, "getvalue"):
+                              return val.getvalue()
+                      except Exception:
+                          pass
+              return None
+
+          def parse_id_filter(raw_str):
+              s = raw_str.strip().lower()
+              if not s or s == "all":
+                  return None
+              result = set()
+              for part in s.split(","):
+                  part = part.strip()
+                  if "-" in part:
+                      a, b = part.split("-", 1)
+                      if a.strip().isdigit() and b.strip().isdigit():
+                          lo, hi = int(a.strip()), int(b.strip())
+                          result.update(range(min(lo, hi), max(lo, hi) + 1))
+                  elif part.isdigit():
+                      result.add(int(part))
+              return result
+
+          CountryCode = find_symbol("CountryCode")
+          Apk = find_symbol("Apk")
+          GamePacks = find_symbol("GamePacks")
+          GameVersion = find_symbol("GameVersion")
+
+          cc_str = os.environ.get("CC_STR", "en").lower()
+          cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
+          gv_input = os.environ.get("GAME_VERSION", "").strip()
+
+          if gv_input:
+              gv = GameVersion.from_string(gv_input)
+          else:
+              gv = Apk.get_latest_version_v2(cc)
+              if gv is None:
+                  all_v2 = Apk.get_all_versions_v2(cc)
+                  if not all_v2:
+                      raise SystemExit("v2 khong tra ve phien ban nao.")
+                  gv = all_v2[-1]
+
+          print(f"Target version: {gv.to_string()} ({cc})", flush=True)
+          apk = Apk(gv, cc)
+
+          ok = apk.download_v2(force=False)
+          if not ok:
+              ok = apk.download(force=False)
+          if not ok:
+              raise SystemExit("Khong tai duoc file APK.")
+
+          print("Extracting APK...", flush=True)
+          apk.extract(decode_resources=False, force=False)
+
+          print("Downloading & copying server files...", flush=True)
+          try:
+              apk.download_server_files(copy=True)
+              if hasattr(apk, "copy_server_files"):
+                  apk.copy_server_files()
+          except Exception as e:
+              print(f"Warning server files: {e}", flush=True)
+
+          print("Loading GamePacks...", flush=True)
+          game_packs = GamePacks.from_apk(apk)
+
+          all_files = {}
+          pack_objs = []
+          for _, v in vars(game_packs).items():
+              if isinstance(v, dict) and v:
+                  pack_objs.extend(v.values())
+              elif isinstance(v, (list, tuple)) and v:
+                  pack_objs.extend(v)
+
+          for pack in pack_objs:
+              entries = []
+              if hasattr(pack, "get_files") and callable(pack.get_files):
+                  try:
+                      gf = pack.get_files()
+                      if isinstance(gf, dict):
+                          entries = list(gf.items())
+                      elif isinstance(gf, (list, tuple)):
+                          for item in gf:
+                              fn = getattr(item, "file_name", None) or getattr(item, "name", None)
+                              if fn:
+                                  entries.append((fn, item))
+                  except Exception:
+                      pass
+
+              if not entries and hasattr(pack, "get_file_names") and callable(pack.get_file_names):
+                  try:
+                      for fn in pack.get_file_names():
+                          entries.append((fn, None))
+                  except Exception:
+                      pass
+
+              if not entries and hasattr(pack, "__dict__"):
+                  for _, pv in vars(pack).items():
+                      if isinstance(pv, dict) and pv:
+                          first_k = next(iter(pv.keys()))
+                          if isinstance(first_k, str):
+                              entries = list(pv.items())
+                              break
+
+              for fn, fobj in entries:
+                  key = fn.lower()
+                  if key in all_files:
+                      continue
+                  if fobj is None and hasattr(pack, "get_file"):
+                      try:
+                          fobj = pack.get_file(fn)
+                      except Exception:
+                          fobj = None
+                  raw = to_raw_bytes(fobj)
+                  if raw:
+                      all_files[key] = (fn, raw)
+
+          print(f"Indexed {len(all_files)} total files from GamePacks.", flush=True)
+
+          bg_id_set = parse_id_filter(os.environ.get("BG_IDS", "all"))
+          bg_re = re.compile(r"^bg_?(\d+)(?:_\d+)?\.(png|imgcut|mamodel|maanim)$", re.IGNORECASE)
+          bg_effect_re = re.compile(r"^bgEffect.*\.(png|imgcut|mamodel|maanim)$", re.IGNORECASE)
+
+          out_dir = "app/src/main/assets/battle/backgrounds"
+          if os.path.exists(out_dir):
+              shutil.rmtree(out_dir)
+          os.makedirs(out_dir, exist_ok=True)
+
+          saved_names = set()
+          bg_groups = {}
+          bg_effects = []
+
+          def save_file(real_name, raw):
+              if real_name not in saved_names:
+                  with open(os.path.join(out_dir, real_name), "wb") as f:
+                      f.write(raw)
+                  saved_names.add(real_name)
+
+          for key, (real_name, raw) in sorted(all_files.items(), key=lambda x: x[0]):
+              m = bg_re.match(real_name)
+              if m:
+                  bg_id = int(m.group(1))
+                  if bg_id_set is not None and bg_id not in bg_id_set:
+                      continue
+                  save_file(real_name, raw)
+                  entry = bg_groups.setdefault(bg_id, {
+                      "id": bg_id,
+                      "code": f"bg{bg_id:03d}",
+                      "png": None,
+                      "imgcut": None,
+                      "extra_files": []
+                  })
+                  lower = real_name.lower()
+                  if lower == f"bg{bg_id:03d}.png" or (lower.endswith(".png") and entry["png"] is None):
+                      entry["png"] = real_name
+                  elif lower == f"bg{bg_id:03d}.imgcut" or (lower.endswith(".imgcut") and entry["imgcut"] is None):
+                      entry["imgcut"] = real_name
+                  else:
+                      entry["extra_files"].append(real_name)
+                  continue
+
+              if bg_effect_re.match(real_name):
+                  save_file(real_name, raw)
+                  bg_effects.append(real_name)
+
+          # Luu them bg.csv (bang mau troi/dat va thong so nen) neu co
+          has_bg_csv = False
+          if "bg.csv" in all_files:
+              csv_name, csv_raw = all_files["bg.csv"]
+              save_file(csv_name, csv_raw)
+              has_bg_csv = True
+
+          manifest = {
+              "has_bg_csv": has_bg_csv,
+              "total_backgrounds": len(bg_groups),
+              "backgrounds": [bg_groups[k] for k in sorted(bg_groups.keys())],
+              "bg_effects": sorted(bg_effects)
+          }
+
+          manifest_path = os.path.join(out_dir, "backgrounds_manifest.json")
+          with open(manifest_path, "w", encoding="utf-8") as mf:
+              json.dump(manifest, mf, ensure_ascii=False, indent=2)
+
+          os.makedirs("out_backgrounds", exist_ok=True)
+          zip_path = "out_backgrounds/battle_backgrounds.zip"
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for fname in sorted(os.listdir(out_dir)):
+                  zf.write(os.path.join(out_dir, fname), fname)
+
+          size_mb = os.path.getsize(zip_path) / (1024 * 1024)
+          print(f"SUCCESS: Extracted {len(bg_groups)} battle backgrounds + {len(bg_effects)} bgEffect files ({len(saved_names)} files, {size_mb:.2f} MB)", flush=True)
+          EOF
+
+      - name: Upload battle backgrounds artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: battle-backgrounds-pack
+          path: out_backgrounds/battle_backgrounds.zip
+          retention-days: 7
+
+      - name: Commit extracted backgrounds to repository
+        if: ${{ github.event.inputs.commit_to_repo == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/battle/backgrounds
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: extract battle backgrounds via tbcml"
+            git push
+          else
+            echo "No changes to commit."
+          fi
