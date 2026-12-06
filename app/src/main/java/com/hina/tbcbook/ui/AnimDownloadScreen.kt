@@ -12,7 +12,9 @@ import androidx.compose.ui.unit.dp
 import com.hina.tbcbook.core.anim.AnimDownloadProgress
 import com.hina.tbcbook.core.anim.AnimManifest
 import com.hina.tbcbook.core.anim.AnimPackManager
+import com.hina.tbcbook.core.anim.BattleBackgroundManifest
 import com.hina.tbcbook.core.anim.formatBytesMb
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 @Composable
@@ -25,6 +27,8 @@ fun AnimDownloadScreen(
     var isChecking by remember { mutableStateOf(true) }
     var isDownloading by remember { mutableStateOf(false) }
     var manifest by remember { mutableStateOf<AnimManifest?>(null) }
+    var bgManifest by remember { mutableStateOf<BattleBackgroundManifest?>(null) }
+    var bgDone by remember { mutableStateOf(packManager.hasBattleBackgroundPack()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf<AnimDownloadProgress?>(null) }
     val packDoneMap = remember { mutableStateMapOf<String, Boolean>() }
@@ -33,40 +37,89 @@ fun AnimDownloadScreen(
         scope.launch {
             isChecking = true
             errorMsg = null
-            runCatching {
-                packManager.fetchRemoteManifest()
-            }.onSuccess { remote ->
+
+            val animDeferred = async { runCatching { packManager.fetchRemoteManifest() } }
+            val bgDeferred = async { runCatching { packManager.fetchRemoteBgManifest() } }
+
+            val animRes = animDeferred.await()
+            val bgRes = bgDeferred.await()
+
+            animRes.onSuccess { remote ->
                 manifest = remote
                 val local = packManager.loadLocalManifest()
                 packDoneMap.clear()
                 remote.packs.forEach { p ->
                     packDoneMap[p.id] = packManager.isPackUpToDate(p, local)
                 }
-                isChecking = false
-            }.onFailure { err ->
-                errorMsg = err.message ?: "Không thể kết nối máy chủ tải gói Animation."
-                isChecking = false
             }
+
+            bgRes.onSuccess { remoteBg ->
+                bgManifest = remoteBg
+                bgDone = packManager.isBgPackUpToDate(remoteBg)
+            }.onFailure {
+                bgDone = packManager.hasBattleBackgroundPack()
+            }
+
+            if (animRes.isFailure && bgRes.isFailure) {
+                errorMsg = animRes.exceptionOrNull()?.message
+                    ?: "Không thể kết nối máy chủ tải gói tài nguyên."
+            }
+
+            isChecking = false
         }
     }
 
-    fun startDownload() {
-        val remote = manifest ?: return
+    fun startDownloadAll() {
+        val remoteAnim = manifest
+        val remoteBg = bgManifest
+        if (remoteAnim == null && remoteBg == null) return
+
         scope.launch {
             isDownloading = true
             errorMsg = null
             runCatching {
-                packManager.downloadMissingPacks(
-                    remoteManifest = remote,
-                    onPackStatusChanged = { id, done -> packDoneMap[id] = done },
-                    onProgress = { p -> progress = p }
-                )
+                if (remoteAnim != null) {
+                    packManager.downloadMissingPacks(
+                        remoteManifest = remoteAnim,
+                        onPackStatusChanged = { id, done -> packDoneMap[id] = done },
+                        onProgress = { p -> progress = p }
+                    )
+                }
+                if (remoteBg != null && !bgDone) {
+                    packManager.downloadBattleBackgroundPack(
+                        remoteManifest = remoteBg,
+                        onStatusChanged = { done -> bgDone = done },
+                        onProgress = { p -> progress = p }
+                    )
+                }
             }.onSuccess {
                 isDownloading = false
+                progress = null
                 onCompleted()
             }.onFailure { err ->
                 isDownloading = false
                 errorMsg = err.message ?: "Tải bị gián đoạn. Bấm thử lại để tải tiếp phần còn thiếu."
+            }
+        }
+    }
+
+    fun startDownloadBgOnly() {
+        val remoteBg = bgManifest ?: return
+        scope.launch {
+            isDownloading = true
+            errorMsg = null
+            runCatching {
+                packManager.downloadBattleBackgroundPack(
+                    remoteManifest = remoteBg,
+                    onStatusChanged = { done -> bgDone = done },
+                    onProgress = { p -> progress = p }
+                )
+            }.onSuccess {
+                isDownloading = false
+                progress = null
+            }.onFailure { err ->
+                isDownloading = false
+                errorMsg = err.message ?: "Tải gói Nền sân đấu thất bại."
             }
         }
     }
@@ -84,12 +137,12 @@ fun AnimDownloadScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Hina TBCBook — Tải tài nguyên Animation",
+                text = "Hina TBCBook — Quản lý Tài nguyên",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Tải trọn bộ hoạt ảnh 30 FPS của toàn bộ Cat & Enemy từ GitHub Releases. Các gói đã tải sẽ được lưu đệm để dùng offline hoàn toàn.",
+                text = "Tải hoạt ảnh 30 FPS của Cat & Enemy cùng gói Nền sân đấu từ GitHub Releases để sử dụng offline hoàn toàn.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -103,15 +156,20 @@ fun AnimDownloadScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                            Text("Đang kiểm tra danh sách gói Animation mới nhất...")
+                            Text("Đang kiểm tra danh sách gói tài nguyên mới nhất...")
                         }
                     }
                 }
 
-                manifest != null -> {
-                    val m = manifest!!
-                    val missingPacks = m.packs.filter { packDoneMap[it.id] != true }
-                    val missingBytes = missingPacks.sumOf { it.sizeBytes }
+                manifest != null || bgManifest != null -> {
+                    val m = manifest
+                    val missingAnimPacks = m?.packs?.filter { packDoneMap[it.id] != true }.orEmpty()
+                    val missingAnimBytes = missingAnimPacks.sumOf { it.sizeBytes }
+                    val missingBgBytes = if (bgManifest != null && !bgDone) bgManifest!!.zipSizeBytes else 0L
+                    val totalMissingBytes = missingAnimBytes + missingBgBytes
+
+                    val totalPackCount = (m?.packs?.size ?: 0) + (if (bgManifest != null) 1 else 0)
+                    val missingPackCount = missingAnimPacks.size + (if (bgManifest != null && !bgDone) 1 else 0)
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
@@ -119,14 +177,14 @@ fun AnimDownloadScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Phiên bản gói: ${m.version}",
+                                text = "Phiên bản dữ liệu: ${m?.version ?: bgManifest?.version ?: "Mới nhất"}",
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = if (missingPacks.isEmpty()) {
-                                    "Tất cả ${m.packs.size} gói đã đầy đủ (${formatBytesMb(m.totalBytes)})."
+                                text = if (missingPackCount == 0) {
+                                    "Tất cả $totalPackCount gói tài nguyên đã đầy đủ."
                                 } else {
-                                    "Cần tải ${missingPacks.size}/${m.packs.size} gói • Dung lượng tải: ${formatBytesMb(missingBytes)}"
+                                    "Cần tải $missingPackCount/$totalPackCount gói • Dung lượng tải: ${formatBytesMb(totalMissingBytes)}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
@@ -166,42 +224,100 @@ fun AnimDownloadScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(m.packs, key = { it.id }) { pack ->
-                            val isDone = packDoneMap[pack.id] == true
-                            val isActive = isDownloading && progress?.currentPackId == pack.id
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        if (bgManifest != null) {
+                            item(key = AnimPackManager.BG_PACK_ID) {
+                                val bg = bgManifest!!
+                                val isActive = isDownloading && progress?.currentPackId == AnimPackManager.BG_PACK_ID
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(pack.label, fontWeight = FontWeight.SemiBold)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Nền sân đấu (Battle Backgrounds)",
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = "${bg.totalBackgrounds} map (${bg.totalFiles} tệp) • ${formatBytesMb(bg.zipSizeBytes)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                            )
+                                        }
+
+                                        if (!bgDone && !isDownloading) {
+                                            FilledTonalButton(
+                                                onClick = { startDownloadBgOnly() },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                            ) {
+                                                Text("Tải riêng")
+                                            }
+                                        } else {
+                                            Text(
+                                                text = when {
+                                                    bgDone -> "Đã có"
+                                                    isActive -> "Đang tải..."
+                                                    else -> "Chờ tải"
+                                                },
+                                                fontWeight = FontWeight.Bold,
+                                                color = when {
+                                                    bgDone -> MaterialTheme.colorScheme.primary
+                                                    isActive -> MaterialTheme.colorScheme.tertiary
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (m != null) {
+                            items(m.packs, key = { it.id }) { pack ->
+                                val isDone = packDoneMap[pack.id] == true
+                                val isActive = isDownloading && progress?.currentPackId == pack.id
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(pack.label, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = "${pack.fileCount} tệp • ${formatBytesMb(pack.sizeBytes)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                         Text(
-                                            text = "${pack.fileCount} tệp • ${formatBytesMb(pack.sizeBytes)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = when {
+                                                isDone -> "Đã có"
+                                                isActive -> "Đang tải..."
+                                                else -> "Chờ tải"
+                                            },
+                                            fontWeight = FontWeight.Bold,
+                                            color = when {
+                                                isDone -> MaterialTheme.colorScheme.primary
+                                                isActive -> MaterialTheme.colorScheme.tertiary
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
                                         )
                                     }
-                                    Text(
-                                        text = when {
-                                            isDone -> "Đã có"
-                                            isActive -> "Đang tải..."
-                                            else -> "Chờ tải"
-                                        },
-                                        fontWeight = FontWeight.Bold,
-                                        color = when {
-                                            isDone -> MaterialTheme.colorScheme.primary
-                                            isActive -> MaterialTheme.colorScheme.tertiary
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
                                 }
                             }
                         }
@@ -225,10 +341,11 @@ fun AnimDownloadScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val m = manifest
-                val allDone = m != null && m.packs.all { packDoneMap[it.id] == true }
+                val animAllDone = m == null || m.packs.all { packDoneMap[it.id] == true }
+                val everythingDone = animAllDone && (bgManifest == null || bgDone)
 
                 when {
-                    allDone -> {
+                    everythingDone && (m != null || bgManifest != null) -> {
                         Button(
                             onClick = onCompleted,
                             modifier = Modifier.fillMaxWidth()
@@ -237,13 +354,13 @@ fun AnimDownloadScreen(
                         }
                     }
 
-                    m != null -> {
+                    m != null || bgManifest != null -> {
                         Button(
-                            onClick = { startDownload() },
+                            onClick = { startDownloadAll() },
                             enabled = !isDownloading,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (isDownloading) "Đang tải gói Animation..." else "Tải Full Animation ngay")
+                            Text(if (isDownloading) "Đang tải tài nguyên..." else "Tải tất cả gói còn thiếu")
                         }
                     }
 
@@ -262,7 +379,7 @@ fun AnimDownloadScreen(
                     enabled = !isDownloading,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Bỏ qua lúc này (Vào app trước, tải sau trong Cài đặt)")
+                    Text("Bỏ qua lúc này (Vào app trước, tải sau)")
                 }
             }
         }
