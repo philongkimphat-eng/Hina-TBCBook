@@ -3,12 +3,14 @@ package com.hina.tbcbook.ui.battle
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Paint
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -42,17 +44,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
@@ -211,9 +213,12 @@ private val DUEL_ABILITIES = listOf(
 )
 
 private val P1_COLOR = Color(0xFF00E5FF)
-private val P1_DARK = Color(0xFF004D61)
+private val P1_DARK = Color(0xFF003647)
 private val P2_COLOR = Color(0xFFFF3D57)
-private val P2_DARK = Color(0xFF5C0A18)
+private val P2_DARK = Color(0xFF470813)
+private val ARCADE_INK = Color(0xFF120A05)
+
+private val FORM_ROMAN_SYMBOLS = listOf("I", "II", "III", "IV", "V")
 
 private fun buildDuelCatFilterIndex(group: CatGroup): DuelCatFilterIndex {
     val traitsBase = HashSet<TraitIconKey>()
@@ -324,6 +329,11 @@ fun CatSolosDuelSelectScreen(
     var phase by remember { mutableStateOf(DuelSelectPhase.SELECTING) }
     var activeSlot by remember { mutableStateOf(SelectSlot.P1) }
 
+    // Khi đang hiện meme toàn màn hình, bấm Back hệ thống sẽ tắt meme quay lại màn pick unit
+    BackHandler(enabled = phase == DuelSelectPhase.MEME_WIP) {
+        phase = DuelSelectPhase.SELECTING
+    }
+
     val defaultP1 = remember(catGroups) {
         catGroups.firstOrNull { it.id == 0 } ?: catGroups.firstOrNull()
     }
@@ -339,7 +349,7 @@ fun CatSolosDuelSelectScreen(
     var p2FormIdx by remember { mutableIntStateOf(0) }
     var p2Locked by remember { mutableStateOf(false) }
 
-    // Trạng thái trượt từ góc khuất màn hình vào vị trí đứng (0f = ngoài màn hình -> 1f = tại vị trí đứng)
+    // Trạng thái trượt từ góc khuất màn hình vào vị trí đứng (0f -> 1f)
     val p1SlideProgress = remember { Animatable(0f) }
     val p2SlideProgress = remember { Animatable(0f) }
     var p1IsWalkingIn by remember { mutableStateOf(true) }
@@ -351,7 +361,6 @@ fun CatSolosDuelSelectScreen(
     val shakeIntensity = remember { Animatable(0f) }
     var clashFrameCount by remember { mutableIntStateOf(0) }
 
-    // Ảnh meme "Đang trong quá trình xây dựng..."
     var memeBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(Unit) {
         memeBitmap = withContext(Dispatchers.IO) {
@@ -386,26 +395,26 @@ fun CatSolosDuelSelectScreen(
         }
     }
 
-    // Khi chọn mèo P1 -> trượt từ mép trái vào với WALK animation, đến nơi chuyển sang IDLE
+    // Chọn mèo P1 -> trượt từ mép trái vào với WALK animation, đến nơi tự chuyển sang IDLE
     LaunchedEffect(p1Cat?.id, p1FormIdx) {
         if (p1Cat == null) return@LaunchedEffect
         p1IsWalkingIn = true
         p1SlideProgress.snapTo(0f)
         p1SlideProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 660, easing = FastOutSlowInEasing)
         )
         p1IsWalkingIn = false
     }
 
-    // Khi chọn mèo P2 -> trượt từ mép phải vào với WALK animation, đến nơi chuyển sang IDLE
+    // Chọn mèo P2 -> trượt từ mép phải vào với WALK animation, đến nơi tự chuyển sang IDLE
     LaunchedEffect(p2Cat?.id, p2FormIdx) {
         if (p2Cat == null) return@LaunchedEffect
         p2IsWalkingIn = true
         p2SlideProgress.snapTo(0f)
         p2SlideProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 660, easing = FastOutSlowInEasing)
         )
         p2IsWalkingIn = false
     }
@@ -475,7 +484,7 @@ fun CatSolosDuelSelectScreen(
         }.sortedBy { it.id }
     }
 
-    // Trigger chuỗi va chạm sặc sỡ + rung màn hình -> chuyển sang Meme WIP
+    // Trigger chuỗi va chạm sặc sỡ + rung màn hình -> bung ảnh meme toàn màn hình
     fun triggerClashSequence() {
         if (phase != DuelSelectPhase.SELECTING || p1Cat == null || p2Cat == null) return
         scope.launch {
@@ -487,30 +496,29 @@ fun CatSolosDuelSelectScreen(
             // 1. Hai bên lao thẳng vào tâm va chạm
             clashChargeProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
             )
 
             // 2. Bùng nổ hiệu ứng sặc sỡ + Rung màn hình dữ dội
             launch {
                 clashBurstProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 1250, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
                 )
             }
             launch {
                 shakeIntensity.snapTo(1f)
                 shakeIntensity.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 950, easing = LinearEasing)
+                    animationSpec = tween(durationMillis = 850, easing = LinearEasing)
                 )
             }
 
-            delay(1300L)
+            delay(1000L)
             phase = DuelSelectPhase.MEME_WIP
         }
     }
 
-    // Nhịp 30 FPS điều khiển frame animation của cả 2 mèo & hiệu ứng
     var animClockFrames by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(phase) {
         var lastNanos = 0L
@@ -529,12 +537,12 @@ fun CatSolosDuelSelectScreen(
     }
 
     val density = LocalDensity.current
-    val shakeAmpPx = with(density) { 18.dp.toPx() } * shakeIntensity.value
+    val shakeAmpPx = with(density) { 20.dp.toPx() } * shakeIntensity.value
     val shakeOffsetX = if (shakeAmpPx > 0.1f) {
-        sin(clashFrameCount * 2.3f) * shakeAmpPx
+        sin(clashFrameCount * 2.4f) * shakeAmpPx
     } else 0f
     val shakeOffsetY = if (shakeAmpPx > 0.1f) {
-        cos(clashFrameCount * 3.1f) * shakeAmpPx * 0.7f
+        cos(clashFrameCount * 3.2f) * shakeAmpPx * 0.75f
     } else 0f
 
     Box(
@@ -546,13 +554,13 @@ fun CatSolosDuelSelectScreen(
                 translationY = shakeOffsetY
             }
     ) {
-        // 1. NỀN ĐEN VỚI CÁC DẢI NĂNG LƯỢNG LAO VÚT LÊN PHÍA TRƯỚC (KIỂU RƠI NGƯỢC / HYPER-TUNNEL)
+        // 1. NỀN ĐEN VỚI CÁC DẢI ÁNH SÁNG LAO VÚT LÊN PHÍA TRƯỚC
         RisingEnergyBackgroundCanvas(
             clashBoost = if (phase == DuelSelectPhase.CLASHING) 1f else 0f,
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. SÂN KHẤU ĐỐI ĐẦU 1P (TRÁI) VS 2P (PHẢI) & HIỆU ỨNG VA CHẠM SẶC SỠ
+        // 2. SÂN KHẤU ĐỐI ĐẦU 1P (TRÁI) VS 2P (PHẢI) CỠ LỚN
         DuelStageArenaCanvas(
             p1Bundle = p1Bundle,
             p2Bundle = p2Bundle,
@@ -570,20 +578,25 @@ fun CatSolosDuelSelectScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 3. LỚP GIAO DIỆN CHỌN NHÂN VẬT (ẨN KHI ĐANG VA CHẠM / XEM MEME)
+        // 3. LỚP GIAO DIỆN CHỌN NHÂN VẬT
         if (phase != DuelSelectPhase.MEME_WIP) {
-            Column(
+            val p1Form = p1Cat?.forms?.getOrNull(p1FormIdx) ?: p1Cat?.forms?.firstOrNull()
+            val p2Form = p2Cat?.forms?.getOrNull(p2FormIdx) ?: p2Cat?.forms?.firstOrNull()
+
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                // A. Thanh Top Bar & Bảng tên 1P vs 2P (kiểu Bloody Roar 2)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // A. Thanh Top Bar + Bảng tên chiến binh 1P vs 2P
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     DuelSelectTopBar(
-                        activeSlot = activeSlot,
                         isMuted = isMuted,
-                        onSelectSlot = { activeSlot = it },
                         onToggleMute = onToggleMute,
                         onBack = onBack,
                         onHome = onHome
@@ -592,114 +605,133 @@ fun CatSolosDuelSelectScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Thẻ thông tin P1 bên trái
-                        FighterBannerCard(
-                            slotLabel = "1P",
+                        // Bảng tên P1 góc trên trái
+                        FighterNamePlate(
+                            slotSymbol = "1P",
+                            unitName = p1Form?.name ?: "---",
                             accentColor = P1_COLOR,
                             darkBg = P1_DARK,
-                            catGroup = p1Cat,
-                            formIndex = p1FormIdx,
-                            isLocked = p1Locked,
                             isActiveSlot = activeSlot == SelectSlot.P1,
+                            isLocked = p1Locked,
                             alignRight = false,
-                            onActivateSlot = { activeSlot = SelectSlot.P1 },
-                            onCycleForm = {
-                                val count = p1Cat?.forms?.size ?: 1
-                                if (count > 1) {
-                                    p1FormIdx = (p1FormIdx + 1) % count
-                                    p1Locked = false
-                                }
-                            },
-                            onToggleLock = {
-                                p1Locked = !p1Locked
-                                if (p1Locked && !p2Locked) {
-                                    activeSlot = SelectSlot.P2
-                                }
-                            },
+                            onClick = { activeSlot = SelectSlot.P1 },
                             modifier = Modifier.widthIn(max = 260.dp)
                         )
 
                         // Chữ VS ở giữa
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             SolosDuelOutlinedText(
                                 text = "CHARACTER SELECT",
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fillColor = Color(0xFFFFE082),
-                                strokeWidthDp = 2.4.dp,
+                                strokeWidthDp = 2.2.dp,
                                 letterSpacing = 1.sp
                             )
                             SolosDuelOutlinedText(
                                 text = "VS",
-                                fontSize = 24.sp,
+                                fontSize = 23.sp,
                                 fillColor = Color.White,
                                 outlineColor = Color(0xFFB71C1C),
-                                strokeWidthDp = 4.dp,
+                                strokeWidthDp = 3.8.dp,
                                 letterSpacing = 1.5.sp
                             )
                         }
 
-                        // Thẻ thông tin P2 bên phải
-                        FighterBannerCard(
-                            slotLabel = "2P",
+                        // Bảng tên P2 góc trên phải
+                        FighterNamePlate(
+                            slotSymbol = "2P",
+                            unitName = p2Form?.name ?: "---",
                             accentColor = P2_COLOR,
                             darkBg = P2_DARK,
-                            catGroup = p2Cat,
-                            formIndex = p2FormIdx,
-                            isLocked = p2Locked,
                             isActiveSlot = activeSlot == SelectSlot.P2,
+                            isLocked = p2Locked,
                             alignRight = true,
-                            onActivateSlot = { activeSlot = SelectSlot.P2 },
-                            onCycleForm = {
-                                val count = p2Cat?.forms?.size ?: 1
-                                if (count > 1) {
-                                    p2FormIdx = (p2FormIdx + 1) % count
-                                    p2Locked = false
-                                }
-                            },
-                            onToggleLock = {
-                                p2Locked = !p2Locked
-                                if (p2Locked && !p1Locked) {
-                                    activeSlot = SelectSlot.P1
-                                }
-                            },
+                            onClick = { activeSlot = SelectSlot.P2 },
                             modifier = Modifier.widthIn(max = 260.dp)
                         )
                     }
                 }
 
-                // B. KHU CHỌN NHỎ GỌN (< 50% MÀN HÌNH NGANG) ĐẶT Ở GIỮA PHÍA DƯỚI
+                // B. DẢI NÚT ARCADE TRÒN / VUÔNG TRẢI DỌC MÉP TRÁI (1P)
+                ArcadeVerticalControlRail(
+                    slotSymbol = "1P",
+                    accentColor = P1_COLOR,
+                    formCount = (p1Cat?.forms?.size ?: 1).coerceAtLeast(1),
+                    selectedFormIdx = p1FormIdx,
+                    isSlotActive = activeSlot == SelectSlot.P1,
+                    isLocked = p1Locked,
+                    onSelectSlot = { activeSlot = SelectSlot.P1 },
+                    onSelectForm = { idx ->
+                        activeSlot = SelectSlot.P1
+                        p1FormIdx = idx
+                        p1Locked = false
+                    },
+                    onToggleLock = {
+                        activeSlot = SelectSlot.P1
+                        p1Locked = !p1Locked
+                        if (p1Locked && !p2Locked) {
+                            activeSlot = SelectSlot.P2
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(top = 44.dp)
+                )
+
+                // C. DẢI NÚT ARCADE TRÒN / VUÔNG TRẢI DỌC MÉP PHẢI (2P)
+                ArcadeVerticalControlRail(
+                    slotSymbol = "2P",
+                    accentColor = P2_COLOR,
+                    formCount = (p2Cat?.forms?.size ?: 1).coerceAtLeast(1),
+                    selectedFormIdx = p2FormIdx,
+                    isSlotActive = activeSlot == SelectSlot.P2,
+                    isLocked = p2Locked,
+                    onSelectSlot = { activeSlot = SelectSlot.P2 },
+                    onSelectForm = { idx ->
+                        activeSlot = SelectSlot.P2
+                        p2FormIdx = idx
+                        p2Locked = false
+                    },
+                    onToggleLock = {
+                        activeSlot = SelectSlot.P2
+                        p2Locked = !p2Locked
+                        if (p2Locked && !p1Locked) {
+                            activeSlot = SelectSlot.P1
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 44.dp)
+                )
+
+                // D. KHU CHỌN NHỎ GỌN (< 46% BỀ NGANG) + NÚT "Stat" Ở GIỮA PHÍA DƯỚI
                 if (phase == DuelSelectPhase.SELECTING) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        // Nút FIGHT bùng cháy khi 2 bên đã sẵn sàng
                         val bothReady = p1Cat != null && p2Cat != null
                         if (bothReady) {
                             val bothLocked = p1Locked && p2Locked
-                            TbcComicActionButton(
-                                label = if (bothLocked) "⚡ FIGHT! (VA CHẠM NGAY) ⚡" else "⚔ CHỐT & VÀO TRẬN 1V1",
+                            ArcadeStatStartButton(
+                                label = "Stat",
+                                isSuperHot = bothLocked,
                                 onClick = {
                                     p1Locked = true
                                     p2Locked = true
                                     triggerClashSequence()
                                 },
-                                topColor = if (bothLocked) Color(0xFFFF5252) else TbcPalette.GoldTop,
-                                botColor = if (bothLocked) Color(0xFFB71C1C) else TbcPalette.OrangeHot,
-                                fontSize = 12.sp,
-                                cornerRadius = 10.dp,
-                                horizontalPadding = 16.dp,
-                                modifier = Modifier.height(34.dp)
+                                modifier = Modifier
+                                    .width(146.dp)
+                                    .height(36.dp)
                             )
                         }
 
-                        // Hộp chọn chiếm tối đa 47% chiều rộng màn hình ngang để 2 mèo 2 bên luôn lộ rõ
                         CompactTwoRowCatRosterBox(
                             filteredCats = filteredCats,
                             selectedRarity = selectedRarity,
@@ -739,35 +771,28 @@ fun CatSolosDuelSelectScreen(
                                 }
                             },
                             modifier = Modifier
-                                .fillMaxWidth(0.47f)
-                                .height(if (searchVisible || searchQuery.isNotBlank()) 176.dp else 144.dp)
+                                .fillMaxWidth(0.45f)
+                                .height(if (searchVisible || searchQuery.isNotBlank()) 172.dp else 140.dp)
                         )
                     }
                 }
             }
         }
 
-        // 4. MÀN HÌNH MEME SIÊU BỰA "ĐANG TRONG QUÁ TRÌNH XÂY DỰNG..." SAU KHI VA CHẠM
-        AnimatedVisibility(
-            visible = phase == DuelSelectPhase.MEME_WIP,
-            enter = fadeIn(tween(260)),
-            exit = fadeOut(tween(200))
-        ) {
-            MemeWipOverlayScreen(
+        // 4. ẢNH MEME BẤT THÌNH LÌNH CHIẾM TRỌN 100% MÀN HÌNH (KHÔNG BẢNG KHUNG, CHẠM BẤT KỲ ĐÂU ĐỂ TẮT)
+        if (phase == DuelSelectPhase.MEME_WIP) {
+            FullScreenInstantMemeOverlay(
                 memeBitmap = memeBitmap,
-                p1Name = p1Cat?.forms?.getOrNull(p1FormIdx)?.name ?: "Cat 1P",
-                p2Name = p2Cat?.forms?.getOrNull(p2FormIdx)?.name ?: "Cat 2P",
-                onPickAgain = {
+                onDismissToPick = {
                     p1Locked = false
                     p2Locked = false
                     phase = DuelSelectPhase.SELECTING
-                },
-                onBackToModes = onBack
+                }
             )
         }
     }
 
-    // Hộp thoại bộ lọc Trait / Effect / Ability giống hệt bên Cat Army
+    // Hộp thoại bộ lọc Trait / Effect / Ability giống bên Cat Army
     if (filterDialogOpen) {
         DuelCatFilterModalDialog(
             selectedTraits = selectedTraits,
@@ -799,7 +824,7 @@ fun CatSolosDuelSelectScreen(
 }
 
 /**
- * Nền đen với các dải ánh sáng / vệt năng lượng lao vút lên phía trước (giống rơi tự do tốc độ cao).
+ * Nền đen với các dải ánh sáng lao vút lên phía trước.
  */
 @Composable
 private fun RisingEnergyBackgroundCanvas(
@@ -844,7 +869,6 @@ private fun RisingEnergyBackgroundCanvas(
         val w = size.width
         val h = size.height
 
-        // Nền đen sâu + hào quang 2 phe trái (Cyan) - phải (Crimson)
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
@@ -865,7 +889,6 @@ private fun RisingEnergyBackgroundCanvas(
             )
         )
 
-        // Các dải năng lượng lao từ đáy lên đỉnh màn hình (tạo cảm giác đang rơi xuống vực sâu)
         val speedBoost = 1f + clashBoost * 1.4f
         for (st in streaks) {
             val cycle = (progress * st.speedMult * speedBoost + st.phaseOffset) % 1f
@@ -892,15 +915,15 @@ private fun RisingEnergyBackgroundCanvas(
             )
         }
 
-        // Sàn năng lượng phát sáng dưới chân 2 đấu sĩ
-        val groundY = h * 0.64f
+        // Đường sàn năng lượng đặt thấp xuống dưới để 2 chiến binh đứng to và hoành tráng
+        val groundY = h * 0.855f
         drawLine(
             brush = Brush.horizontalGradient(
                 colors = listOf(
                     Color.Transparent,
-                    P1_COLOR.copy(alpha = 0.7f),
+                    P1_COLOR.copy(alpha = 0.72f),
                     Color(0xFFFFE75A),
-                    P2_COLOR.copy(alpha = 0.7f),
+                    P2_COLOR.copy(alpha = 0.72f),
                     Color.Transparent
                 )
             ),
@@ -912,7 +935,7 @@ private fun RisingEnergyBackgroundCanvas(
 }
 
 /**
- * Sân khấu vẽ hoạt ảnh 1P (trái -> quay phải) & 2P (phải -> quay trái) + hiệu ứng va chạm sặc sỡ.
+ * Sân khấu vẽ hoạt ảnh 1P (trái -> quay phải) & 2P (phải -> quay trái) cỡ lớn + hiệu ứng va chạm sặc sỡ.
  */
 @Composable
 private fun DuelStageArenaCanvas(
@@ -936,17 +959,17 @@ private fun DuelStageArenaCanvas(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val groundY = h * 0.635f
+        // Hạ thấp mặt đất xuống 85.5% chiều cao màn hình để tận dụng toàn bộ khoảng trống phía dưới
+        val groundY = h * 0.855f
 
-        // Vị trí đứng chuẩn: P1 ở bên trái (19% màn hình), P2 ở bên phải (81% màn hình)
-        val p1StandX = w * 0.19f
-        val p2StandX = w * 0.81f
-        val p1StartOffX = -w * 0.18f
-        val p2StartOffX = w * 1.18f
+        val p1StandX = w * 0.175f
+        val p2StandX = w * 0.825f
+        val p1StartOffX = -w * 0.22f
+        val p2StartOffX = w * 1.22f
 
         val centerX = w * 0.50f
-        val p1ClashX = centerX - w * 0.045f
-        val p2ClashX = centerX + w * 0.045f
+        val p1ClashX = centerX - w * 0.05f
+        val p2ClashX = centerX + w * 0.05f
 
         val p1X = when (phase) {
             DuelSelectPhase.SELECTING -> p1StartOffX + (p1StandX - p1StartOffX) * p1SlideProgress
@@ -971,7 +994,7 @@ private fun DuelStageArenaCanvas(
             isActive = activeSlot == SelectSlot.P2 || p2Locked
         )
 
-        // Vẽ P1 (Mèo gốc hướng sang trái -> flipHorizontal = true để quay mặt sang phải đối diện P2)
+        // Vẽ P1 (to hơn đáng kể, dùng thước đo cơ thể chuẩn để không bị thu nhỏ khi tung chiêu)
         if (p1Bundle != null) {
             val animType = when {
                 phase != DuelSelectPhase.SELECTING && clashCharge >= 0.72f -> AnimType.ATTACK
@@ -981,11 +1004,13 @@ private fun DuelStageArenaCanvas(
             val anim = p1Bundle.animations[animType]
                 ?: p1Bundle.animations[AnimType.IDLE]
                 ?: p1Bundle.animations[AnimType.WALK]
-            val bounds = UnitAnimRenderer.measureAnimBounds(p1Bundle, anim)
-            val bw = bounds.width().coerceAtLeast(36f)
-            val bh = bounds.height().coerceAtLeast(36f)
-            val scale = min((w * 0.25f) / bw, (h * 0.40f) / bh)
-                .coerceIn(0.32f * density, 1.45f * density)
+
+            val metrics = UnitAnimRenderer.measureCanonicalMetrics(p1Bundle)
+            val body = metrics.bodyBounds
+            val bw = body.width().coerceAtLeast(36f)
+            val bh = body.height().coerceAtLeast(36f)
+            val scale = min((w * 0.28f) / bw, (h * 0.56f) / bh)
+                .coerceIn(0.48f * density, 2.20f * density)
 
             val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
             val frame = if (animType == AnimType.ATTACK) {
@@ -994,9 +1019,8 @@ private fun DuelStageArenaCanvas(
                 (clockFrames % total)
             }
 
-            // Khi flipHorizontal = true, gốc X cần cộng bounds.centerX() * scale để thân mèo nằm đúng tâm p1X
-            val originX = p1X + bounds.centerX() * scale
-            val originY = groundY - bounds.bottom * scale
+            val originX = p1X + metrics.anchorOffsetX * scale
+            val originY = groundY - metrics.footOffsetY * scale
 
             drawIntoCanvas { canvas ->
                 UnitAnimRenderer.drawUnitFrame(
@@ -1013,7 +1037,7 @@ private fun DuelStageArenaCanvas(
             }
         }
 
-        // Vẽ P2 (Mèo gốc hướng sang trái -> flipHorizontal = false để quay mặt sang trái đối diện P1)
+        // Vẽ P2 (to tương xứng với P1, quay mặt sang trái đối diện P1)
         if (p2Bundle != null) {
             val animType = when {
                 phase != DuelSelectPhase.SELECTING && clashCharge >= 0.72f -> AnimType.ATTACK
@@ -1023,11 +1047,13 @@ private fun DuelStageArenaCanvas(
             val anim = p2Bundle.animations[animType]
                 ?: p2Bundle.animations[AnimType.IDLE]
                 ?: p2Bundle.animations[AnimType.WALK]
-            val bounds = UnitAnimRenderer.measureAnimBounds(p2Bundle, anim)
-            val bw = bounds.width().coerceAtLeast(36f)
-            val bh = bounds.height().coerceAtLeast(36f)
-            val scale = min((w * 0.25f) / bw, (h * 0.40f) / bh)
-                .coerceIn(0.32f * density, 1.45f * density)
+
+            val metrics = UnitAnimRenderer.measureCanonicalMetrics(p2Bundle)
+            val body = metrics.bodyBounds
+            val bw = body.width().coerceAtLeast(36f)
+            val bh = body.height().coerceAtLeast(36f)
+            val scale = min((w * 0.28f) / bw, (h * 0.56f) / bh)
+                .coerceIn(0.48f * density, 2.20f * density)
 
             val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
             val frame = if (animType == AnimType.ATTACK) {
@@ -1036,8 +1062,8 @@ private fun DuelStageArenaCanvas(
                 ((clockFrames + 7f) % total)
             }
 
-            val originX = p2X - bounds.centerX() * scale
-            val originY = groundY - bounds.bottom * scale
+            val originX = p2X - metrics.anchorOffsetX * scale
+            val originY = groundY - metrics.footOffsetY * scale
 
             drawIntoCanvas { canvas ->
                 UnitAnimRenderer.drawUnitFrame(
@@ -1056,29 +1082,26 @@ private fun DuelStageArenaCanvas(
 
         // Hiệu ứng va chạm bùng nổ sặc sỡ khi 2 mèo lao vào nhau
         if (phase == DuelSelectPhase.CLASHING && clashBurst > 0.01f) {
-            val impactY = groundY - h * 0.14f
+            val impactY = groundY - h * 0.22f
             val t = clashBurst.coerceIn(0f, 1f)
             val fade = (1f - t * 0.85f).coerceIn(0f, 1f)
 
-            // Chớp sáng toàn màn hình ở khoảnh khắc chạm trán
             if (t < 0.22f) {
-                val flashAlpha = ((0.22f - t) / 0.22f) * 0.65f
+                val flashAlpha = ((0.22f - t) / 0.22f) * 0.70f
                 drawRect(Color.White.copy(alpha = flashAlpha))
             }
 
-            // 3 vòng sóng xung kích đa sắc (Vàng -> Cyan -> Đỏ hồng)
             val ringColors = listOf(Color(0xFFFFEA00), Color(0xFF00E5FF), Color(0xFFFF1744))
             ringColors.forEachIndexed { idx, col ->
-                val ringRadius = (40.dp.toPx() + t * w * (0.42f + idx * 0.12f))
+                val ringRadius = (48.dp.toPx() + t * w * (0.45f + idx * 0.13f))
                 drawCircle(
-                    color = col.copy(alpha = fade * 0.85f),
+                    color = col.copy(alpha = fade * 0.88f),
                     radius = ringRadius,
                     center = Offset(centerX, impactY),
-                    style = Stroke(width = (10f - idx * 2.5f).dp.toPx() * fade.coerceAtLeast(0.2f))
+                    style = Stroke(width = (11f - idx * 2.5f).dp.toPx() * fade.coerceAtLeast(0.2f))
                 )
             }
 
-            // 24 tia năng lượng & mảnh vỡ sặc sỡ bắn tung tóe 360 độ
             val rayColors = listOf(
                 Color(0xFFFFEA00),
                 Color(0xFF00E5FF),
@@ -1087,11 +1110,11 @@ private fun DuelStageArenaCanvas(
                 Color(0xFFE040FB),
                 Color.White
             )
-            val rayCount = 24
+            val rayCount = 26
             for (i in 0 until rayCount) {
-                val angle = (i * (360.0 / rayCount) + t * 25.0) * (PI / 180.0)
-                val innerR = 16.dp.toPx() + t * w * 0.12f
-                val outerR = innerR + (65.dp.toPx() + (i % 4) * 28.dp.toPx()) * (0.4f + t * 0.9f)
+                val angle = (i * (360.0 / rayCount) + t * 28.0) * (PI / 180.0)
+                val innerR = 18.dp.toPx() + t * w * 0.12f
+                val outerR = innerR + (75.dp.toPx() + (i % 4) * 32.dp.toPx()) * (0.4f + t * 0.95f)
                 val pStart = Offset(
                     x = centerX + (cos(angle) * innerR).toFloat(),
                     y = impactY + (sin(angle) * innerR).toFloat()
@@ -1104,43 +1127,42 @@ private fun DuelStageArenaCanvas(
                     color = rayColors[i % rayColors.size].copy(alpha = fade),
                     start = pStart,
                     end = pEnd,
-                    strokeWidth = (4.5f + (i % 3) * 2f).dp.toPx() * fade.coerceAtLeast(0.25f),
+                    strokeWidth = (5f + (i % 3) * 2.2f).dp.toPx() * fade.coerceAtLeast(0.25f),
                     cap = StrokeCap.Round
                 )
             }
 
-            // Lõi cầu năng lượng rực sáng tại điểm va chạm
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         Color.White.copy(alpha = fade),
-                        Color(0xFFFFD600).copy(alpha = fade * 0.85f),
-                        Color(0xFFFF1744).copy(alpha = fade * 0.45f),
+                        Color(0xFFFFD600).copy(alpha = fade * 0.88f),
+                        Color(0xFFFF1744).copy(alpha = fade * 0.48f),
                         Color.Transparent
                     ),
                     center = Offset(centerX, impactY),
-                    radius = 95.dp.toPx() * (0.6f + t * 0.6f)
+                    radius = 110.dp.toPx() * (0.6f + t * 0.6f)
                 ),
-                radius = 95.dp.toPx() * (0.6f + t * 0.6f),
+                radius = 110.dp.toPx() * (0.6f + t * 0.6f),
                 center = Offset(centerX, impactY)
             )
         }
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFighterPedestal(
+private fun DrawScope.drawFighterPedestal(
     cx: Float,
     cy: Float,
     accent: Color,
     isActive: Boolean
 ) {
-    val rx = 68.dp.toPx()
-    val ry = 14.dp.toPx()
+    val rx = 86.dp.toPx()
+    val ry = 16.dp.toPx()
     drawOval(
         brush = Brush.radialGradient(
             colors = listOf(
-                accent.copy(alpha = if (isActive) 0.55f else 0.25f),
-                accent.copy(alpha = 0.08f),
+                accent.copy(alpha = if (isActive) 0.58f else 0.28f),
+                accent.copy(alpha = 0.10f),
                 Color.Transparent
             ),
             center = Offset(cx, cy),
@@ -1150,18 +1172,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFighterPedestal
         size = Size(rx * 2f, ry * 2f)
     )
     drawOval(
-        color = accent.copy(alpha = if (isActive) 0.9f else 0.4f),
-        topLeft = Offset(cx - rx * 0.72f, cy - ry * 0.55f),
-        size = Size(rx * 1.44f, ry * 1.1f),
-        style = Stroke(width = if (isActive) 2.5.dp.toPx() else 1.4.dp.toPx())
+        color = accent.copy(alpha = if (isActive) 0.92f else 0.45f),
+        topLeft = Offset(cx - rx * 0.74f, cy - ry * 0.55f),
+        size = Size(rx * 1.48f, ry * 1.1f),
+        style = Stroke(width = if (isActive) 2.6.dp.toPx() else 1.5.dp.toPx())
     )
 }
 
 @Composable
 private fun DuelSelectTopBar(
-    activeSlot: SelectSlot,
     isMuted: Boolean,
-    onSelectSlot: (SelectSlot) -> Unit,
     onToggleMute: () -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit
@@ -1173,210 +1193,378 @@ private fun DuelSelectTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TbcComicActionButton(
-                label = "◀ QUAY LẠI",
-                onClick = onBack,
-                topColor = TbcPalette.CreamTop,
-                botColor = TbcPalette.CreamBot,
-                textColor = TbcPalette.Ink,
-                fontSize = 10.5.sp,
-                cornerRadius = 8.dp,
-                horizontalPadding = 9.dp,
-                modifier = Modifier.height(30.dp)
-            )
-
-            // Nút chuyển nhanh đang chọn cho 1P hay 2P
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xCC111622))
-                    .border(1.5.dp, Color(0x55FFFFFF), RoundedCornerShape(8.dp))
-                    .padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                SlotSwitchChip(
-                    label = "CHỌN 1P",
-                    selected = activeSlot == SelectSlot.P1,
-                    accent = P1_COLOR,
-                    onClick = { onSelectSlot(SelectSlot.P1) }
-                )
-                SlotSwitchChip(
-                    label = "CHỌN 2P",
-                    selected = activeSlot == SelectSlot.P2,
-                    accent = P2_COLOR,
-                    onClick = { onSelectSlot(SelectSlot.P2) }
-                )
-            }
-        }
+        ArcadeTopPillButton(
+            label = "◄ QUAY LẠI",
+            bgTop = TbcPalette.CreamTop,
+            bgBot = TbcPalette.CreamBot,
+            fillColor = Color.White,
+            onClick = onBack
+        )
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TbcComicActionButton(
-                label = if (isMuted) "🔇" else "🔊",
-                onClick = onToggleMute,
-                topColor = if (isMuted) Color(0xFFB0BEC5) else Color(0xFF81D4FA),
-                botColor = if (isMuted) Color(0xFF546E7A) else Color(0xFF0288D1),
-                fontSize = 11.sp,
-                cornerRadius = 8.dp,
-                horizontalPadding = 8.dp,
-                modifier = Modifier.height(30.dp)
+            ArcadeTopPillButton(
+                label = if (isMuted) "MUTE" else "BGM",
+                bgTop = if (isMuted) Color(0xFFB0BEC5) else Color(0xFF4FC3F7),
+                bgBot = if (isMuted) Color(0xFF546E7A) else Color(0xFF0277BD),
+                fillColor = Color.White,
+                onClick = onToggleMute
             )
-            TbcComicActionButton(
+            ArcadeTopPillButton(
                 label = "SẢNH",
-                onClick = onHome,
-                topColor = Color(0xFFFF8A65),
-                botColor = Color(0xFFD84315),
-                fontSize = 10.5.sp,
-                cornerRadius = 8.dp,
-                horizontalPadding = 9.dp,
-                modifier = Modifier.height(30.dp)
+                bgTop = Color(0xFFFF8A65),
+                bgBot = Color(0xFFD84315),
+                fillColor = Color.White,
+                onClick = onHome
             )
         }
     }
 }
 
 @Composable
-private fun SlotSwitchChip(
+private fun ArcadeTopPillButton(
     label: String,
-    selected: Boolean,
-    accent: Color,
+    bgTop: Color,
+    bgBot: Color,
+    fillColor: Color,
     onClick: () -> Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.91f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessHigh),
+        label = "topPillScale"
+    )
+
     Box(
         modifier = Modifier
-            .height(24.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) accent else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp),
+            .height(30.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(8.dp))
+            .background(Brush.verticalGradient(listOf(bgTop, bgBot)))
+            .border(2.dp, ARCADE_INK, RoundedCornerShape(8.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
+        SolosDuelOutlinedText(
             text = label,
-            color = if (selected) Color(0xFF071018) else Color.White.copy(alpha = 0.78f),
             fontSize = 10.5.sp,
-            fontWeight = FontWeight.Black
+            fillColor = fillColor,
+            strokeWidthDp = 2.4.dp
         )
     }
 }
 
+/**
+ * Bảng tên chiến binh gọn nhẹ ở góc trên trái / phải (không chứa nút bấm công nghiệp bên trong).
+ */
 @Composable
-private fun FighterBannerCard(
-    slotLabel: String,
+private fun FighterNamePlate(
+    slotSymbol: String,
+    unitName: String,
     accentColor: Color,
     darkBg: Color,
-    catGroup: CatGroup?,
-    formIndex: Int,
-    isLocked: Boolean,
     isActiveSlot: Boolean,
+    isLocked: Boolean,
     alignRight: Boolean,
-    onActivateSlot: () -> Unit,
-    onCycleForm: () -> Unit,
-    onToggleLock: () -> Unit,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val form = catGroup?.forms?.getOrNull(formIndex) ?: catGroup?.forms?.firstOrNull()
-    val formTag = when (formIndex) {
-        0 -> "Normal"
-        1 -> "Evolved"
-        2 -> "True"
-        3 -> "Ultra"
-        else -> "Form ${formIndex + 1}"
-    }
+    val skewPx = with(LocalDensity.current) { 9.dp.toPx() }
+    val shape = remember(skewPx) { tbcSlantedShape(skewPx) }
 
-    Column(
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .background(
                 Brush.horizontalGradient(
-                    colors = if (alignRight) listOf(Color(0xAA0C101A), darkBg.copy(alpha = 0.92f))
-                    else listOf(darkBg.copy(alpha = 0.92f), Color(0xAA0C101A))
+                    colors = if (alignRight) listOf(Color(0x990A0D16), darkBg.copy(alpha = 0.94f))
+                    else listOf(darkBg.copy(alpha = 0.94f), Color(0x990A0D16))
                 )
             )
             .border(
                 width = if (isActiveSlot) 2.2.dp else 1.2.dp,
-                color = if (isActiveSlot) accentColor else accentColor.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(10.dp)
+                color = if (isLocked) Color(0xFF00E676) else if (isActiveSlot) accentColor else accentColor.copy(alpha = 0.45f),
+                shape = shape
             )
-            .clickable(onClick = onActivateSlot)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalAlignment = if (alignRight) Alignment.End else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(accentColor)
-                    .padding(horizontal = 6.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = slotLabel,
-                    color = Color(0xFF061018),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
-
-            SolosDuelOutlinedText(
-                text = form?.name ?: "Chưa chọn",
-                fontSize = 13.5.sp,
-                fillColor = if (isLocked) TbcPalette.GoldTop else Color.White,
-                strokeWidthDp = 2.6.dp,
-                textAlign = if (alignRight) TextAlign.End else TextAlign.Start
+        if (!alignRight) {
+            Text(
+                text = slotSymbol,
+                color = accentColor,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Black,
+                fontStyle = FontStyle.Italic
             )
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if ((catGroup?.forms?.size ?: 0) > 1) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0x55FFFFFF))
-                        .clickable(onClick = onCycleForm)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "↻ $formTag",
-                        color = Color.White,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+        SolosDuelOutlinedText(
+            text = unitName,
+            fontSize = 13.sp,
+            fillColor = if (isLocked) TbcPalette.GoldTop else Color.White,
+            strokeWidthDp = 2.5.dp,
+            textAlign = if (alignRight) TextAlign.End else TextAlign.Start
+        )
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(if (isLocked) Color(0xFF00E676) else Color(0xFFFFB703))
-                    .clickable(onClick = onToggleLock)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = if (isLocked) "✓ ĐÃ CHỐT" else "CHỐT $slotLabel",
-                    color = Color(0xFF0A120D),
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
+        if (alignRight) {
+            Text(
+                text = slotSymbol,
+                color = accentColor,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Black,
+                fontStyle = FontStyle.Italic
+            )
         }
     }
 }
 
 /**
- * Hộp chọn nhân vật gọn (< 50% bề ngang màn hình), đầy đủ Search + Rarity + Lọc Trait/Effect
+ * Dải nút arcade tròn / vuông trải dọc hai mép màn hình trái (1P) và phải (2P).
+ * Chỉ dùng ký hiệu (1P/2P, I/II/III/IV, ◎/✓), hoàn toàn không dùng icon.
+ */
+@Composable
+private fun ArcadeVerticalControlRail(
+    slotSymbol: String,
+    accentColor: Color,
+    formCount: Int,
+    selectedFormIdx: Int,
+    isSlotActive: Boolean,
+    isLocked: Boolean,
+    onSelectSlot: () -> Unit,
+    onSelectForm: (Int) -> Unit,
+    onToggleLock: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0x990B0E17))
+            .border(1.4.dp, accentColor.copy(alpha = if (isSlotActive) 0.7f else 0.28f), RoundedCornerShape(22.dp))
+            .padding(horizontal = 5.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // 1. Nút tròn chọn phe (1P hoặc 2P)
+        ArcadeSymbolicButton(
+            symbol = slotSymbol,
+            isSelected = isSlotActive,
+            activeBgTop = accentColor,
+            activeBgBot = accentColor.copy(alpha = 0.75f),
+            activeTextColor = Color(0xFF061018),
+            shape = CircleShape,
+            size = 34.dp,
+            fontSize = 11.sp,
+            onClick = onSelectSlot
+        )
+
+        // Đường gạch phân tách mảnh
+        Box(
+            modifier = Modifier
+                .width(18.dp)
+                .height(1.5.dp)
+                .background(accentColor.copy(alpha = 0.35f))
+        )
+
+        // 2. Các nút vuông bo góc chuyển Form theo số La Mã (I, II, III, IV...)
+        for (idx in 0 until formCount.coerceAtMost(5)) {
+            val roman = FORM_ROMAN_SYMBOLS.getOrElse(idx) { "${idx + 1}" }
+            val isFormSel = selectedFormIdx == idx
+            ArcadeSymbolicButton(
+                symbol = roman,
+                isSelected = isFormSel,
+                activeBgTop = TbcPalette.GoldTop,
+                activeBgBot = TbcPalette.GoldBot,
+                activeTextColor = ARCADE_INK,
+                shape = RoundedCornerShape(8.dp),
+                size = 30.dp,
+                fontSize = 11.sp,
+                onClick = { onSelectForm(idx) }
+            )
+        }
+
+        // Đường gạch phân tách mảnh
+        Box(
+            modifier = Modifier
+                .width(18.dp)
+                .height(1.5.dp)
+                .background(accentColor.copy(alpha = 0.35f))
+        )
+
+        // 3. Nút tròn chốt sẵn sàng (✓ khi đã chốt, ◎ khi chưa chốt)
+        ArcadeSymbolicButton(
+            symbol = if (isLocked) "✓" else "◎",
+            isSelected = isLocked,
+            activeBgTop = Color(0xFF69F0AE),
+            activeBgBot = Color(0xFF00C853),
+            activeTextColor = Color(0xFF041A0E),
+            shape = CircleShape,
+            size = 34.dp,
+            fontSize = 14.sp,
+            onClick = onToggleLock
+        )
+    }
+}
+
+@Composable
+private fun ArcadeSymbolicButton(
+    symbol: String,
+    isSelected: Boolean,
+    activeBgTop: Color,
+    activeBgBot: Color,
+    activeTextColor: Color,
+    shape: Shape,
+    size: Dp,
+    fontSize: TextUnit,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessHigh),
+        label = "arcadeSymbolBtn"
+    )
+    val shift by animateDpAsState(
+        targetValue = if (pressed) 1.5.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "arcadeSymbolShift"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        // Bóng đổ mực đen cứng tạo độ nổi nút bấm game thùng
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 1.5.dp, y = 2.dp)
+                .clip(shape)
+                .background(ARCADE_INK)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = shift, y = shift)
+                .clip(shape)
+                .background(
+                    if (isSelected) {
+                        Brush.verticalGradient(listOf(activeBgTop, activeBgBot))
+                    } else {
+                        Brush.verticalGradient(listOf(Color(0xFF283044), Color(0xFF161B26)))
+                    }
+                )
+                .border(
+                    width = if (isSelected) 2.dp else 1.2.dp,
+                    color = if (isSelected) Color.White else Color(0x55FFFFFF),
+                    shape = shape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = symbol,
+                color = if (isSelected) activeTextColor else Color.White.copy(alpha = 0.78f),
+                fontSize = fontSize,
+                fontWeight = FontWeight.Black,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Nút "Stat" phong cách game đối kháng đặt ngay phía trên bảng chọn unit.
+ */
+@Composable
+private fun ArcadeStatStartButton(
+    label: String,
+    isSuperHot: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val skewPx = with(LocalDensity.current) { 12.dp.toPx() }
+    val shape = remember(skewPx) { tbcSlantedShape(skewPx) }
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val infinite = rememberInfiniteTransition(label = "statBtnPulse")
+    val pulse by infinite.animateFloat(
+        initialValue = 1.0f,
+        targetValue = if (isSuperHot) 1.055f else 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "statPulseVal"
+    )
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else pulse,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessHigh),
+        label = "statPressScale"
+    )
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 2.5.dp, y = 3.dp)
+                .clip(shape)
+                .background(ARCADE_INK)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isSuperHot) {
+                            listOf(Color(0xFFFFEA00), Color(0xFFFF6D00), Color(0xFFD50000))
+                        } else {
+                            listOf(TbcPalette.GoldTop, Color(0xFFFF9800), TbcPalette.OrangeHot)
+                        }
+                    )
+                )
+                .border(2.4.dp, if (isSuperHot) Color.White else ARCADE_INK, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            SolosDuelOutlinedText(
+                text = label,
+                fontSize = 16.sp,
+                fillColor = Color.White,
+                strokeWidthDp = 3.2.dp,
+                letterSpacing = 1.2.sp
+            )
+        }
+    }
+}
+
+/**
+ * Hộp chọn nhân vật gọn (< 46% bề ngang màn hình), đầy đủ Search + Rarity + Lọc Trait/Effect
  * giống Cat Army và lưới 2 hàng trượt ngang.
  */
 @Composable
@@ -1457,12 +1645,14 @@ private fun CompactTwoRowCatRosterBox(
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (searchVisible || searchQuery.isNotBlank()) TbcPalette.GoldTop else Color(0xFF2A3246))
                     .clickable(onClick = onToggleSearch)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "🔍",
-                    fontSize = 10.sp
+                    text = "Tìm",
+                    color = if (searchVisible || searchQuery.isNotBlank()) ARCADE_INK else Color.White,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Black
                 )
             }
 
@@ -1485,7 +1675,7 @@ private fun CompactTwoRowCatRosterBox(
             }
         }
 
-        // Thanh nhập Search (trượt mở khi bấm 🔍)
+        // Thanh nhập Search (trượt mở khi bấm Tìm)
         AnimatedVisibility(
             visible = searchVisible || searchQuery.isNotBlank(),
             enter = expandVertically() + fadeIn(),
@@ -1696,105 +1886,65 @@ private fun CompactRosterCell(
 }
 
 /**
- * Màn hình hiện tấm Meme "Đang trong quá trình xây dựng..." ngay sau cú va chạm của 1P & 2P.
+ * Ảnh meme hiện ra bất thình lình chiếm trọn 100% màn hình (kéo giãn full screen, không bảng viền).
+ * Chạm vào bất kỳ điểm nào trên màn hình sẽ tắt ngay và quay lại giao diện pick unit.
  */
 @Composable
-private fun MemeWipOverlayScreen(
+private fun FullScreenInstantMemeOverlay(
     memeBitmap: ImageBitmap?,
-    p1Name: String,
-    p2Name: String,
-    onPickAgain: () -> Unit,
-    onBackToModes: () -> Unit
+    onDismissToPick: () -> Unit
 ) {
+    val tapInteraction = remember { MutableInteractionSource() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xEA080A10))
-            .padding(16.dp),
+            .background(Color.Black)
+            .clickable(
+                interactionSource = tapInteraction,
+                indication = null,
+                onClick = onDismissToPick
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .clip(RoundedCornerShape(16.dp))
-                .background(TbcPalette.WoodDark)
-                .border(3.dp, TbcPalette.GoldMid, RoundedCornerShape(16.dp))
-                .padding(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SolosDuelOutlinedText(
-                text = "$p1Name  ⚡ VS ⚡  $p2Name",
-                fontSize = 13.sp,
-                fillColor = TbcPalette.GoldTop,
-                strokeWidthDp = 2.6.dp
+        if (memeBitmap != null) {
+            Image(
+                bitmap = memeBitmap,
+                contentDescription = "Đang trong quá trình xây dựng",
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize()
             )
-
+        } else {
+            // Màn hình dự phòng toàn màn hình nếu chưa đặt file meme_wip.png vào assets/battle/
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF141822))
-                    .border(2.dp, TbcPalette.Ink, RoundedCornerShape(12.dp)),
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFFFFD600), Color(0xFFFF9100))
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                if (memeBitmap != null) {
-                    Image(
-                        bitmap = memeBitmap,
-                        contentDescription = "Đang trong quá trình xây dựng",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    SolosDuelOutlinedText(
+                        text = "ĐANG TRONG QUÁ TRÌNH XÂY DỰNG...",
+                        fontSize = 24.sp,
+                        fillColor = Color.White,
+                        strokeWidthDp = 4.dp
                     )
-                } else {
-                    // Khung meme dự phòng cực bựa nếu chưa copy ảnh meme_wip.png vào assets/battle/
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(16.dp)
-                    ) {
-                        Text(
-                            text = "🚧 🐱 🔨",
-                            fontSize = 36.sp
-                        )
-                        SolosDuelOutlinedText(
-                            text = "ĐANG TRONG QUÁ TRÌNH XÂY DỰNG...",
-                            fontSize = 18.sp,
-                            fillColor = TbcPalette.GoldTop,
-                            strokeWidthDp = 3.2.dp
-                        )
-                        Text(
-                            text = "Đặt ảnh meme của bạn vào:\napp/src/main/assets/battle/meme_wip.png (hoặc .jpg)",
-                            color = TbcPalette.CreamTop,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                    Text(
+                        text = "Đặt ảnh vào app/src/main/assets/battle/meme_wip.png\n(Chạm bất kỳ chỗ nào để quay lại chọn mèo)",
+                        color = ARCADE_INK,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        textAlign = TextAlign.Center
+                    )
                 }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TbcComicActionButton(
-                    label = "↻ CHỌN LẠI KÈO KHÁC",
-                    onClick = onPickAgain,
-                    topColor = TbcPalette.GoldTop,
-                    botColor = TbcPalette.GoldBot,
-                    fontSize = 12.sp,
-                    modifier = Modifier.height(36.dp)
-                )
-                TbcComicActionButton(
-                    label = "VỀ MENU SOLOS",
-                    onClick = onBackToModes,
-                    topColor = TbcPalette.CreamTop,
-                    botColor = TbcPalette.CreamBot,
-                    textColor = TbcPalette.Ink,
-                    fontSize = 12.sp,
-                    modifier = Modifier.height(36.dp)
-                )
             }
         }
     }
@@ -2011,7 +2161,7 @@ private fun SolosDuelOutlinedText(
     fontSize: TextUnit,
     modifier: Modifier = Modifier,
     fillColor: Color = Color.White,
-    outlineColor: Color = Color(0xFF140A04),
+    outlineColor: Color = ARCADE_INK,
     strokeWidthDp: Dp = 2.8.dp,
     letterSpacing: TextUnit = 0.4.sp,
     textAlign: TextAlign = TextAlign.Center
