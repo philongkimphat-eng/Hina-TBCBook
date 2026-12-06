@@ -8,6 +8,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -33,10 +34,22 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/**
+ * Thước đo cơ thể chuẩn của một unit (tính từ tư thế đứng/di chuyển cơ bản IDLE / WALK),
+ * dùng chung cho mọi animation (Walk, Idle, Attack, Knockback...) để kích thước thân
+ * và vị trí bàn chân không bao giờ bị co giãn hay dịch chuyển khi tung chiêu phạm vi lớn.
+ */
+data class UnitCanonicalMetrics(
+    val bodyBounds: RectF,
+    val anchorOffsetX: Float,
+    val footOffsetY: Float
+)
+
 object UnitAnimRenderer {
 
     private val DISCRETE_MODS = setOf(0, 1, 2, 3, 13, 14)
     private val ADDITIVE_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    private val canonicalMetricsCache = LruCache<String, UnitCanonicalMetrics>(96)
 
     private class PartPose(
         val index: Int,
@@ -174,6 +187,39 @@ object UnitAnimRenderer {
             (maxX + padX + 1f).coerceAtMost(cut.w.toFloat()),
             (maxY + padY + 1f).coerceAtMost(cut.h.toFloat())
         )
+    }
+
+    /**
+     * Trả về kích thước và điểm neo chuẩn của unit dựa trên IDLE / WALK (hoặc pose tĩnh gốc).
+     * Kết quả được cache theo bundle.key để tất cả các animation dùng chung một tỷ lệ hiển thị.
+     */
+    fun measureCanonicalMetrics(bundle: UnitAnimBundle): UnitCanonicalMetrics {
+        canonicalMetricsCache.get(bundle.key)?.let { return it }
+
+        val referenceAnim = bundle.animations[AnimType.IDLE]
+            ?: bundle.animations[AnimType.WALK]
+
+        val rawBounds = if (referenceAnim != null) {
+            measureAnimBounds(bundle, referenceAnim)
+        } else {
+            val baseBounds = measureAnimBounds(bundle, null)
+            if (baseBounds.width() > 1f && baseBounds.height() > 1f) {
+                baseBounds
+            } else {
+                val fallbackAnim = bundle.animations.values.firstOrNull()
+                if (fallbackAnim != null) measureAnimBounds(bundle, fallbackAnim)
+                else RectF(-80f, -180f, 80f, 10f)
+            }
+        }
+
+        val canonicalRect = RectF(rawBounds)
+        val metrics = UnitCanonicalMetrics(
+            bodyBounds = canonicalRect,
+            anchorOffsetX = canonicalRect.centerX(),
+            footOffsetY = canonicalRect.bottom
+        )
+        canonicalMetricsCache.put(bundle.key, metrics)
+        return metrics
     }
 
     fun measureAnimBounds(bundle: UnitAnimBundle, anim: MaAnim?): RectF {
@@ -478,8 +524,10 @@ fun UnitAnimationPreviewCard(
 
     val activeAnim = bundle.animations[selectedType]
     val totalFrames = (activeAnim?.totalFrames ?: 1).coerceAtLeast(1)
-    val bounds = remember(bundle.key, selectedType) {
-        UnitAnimRenderer.measureAnimBounds(bundle, activeAnim)
+
+    // Thước đo cơ thể chuẩn theo bundle.key (không đổi khi chuyển Walk / Idle / Attack / Knockback)
+    val canonicalMetrics = remember(bundle.key) {
+        UnitAnimRenderer.measureCanonicalMetrics(bundle)
     }
 
     LaunchedEffect(bundle.key, selectedType, isPlaying, speed) {
@@ -525,23 +573,26 @@ fun UnitAnimationPreviewCard(
                     .background(Color(0xFF1A1D24))
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val groundY = size.height * 0.87f
+                    val groundY = size.height * 0.85f
                     drawLine(
                         color = Color(0x44FFFFFF),
                         start = Offset(0f, groundY),
                         end = Offset(size.width, groundY),
                         strokeWidth = 2f
                     )
-                    val bw = bounds.width().coerceAtLeast(32f)
-                    val bh = bounds.height().coerceAtLeast(32f)
-                    val renderScale = min((size.width * 0.86f) / bw, (size.height * 0.82f) / bh)
-                        .coerceIn(0.20f * density, 1.45f * density)
+                    val body = canonicalMetrics.bodyBounds
+                    val bw = body.width().coerceAtLeast(32f)
+                    val bh = body.height().coerceAtLeast(32f)
+                    // Chừa khoảng thoáng xung quanh thân mèo để chiêu Attack tầm xa vươn ra mà không thu nhỏ cơ thể
+                    val renderScale = min((size.width * 0.72f) / bw, (size.height * 0.70f) / bh)
+                        .coerceIn(0.20f * density, 1.35f * density)
+
                     val cx = if (flipHorizontal) {
-                        size.width * 0.5f + bounds.centerX() * renderScale
+                        size.width * 0.5f + canonicalMetrics.anchorOffsetX * renderScale
                     } else {
-                        size.width * 0.5f - bounds.centerX() * renderScale
+                        size.width * 0.5f - canonicalMetrics.anchorOffsetX * renderScale
                     }
-                    val originY = groundY - bounds.bottom * renderScale
+                    val originY = groundY - canonicalMetrics.footOffsetY * renderScale
 
                     drawIntoCanvas { composeCanvas ->
                         UnitAnimRenderer.drawUnitFrame(
