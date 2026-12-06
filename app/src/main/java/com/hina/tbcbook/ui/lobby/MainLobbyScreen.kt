@@ -1,6 +1,7 @@
 package com.hina.tbcbook.ui.lobby
 
 import android.graphics.Paint
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -124,6 +125,7 @@ fun MainLobbyScreen(
     var buttonIcons by remember { mutableStateOf(LobbyButtonIcons()) }
     var isMuted by remember { mutableStateOf(lobbyMedia.isMuted) }
     var toastText by remember { mutableStateOf<String?>(null) }
+    var showBattleMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         currencyIcons = withContext(Dispatchers.IO) { lobbyMedia.loadCurrencyIcons(maxCount = 2) }
@@ -351,7 +353,7 @@ fun MainLobbyScreen(
                     modifier = Modifier
                         .width(184.dp)
                         .fillMaxHeight(),
-                    onClick = { triggerDeadButton("BATTLE") }
+                    onClick = { showBattleMenu = true }
                 )
             }
         }
@@ -378,6 +380,248 @@ fun MainLobbyScreen(
                     strokeWidthDp = 2.4.dp
                 )
             }
+        }
+
+        BattleModeSelectOverlay(
+            visible = showBattleMenu,
+            onDismiss = { showBattleMenu = false }
+        )
+    }
+}
+
+@Composable
+private fun BattleModeSelectOverlay(
+    visible: Boolean,
+    onDismiss: () -> Unit
+) {
+    BackHandler(enabled = visible) {
+        onDismiss()
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(160))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.72f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(340.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
+                // Đổ bóng đen cứng phong cách comic
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .offset(x = 4.dp, y = 5.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(TBC_INK)
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(TBC_WOOD_DARK)
+                        .border(3.dp, TBC_INK, RoundedCornerShape(16.dp))
+                ) {
+                    // Thanh tiêu đề khung Battle Mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF7B4826), TBC_WOOD_MID)
+                                )
+                            )
+                            .border(1.5.dp, TBC_INK)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                drawComicGlyph(LobbyIconKind.BATTLE, TBC_INK)
+                            }
+                            OutlinedComicText(
+                                text = "BATTLE MODE",
+                                fontSize = 15.sp,
+                                fillColor = TBC_GOLD_TOP,
+                                strokeWidthDp = 3.dp,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+
+                        ComicDialogCloseButton(onClick = onDismiss)
+                    }
+
+                    // 3 nút chế độ (tạm để nút chết để kiểm tra bố cục)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(TBC_CREAM_TOP, TBC_CREAM_BOT)
+                                )
+                            )
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        ComicBattleModeButton(
+                            label = "Cat Solos",
+                            topColor = TBC_GOLD_TOP,
+                            midColor = TBC_GOLD_MID,
+                            botColor = TBC_GOLD_BOT,
+                            onClick = {}
+                        )
+
+                        ComicBattleModeButton(
+                            label = "Ranking",
+                            topColor = Color(0xFF80D8FF),
+                            midColor = Color(0xFF039BE5),
+                            botColor = Color(0xFF1565C0),
+                            onClick = {}
+                        )
+
+                        ComicBattleModeButton(
+                            label = "Custom map",
+                            topColor = Color(0xFF69F0AE),
+                            midColor = Color(0xFF00C853),
+                            botColor = Color(0xFF00796B),
+                            onClick = {}
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComicDialogCloseButton(onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "closeScale"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFF7961), Color(0xFFD32F2F))
+                )
+            )
+            .border(2.2.dp, TBC_INK, RoundedCornerShape(8.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        OutlinedComicText(
+            text = "✕",
+            fontSize = 13.sp,
+            fillColor = Color.White,
+            strokeWidthDp = 2.4.dp
+        )
+    }
+}
+
+@Composable
+private fun ComicBattleModeButton(
+    label: String,
+    topColor: Color,
+    midColor: Color,
+    botColor: Color,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "modeBtnScale"
+    )
+    val pressShift by animateDpAsState(
+        targetValue = if (pressed) 3.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "modeBtnShift"
+    )
+    val shape = RoundedCornerShape(12.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 2.5.dp, y = 4.dp)
+                .clip(shape)
+                .background(TBC_INK)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = pressShift, y = pressShift)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(colors = listOf(topColor, midColor, botColor))
+                )
+                .border(3.dp, TBC_INK, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.38f)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x55FFFFFF), Color.Transparent)
+                        )
+                    )
+            )
+
+            OutlinedComicText(
+                text = label,
+                fontSize = 17.sp,
+                fillColor = Color.White,
+                strokeWidthDp = 3.5.dp,
+                shadowOffsetDp = 1.8.dp,
+                letterSpacing = 0.7.sp
+            )
         }
     }
 }
