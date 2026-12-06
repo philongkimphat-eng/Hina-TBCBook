@@ -386,6 +386,11 @@ private fun HinaTbcBookRoot(
 
             AppStage.CAT_SOLOS -> {
                 CatSolosScreen(
+                    catGroups = catGroups,
+                    animLoader = animLoader,
+                    iconLoader = iconLoader,
+                    wikiIconLoader = wikiIconLoader,
+                    doorController = doorController,
                     isMuted = isMuted,
                     onToggleMute = toggleMute,
                     onBack = {
@@ -402,7 +407,7 @@ private fun HinaTbcBookRoot(
                     }
                 )
             }
-
+            
             AppStage.CAT_ARMY_LIST -> {
                 CatArmyListScreen(
                     catGroups = catGroups,
