@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.SoundPool
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.hina.tbcbook.core.anim.AnimPackLoader
@@ -45,10 +46,36 @@ class LobbyMediaManager(private val context: Context) {
         private const val BG_ASSET_DIR = "lobby/bg"
         private const val BGM_ASSET_DIR = "lobby/bgm"
         private const val CAT_ARMY_BGM_DIR = "lobby/CatstatTheme"
+        private const val DUEL_SELECT_BGM_DIR = "battle/bgm"
+        private const val DUEL_SFX_DIR = "battle/sfx"
+        private const val GLOBAL_SFX_DIR = "sfx"
         private const val CURRENCY_ASSET_DIR = "lobby/currency"
         private const val BUTTON_ICON_ASSET_DIR = "lobby/icons"
+
         private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp")
         private val AUDIO_EXTS = setOf("mp3", "ogg", "wav", "m4a")
+
+        @Volatile
+        private var sharedInstance: LobbyMediaManager? = null
+
+        @Volatile
+        var globalMuted: Boolean = false
+
+        fun getOrCreate(context: Context): LobbyMediaManager {
+            return sharedInstance ?: synchronized(this) {
+                sharedInstance ?: LobbyMediaManager(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
+        }
+
+        fun playButtonClick(context: Context) {
+            getOrCreate(context).playButtonClick()
+        }
+
+        fun playClashSfx(context: Context) {
+            getOrCreate(context).playClashSfx()
+        }
     }
 
     private var mediaPlayer: MediaPlayer? = null
@@ -58,12 +85,148 @@ class LobbyMediaManager(private val context: Context) {
     private var lastBgmFile: String? = null
     private var lastHeroCatId: Int? = null
 
-    var isMuted: Boolean = false
+    private var soundPool: SoundPool? = null
+    private var clickSoundId: Int = 0
+    private var clashSoundId: Int = 0
+    private val loadedSoundIds = HashSet<Int>()
+
+    var isMuted: Boolean = globalMuted
         set(value) {
             field = value
+            globalMuted = value
             val vol = if (value) 0f else 0.75f
             runCatching { mediaPlayer?.setVolume(vol, vol) }
         }
+
+    init {
+        if (sharedInstance == null) {
+            sharedInstance = this
+        }
+        initSoundEffects()
+    }
+
+    private fun initSoundEffects() {
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val pool = SoundPool.Builder()
+                .setMaxStreams(8)
+                .setAudioAttributes(attrs)
+                .build()
+
+            pool.setOnLoadCompleteListener { _, sampleId, status ->
+                if (status == 0) {
+                    synchronized(loadedSoundIds) {
+                        loadedSoundIds.add(sampleId)
+                    }
+                }
+            }
+
+            soundPool = pool
+            clickSoundId = loadSfxFromCandidates(pool, findButtonClickSfxCandidates(), "sfx_click")
+            clashSoundId = loadSfxFromCandidates(pool, findClashSfxCandidates(), "sfx_clash")
+        }
+    }
+
+    private fun findButtonClickSfxCandidates(): List<String> {
+        val list = LinkedHashSet<String>()
+        val dirs = listOf(GLOBAL_SFX_DIR, "audio", "lobby/sfx")
+        for (dir in dirs) {
+            runCatching {
+                context.assets.list(dir)
+                    ?.filter { name ->
+                        val low = name.lowercase(Locale.US)
+                        val ext = low.substringAfterLast('.', "")
+                        ext in AUDIO_EXTS && "clash" !in low && "impact" !in low && "bgm" !in low
+                    }
+                    ?.sorted()
+                    ?.forEach { list.add("$dir/$it") }
+            }
+        }
+        val names = listOf("click", "button", "btn", "tap", "select", "ui_click")
+        val folders = listOf("$GLOBAL_SFX_DIR/", "audio/", "lobby/sfx/", "")
+        for (folder in folders) {
+            for (n in names) {
+                for (ext in AUDIO_EXTS) {
+                    list.add("$folder$n.$ext")
+                }
+            }
+        }
+        return list.toList()
+    }
+
+    private fun findClashSfxCandidates(): List<String> {
+        val list = LinkedHashSet<String>()
+        val dirs = listOf(DUEL_SFX_DIR, GLOBAL_SFX_DIR, "audio", "battle")
+        for (dir in dirs) {
+            runCatching {
+                context.assets.list(dir)
+                    ?.filter { name ->
+                        val low = name.lowercase(Locale.US)
+                        val ext = low.substringAfterLast('.', "")
+                        val isClash = dir == DUEL_SFX_DIR ||
+                            "clash" in low || "impact" in low || "hit" in low || "boom" in low || "va_cham" in low
+                        ext in AUDIO_EXTS && isClash && "click" !in low && "button" !in low
+                    }
+                    ?.sorted()
+                    ?.forEach { list.add("$dir/$it") }
+            }
+        }
+        val names = listOf("clash", "clash_sfx", "impact", "hit", "va_cham", "boom")
+        val folders = listOf("$DUEL_SFX_DIR/", "battle/", "$GLOBAL_SFX_DIR/", "audio/", "")
+        for (folder in folders) {
+            for (n in names) {
+                for (ext in AUDIO_EXTS) {
+                    list.add("$folder$n.$ext")
+                }
+            }
+        }
+        return list.toList()
+    }
+
+    private fun loadSfxFromCandidates(pool: SoundPool, candidates: List<String>, cachePrefix: String): Int {
+        for (assetPath in candidates) {
+            val directId = runCatching {
+                context.assets.openFd(assetPath).use { afd ->
+                    pool.load(afd, 1)
+                }
+            }.getOrDefault(0)
+            if (directId != 0) return directId
+
+            val ext = assetPath.substringAfterLast('.', "mp3")
+            val cached = ensureCachedAudio(assetPath, "${cachePrefix}.$ext")
+            if (cached != null) {
+                val fileId = runCatching { pool.load(cached.absolutePath, 1) }.getOrDefault(0)
+                if (fileId != 0) return fileId
+            }
+        }
+        return 0
+    }
+
+    fun playButtonClick() {
+        if (isMuted || globalMuted) return
+        val pool = soundPool ?: return
+        val id = clickSoundId
+        if (id == 0) return
+        val ready = synchronized(loadedSoundIds) { id in loadedSoundIds }
+        if (ready) {
+            runCatching { pool.play(id, 0.85f, 0.85f, 1, 0, 1.0f) }
+        }
+    }
+
+    fun playClashSfx() {
+        if (isMuted || globalMuted) return
+        val pool = soundPool ?: return
+        val id = clashSoundId
+        if (id == 0) return
+        val ready = synchronized(loadedSoundIds) { id in loadedSoundIds }
+        if (ready) {
+            runCatching { pool.play(id, 1.0f, 1.0f, 2, 0, 1.0f) }
+        }
+    }
 
     fun listBackgroundFiles(): List<String> = runCatching {
         context.assets.list(BG_ASSET_DIR)
@@ -78,8 +241,9 @@ class LobbyMediaManager(private val context: Context) {
     fun listBgmFiles(): List<String> = runCatching {
         context.assets.list(BGM_ASSET_DIR)
             ?.filter { name ->
-                val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
-                ext in AUDIO_EXTS && !name.lowercase(Locale.US).contains("catstattheme")
+                val low = name.lowercase(Locale.US)
+                val ext = low.substringAfterLast('.', "")
+                ext in AUDIO_EXTS && !low.contains("catstattheme") && !low.contains("duel")
             }
             ?.sorted()
             .orEmpty()
@@ -158,6 +322,61 @@ class LobbyMediaManager(private val context: Context) {
             file = cachedFile,
             trackTitle = chosen.substringBeforeLast('.'),
             zoneKey = "LOBBY:$chosen"
+        )
+    }
+
+    /**
+     * Phát nhạc nền riêng cho màn hình Pick 1v1 (Cat Solos Duel Select).
+     * Nếu đang phát sẵn thì giữ nguyên vị trí nhạc, không khởi động lại từ đầu.
+     */
+    fun startDuelSelectBgm(): String? {
+        val existing = mediaPlayer
+        if (currentZoneKey == "DUEL_SELECT" && existing != null) {
+            val vol = if (isMuted) 0f else 0.75f
+            runCatching {
+                existing.setVolume(vol, vol)
+                if (!existing.isPlaying) existing.start()
+            }
+            return currentTrackName
+        }
+
+        val candidates = LinkedHashSet<Pair<String, String>>()
+        runCatching {
+            context.assets.list(DUEL_SELECT_BGM_DIR)
+                ?.filter { name ->
+                    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+                    ext in AUDIO_EXTS
+                }
+                ?.sorted()
+                ?.forEach { fileName ->
+                    candidates.add("$DUEL_SELECT_BGM_DIR/$fileName" to "duelselect_$fileName")
+                }
+        }
+        val names = listOf("duel_select", "pick_bgm", "cat_solos_select", "solos_pick", "character_select")
+        val folders = listOf("$DUEL_SELECT_BGM_DIR/", "battle/", "lobby/", "audio/")
+        for (folder in folders) {
+            for (n in names) {
+                for (ext in AUDIO_EXTS) {
+                    candidates.add("$folder$n.$ext" to "duelselect_$n.$ext")
+                }
+            }
+        }
+
+        var cachedFile: File? = null
+        var title = "DuelSelectTheme"
+        for ((assetPath, cacheName) in candidates) {
+            cachedFile = ensureCachedAudio(assetPath, cacheName)
+            if (cachedFile != null) {
+                title = assetPath.substringAfterLast('/').substringBeforeLast('.')
+                break
+            }
+        }
+        val readyFile = cachedFile ?: return null
+
+        return playLoopingFile(
+            file = readyFile,
+            trackTitle = title,
+            zoneKey = "DUEL_SELECT"
         )
     }
 
