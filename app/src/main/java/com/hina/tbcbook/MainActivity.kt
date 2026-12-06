@@ -33,6 +33,7 @@ import com.hina.tbcbook.core.parser.TbcTsvParser
 import com.hina.tbcbook.core.stats.CatCombo
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.ui.AnimDownloadScreen
+import com.hina.tbcbook.ui.battle.CatSolosScreen
 import com.hina.tbcbook.ui.catarmy.CatArmyListScreen
 import com.hina.tbcbook.ui.catarmy.CatDetailScreen
 import com.hina.tbcbook.ui.components.BattleDoorTransitionHost
@@ -49,7 +50,8 @@ private enum class AppStage {
     ANIM_DOWNLOAD,
     LOBBY,
     CAT_ARMY_LIST,
-    CAT_DETAIL
+    CAT_DETAIL,
+    CAT_SOLOS
 }
 
 private enum class ActiveAudioZone {
@@ -256,7 +258,7 @@ private fun HinaTbcBookRoot(
             return@LaunchedEffect
         }
         when (stage) {
-            AppStage.LOBBY -> {
+            AppStage.LOBBY, AppStage.CAT_SOLOS -> {
                 onAudioZoneChanged(ActiveAudioZone.LOBBY)
             }
             AppStage.CAT_ARMY_LIST, AppStage.CAT_DETAIL -> {
@@ -272,12 +274,11 @@ private fun HinaTbcBookRoot(
         }
     }
 
-    // Khóa phím Back trong lúc cửa đang kéo để tránh thoát nhầm app
     BackHandler(enabled = doorController.isTransitioning) {}
 
     BackHandler(
         enabled = !doorController.isTransitioning &&
-            (stage == AppStage.CAT_DETAIL || stage == AppStage.CAT_ARMY_LIST)
+            (stage == AppStage.CAT_DETAIL || stage == AppStage.CAT_ARMY_LIST || stage == AppStage.CAT_SOLOS)
     ) {
         when (stage) {
             AppStage.CAT_DETAIL -> {
@@ -285,7 +286,7 @@ private fun HinaTbcBookRoot(
                     stage = AppStage.CAT_ARMY_LIST
                 }
             }
-            AppStage.CAT_ARMY_LIST -> {
+            AppStage.CAT_ARMY_LIST, AppStage.CAT_SOLOS -> {
                 doorController.navigate(isTargetLoading = { isCoreLoading }) {
                     lobbyVisitTrigger++
                     stage = AppStage.LOBBY
@@ -372,6 +373,31 @@ private fun HinaTbcBookRoot(
                     onOpenCatArmy = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
                             stage = AppStage.CAT_ARMY_LIST
+                        }
+                    },
+                    onOpenCatSolos = {
+                        doorController.navigate {
+                            lobbyVisitTrigger++
+                            stage = AppStage.CAT_SOLOS
+                        }
+                    }
+                )
+            }
+
+            AppStage.CAT_SOLOS -> {
+                CatSolosScreen(
+                    isMuted = isMuted,
+                    onToggleMute = toggleMute,
+                    onBack = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
+                        }
+                    },
+                    onHome = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
                         }
                     }
                 )
