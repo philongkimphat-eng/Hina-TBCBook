@@ -197,7 +197,8 @@ fun MainLobbyScreen(
     hasFullAnimPacks: Boolean,
     visitTrigger: Int,
     onOpenDownloads: () -> Unit,
-    onOpenCatArmy: () -> Unit = {}
+    onOpenCatArmy: () -> Unit = {},
+    onOpenCatSolos: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var refreshNonce by remember { mutableIntStateOf(0) }
@@ -211,6 +212,10 @@ fun MainLobbyScreen(
     var isMuted by remember { mutableStateOf(lobbyMedia.isMuted) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var showBattleMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visitTrigger) {
+        showBattleMenu = false
+    }
 
     LaunchedEffect(Unit) {
         currencyIcons = withContext(Dispatchers.IO) { lobbyMedia.loadCurrencyIcons(maxCount = 2) }
@@ -471,7 +476,8 @@ fun MainLobbyScreen(
         BattleModeSelectOverlay(
             visible = showBattleMenu,
             artworks = battleArtworks,
-            onDismiss = { showBattleMenu = false }
+            onDismiss = { showBattleMenu = false },
+            onOpenCatSolos = onOpenCatSolos
         )
     }
 }
@@ -480,7 +486,8 @@ fun MainLobbyScreen(
 private fun BattleModeSelectOverlay(
     visible: Boolean,
     artworks: BattleModeArtworks,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenCatSolos: () -> Unit
 ) {
     BackHandler(enabled = visible) {
         onDismiss()
@@ -625,7 +632,7 @@ private fun BattleModeSelectOverlay(
                                 translationX = (1f - p0) * slideStartPx
                                 alpha = (p0 * 1.35f).coerceIn(0f, 1f)
                             },
-                        onClick = {}
+                        onClick = onOpenCatSolos
                     )
 
                     val p1 = cardAnims[1].value
@@ -1109,7 +1116,6 @@ private fun CenterHeroStageLayer(
             )
         }
 
-        // Vẽ nhân vật Uber / Legend quay mặt sang TRÁI chuẩn game (flipHorizontal = false)
         if (bundle != null && bounds != null) {
             val bw = bounds.width().coerceAtLeast(32f)
             val bh = bounds.height().coerceAtLeast(32f)
