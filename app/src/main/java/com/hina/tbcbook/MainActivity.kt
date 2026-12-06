@@ -35,6 +35,8 @@ import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.ui.AnimDownloadScreen
 import com.hina.tbcbook.ui.catarmy.CatArmyListScreen
 import com.hina.tbcbook.ui.catarmy.CatDetailScreen
+import com.hina.tbcbook.ui.components.BattleDoorTransitionHost
+import com.hina.tbcbook.ui.components.rememberBattleDoorController
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.lobby.MainLobbyScreen
 import com.hina.tbcbook.ui.lobby.SplashIntroScreen
@@ -180,9 +182,11 @@ private fun HinaTbcBookRoot(
 ) {
     val context = LocalContext.current
     val animPackManager = remember { AnimPackManager(context) }
+    val doorController = rememberBattleDoorController()
 
     var crashLog by remember { mutableStateOf(initialCrashLog) }
     var stage by remember { mutableStateOf(AppStage.SPLASH) }
+    var isCoreLoading by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(lobbyMedia.isMuted) }
     var catGroups by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
     var catCombos by remember { mutableStateOf<List<CatCombo>>(emptyList()) }
@@ -205,6 +209,7 @@ private fun HinaTbcBookRoot(
     }
 
     LaunchedEffect(Unit) {
+        isCoreLoading = true
         val loaded = withContext(Dispatchers.IO) {
             fun readAsset(path: String): String =
                 context.assets.open(path).bufferedReader().use { it.readText() }
@@ -241,6 +246,7 @@ private fun HinaTbcBookRoot(
         wikiIconLoader = loaded.wikiIconLoader
         currencyIcons = loaded.currencyIcons
         hasFullPacks = loaded.hasFullPacks
+        isCoreLoading = false
     }
 
     LaunchedEffect(stage, crashLog) {
@@ -266,12 +272,24 @@ private fun HinaTbcBookRoot(
         }
     }
 
-    BackHandler(enabled = stage == AppStage.CAT_DETAIL || stage == AppStage.CAT_ARMY_LIST) {
+    // Khóa phím Back trong lúc cửa đang kéo để tránh thoát nhầm app
+    BackHandler(enabled = doorController.isTransitioning) {}
+
+    BackHandler(
+        enabled = !doorController.isTransitioning &&
+            (stage == AppStage.CAT_DETAIL || stage == AppStage.CAT_ARMY_LIST)
+    ) {
         when (stage) {
-            AppStage.CAT_DETAIL -> stage = AppStage.CAT_ARMY_LIST
+            AppStage.CAT_DETAIL -> {
+                doorController.navigate {
+                    stage = AppStage.CAT_ARMY_LIST
+                }
+            }
             AppStage.CAT_ARMY_LIST -> {
-                lobbyVisitTrigger++
-                stage = AppStage.LOBBY
+                doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                    lobbyVisitTrigger++
+                    stage = AppStage.LOBBY
+                }
             }
             else -> Unit
         }
@@ -289,100 +307,140 @@ private fun HinaTbcBookRoot(
         return
     }
 
-    when (stage) {
-        AppStage.SPLASH -> {
-            SplashIntroScreen(
-                onFinished = {
-                    val complete = runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false)
-                    hasFullPacks = complete
-                    if (complete) {
-                        lobbyVisitTrigger++
-                        stage = AppStage.LOBBY
-                    } else {
-                        stage = AppStage.ANIM_DOWNLOAD
+    BattleDoorTransitionHost(
+        controller = doorController,
+        closeDurationMs = 340,
+        openDurationMs = 340,
+        minClosedHoldMs = 70L
+    ) {
+        when (stage) {
+            AppStage.SPLASH -> {
+                SplashIntroScreen(
+                    onFinished = {
+                        val complete = runCatching {
+                            animPackManager.hasCompleteLocalPacks()
+                        }.getOrDefault(false)
+                        hasFullPacks = complete
+                        if (complete) {
+                            doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                                lobbyVisitTrigger++
+                                stage = AppStage.LOBBY
+                            }
+                        } else {
+                            doorController.navigate {
+                                stage = AppStage.ANIM_DOWNLOAD
+                            }
+                        }
                     }
-                }
-            )
-        }
+                )
+            }
 
-        AppStage.ANIM_DOWNLOAD -> {
-            AnimDownloadScreen(
-                packManager = animPackManager,
-                onCompleted = {
-                    runCatching { animLoader?.reload() }
-                    hasFullPacks = runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false)
-                    lobbyVisitTrigger++
-                    stage = AppStage.LOBBY
-                },
-                onSkip = {
-                    lobbyVisitTrigger++
-                    stage = AppStage.LOBBY
-                }
-            )
-        }
+            AppStage.ANIM_DOWNLOAD -> {
+                AnimDownloadScreen(
+                    packManager = animPackManager,
+                    onCompleted = {
+                        runCatching { animLoader?.reload() }
+                        hasFullPacks = runCatching {
+                            animPackManager.hasCompleteLocalPacks()
+                        }.getOrDefault(false)
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
+                        }
+                    },
+                    onSkip = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
+                        }
+                    }
+                )
+            }
 
-        AppStage.LOBBY -> {
-            MainLobbyScreen(
-                catGroups = catGroups,
-                animLoader = animLoader,
-                lobbyMedia = lobbyMedia,
-                hasFullAnimPacks = hasFullPacks,
-                visitTrigger = lobbyVisitTrigger,
-                onOpenDownloads = { stage = AppStage.ANIM_DOWNLOAD },
-                onOpenCatArmy = { stage = AppStage.CAT_ARMY_LIST }
-            )
-        }
+            AppStage.LOBBY -> {
+                MainLobbyScreen(
+                    catGroups = catGroups,
+                    animLoader = animLoader,
+                    lobbyMedia = lobbyMedia,
+                    hasFullAnimPacks = hasFullPacks,
+                    visitTrigger = lobbyVisitTrigger,
+                    onOpenDownloads = {
+                        doorController.navigate {
+                            stage = AppStage.ANIM_DOWNLOAD
+                        }
+                    },
+                    onOpenCatArmy = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            stage = AppStage.CAT_ARMY_LIST
+                        }
+                    }
+                )
+            }
 
-        AppStage.CAT_ARMY_LIST -> {
-            CatArmyListScreen(
-                catGroups = catGroups,
-                iconLoader = iconLoader,
-                wikiIconLoader = wikiIconLoader,
-                currencyIcons = currencyIcons,
-                isMuted = isMuted,
-                onToggleMute = toggleMute,
-                onBack = {
-                    lobbyVisitTrigger++
-                    stage = AppStage.LOBBY
-                },
-                onHome = {
-                    lobbyVisitTrigger++
-                    stage = AppStage.LOBBY
-                },
-                onSelectCat = { selected, currentList ->
-                    val list = if (currentList.isNotEmpty()) currentList else catGroups
-                    activeCatList = list
-                    selectedCatIndex = list.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)
-                    stage = AppStage.CAT_DETAIL
-                }
-            )
-        }
-
-        AppStage.CAT_DETAIL -> {
-            val list = if (activeCatList.isNotEmpty()) activeCatList else catGroups
-            val currentCat = list.getOrNull(selectedCatIndex)
-            if (currentCat == null) {
-                stage = AppStage.CAT_ARMY_LIST
-            } else {
-                CatDetailScreen(
-                    catGroup = currentCat,
-                    allCombos = catCombos,
+            AppStage.CAT_ARMY_LIST -> {
+                CatArmyListScreen(
+                    catGroups = catGroups,
                     iconLoader = iconLoader,
                     wikiIconLoader = wikiIconLoader,
-                    animLoader = animLoader,
                     currencyIcons = currencyIcons,
                     isMuted = isMuted,
                     onToggleMute = toggleMute,
-                    hasPrev = selectedCatIndex > 0,
-                    hasNext = selectedCatIndex < list.lastIndex,
-                    onPrevCat = { if (selectedCatIndex > 0) selectedCatIndex-- },
-                    onNextCat = { if (selectedCatIndex < list.lastIndex) selectedCatIndex++ },
-                    onBack = { stage = AppStage.CAT_ARMY_LIST },
+                    onBack = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
+                        }
+                    },
                     onHome = {
-                        lobbyVisitTrigger++
-                        stage = AppStage.LOBBY
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
+                        }
+                    },
+                    onSelectCat = { selected, currentList ->
+                        val list = if (currentList.isNotEmpty()) currentList else catGroups
+                        val targetIdx = list.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)
+                        doorController.navigate {
+                            activeCatList = list
+                            selectedCatIndex = targetIdx
+                            stage = AppStage.CAT_DETAIL
+                        }
                     }
                 )
+            }
+
+            AppStage.CAT_DETAIL -> {
+                val list = if (activeCatList.isNotEmpty()) activeCatList else catGroups
+                val currentCat = list.getOrNull(selectedCatIndex)
+                if (currentCat == null) {
+                    stage = AppStage.CAT_ARMY_LIST
+                } else {
+                    CatDetailScreen(
+                        catGroup = currentCat,
+                        allCombos = catCombos,
+                        iconLoader = iconLoader,
+                        wikiIconLoader = wikiIconLoader,
+                        animLoader = animLoader,
+                        currencyIcons = currencyIcons,
+                        isMuted = isMuted,
+                        onToggleMute = toggleMute,
+                        hasPrev = selectedCatIndex > 0,
+                        hasNext = selectedCatIndex < list.lastIndex,
+                        onPrevCat = { if (selectedCatIndex > 0) selectedCatIndex-- },
+                        onNextCat = { if (selectedCatIndex < list.lastIndex) selectedCatIndex++ },
+                        onBack = {
+                            doorController.navigate {
+                                stage = AppStage.CAT_ARMY_LIST
+                            }
+                        },
+                        onHome = {
+                            doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                                lobbyVisitTrigger++
+                                stage = AppStage.LOBBY
+                            }
+                        }
+                    )
+                }
             }
         }
     }
