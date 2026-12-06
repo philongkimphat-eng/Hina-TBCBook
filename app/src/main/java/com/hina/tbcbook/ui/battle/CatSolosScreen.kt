@@ -76,7 +76,7 @@ private enum class CatSolosMode(
 ) {
     DUEL_1V1(
         title = "Đấu 1v1",
-        subtitle = "Solo trực diện 1 Mèo vs 1 Địch",
+        subtitle = "Solo trực diện giữa 2 con mèo",
         badgeText = "SẴN SÀNG",
         isReady = true
     ),
