@@ -38,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -104,13 +103,11 @@ private val TBC_WOOD_MID = Color(0xFF5A341B)
 private val TBC_CREAM_TOP = Color(0xFFFFF8DC)
 private val TBC_CREAM_BOT = Color(0xFFEED89B)
 
-private val BA_BACKDROP_TOP = Color(0xD80A192F)
-private val BA_BACKDROP_MID = Color(0xDF102A4C)
-private val BA_BACKDROP_BOT = Color(0xE609172B)
-private val BA_NAVY_TEXT = Color(0xFF1B365D)
-private val BA_SUB_TEXT = Color(0xFF3B5575)
-private val BA_CYAN_ACCENT = Color(0xFF29B6F6)
-private val BA_ICON_BLUE = Color(0xFF1976D2)
+private val TBC_OVERLAY_TOP = Color(0xDE160C05)
+private val TBC_OVERLAY_MID = Color(0xE3241409)
+private val TBC_OVERLAY_BOT = Color(0xEA140A04)
+private val TBC_CARD_TITLE = Color(0xFF231105)
+private val TBC_CARD_SUB = Color(0xFF5A381E)
 
 private fun slantedRibbonShape(skewPx: Float): Shape = GenericShape { size, _ ->
     val s = skewPx.coerceIn(0f, size.width * 0.20f)
@@ -127,7 +124,6 @@ private fun roundedSlantedCardShape(skewPx: Float, radiusPx: Float): Shape = Gen
     val s = skewPx.coerceIn(0f, w * 0.12f)
     val r = radiusPx.coerceIn(0f, min(w, h) * 0.2f)
 
-    // 4 đỉnh của hình bình hành nghiêng nhẹ giống thẻ Blue Archive
     val tlX = s; val tlY = 0f
     val trX = w; val trY = 0f
     val brX = w - s; val brY = h
@@ -484,267 +480,281 @@ private fun BattleModeSelectOverlay(
     artworks: BattleModeArtworks,
     onDismiss: () -> Unit
 ) {
-    BackHandler(enabled = visible) {
+    if (!visible) return
+
+    BackHandler(enabled = true) {
         onDismiss()
     }
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(200)),
-        exit = fadeOut(tween(160))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(BA_BACKDROP_TOP, BA_BACKDROP_MID, BA_BACKDROP_BOT)
-                    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(TBC_OVERLAY_TOP, TBC_OVERLAY_MID, TBC_OVERLAY_BOT)
                 )
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.88f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onDismiss
+                    onClick = {}
                 ),
-            contentAlignment = Alignment.Center
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth(0.86f)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally
+            // Tiêu đề Battle tông vàng - nâu mực chuẩn The Battle Cats
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(bottom = 12.dp)
             ) {
-                // Header giống Social trong ảnh tham khảo: Icon badge + Tiêu đề Battle
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(bottom = 14.dp)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(TBC_GOLD_TOP, TBC_GOLD_MID, TBC_GOLD_BOT)
+                            )
+                        )
+                        .border(2.4.dp, TBC_INK, RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Canvas(modifier = Modifier.size(20.dp)) {
-                            drawBattleModeHeaderIcon(BA_CYAN_ACCENT)
-                        }
+                    Canvas(modifier = Modifier.size(20.dp)) {
+                        drawBattleModeHeaderIcon(TBC_INK)
                     }
-
-                    Text(
-                        text = "Battle",
-                        color = Color.White,
-                        fontSize = 25.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.5.sp
-                    )
                 }
 
-                // Đường kẻ ngang mảnh phía trên 3 thẻ
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color.White.copy(alpha = 0.36f))
-                )
-
-                // Hàng 3 thẻ trắng nghiêng nhẹ nằm giữa 2 đường kẻ ngang
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 22.dp, horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BlueArchiveBattleCard(
-                        title = "Cat Solos",
-                        subtitle = "Test unit solo combat & stage clear.",
-                        kind = BattleModeCardKind.CAT_SOLOS,
-                        artwork = artworks.catSolos,
-                        fallbackTint = Color(0xFF90CAF9),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(152.dp),
-                        onClick = {}
-                    )
-
-                    BlueArchiveBattleCard(
-                        title = "Ranking",
-                        subtitle = "Compare and rank unit battle power.",
-                        kind = BattleModeCardKind.RANKING,
-                        artwork = artworks.ranking,
-                        fallbackTint = Color(0xFF80DEEA),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(152.dp),
-                        onClick = {}
-                    )
-
-                    BlueArchiveBattleCard(
-                        title = "Custom map",
-                        subtitle = "Create and play your custom stages.",
-                        kind = BattleModeCardKind.CUSTOM_MAP,
-                        artwork = artworks.customMap,
-                        fallbackTint = Color(0xFFA5D6A7),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(152.dp),
-                        onClick = {}
-                    )
-                }
-
-                // Đường kẻ ngang mảnh phía dưới 3 thẻ
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color.White.copy(alpha = 0.36f))
+                OutlinedComicText(
+                    text = "BATTLE",
+                    fontSize = 24.sp,
+                    fillColor = TBC_GOLD_TOP,
+                    strokeWidthDp = 4.dp,
+                    shadowOffsetDp = 2.dp,
+                    letterSpacing = 1.sp
                 )
             }
+
+            // Đường kẻ ngang vàng nhạt phía trên 3 thẻ
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+                    .background(TBC_GOLD_MID.copy(alpha = 0.55f))
+            )
+
+            // Hàng 3 thẻ chế độ nằm giữa 2 đường kẻ ngang (tĩnh, không hiệu ứng hoạt ảnh)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 20.dp, horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TbcBattleModeCard(
+                    title = "Cat Solos",
+                    subtitle = "Solo unit combat & stage clear",
+                    kind = BattleModeCardKind.CAT_SOLOS,
+                    artwork = artworks.catSolos,
+                    accentColor = TBC_GOLD_BOT,
+                    fallbackTint = Color(0xFFFFD54F),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(156.dp),
+                    onClick = {}
+                )
+
+                TbcBattleModeCard(
+                    title = "Ranking",
+                    subtitle = "Compare & rank unit power",
+                    kind = BattleModeCardKind.RANKING,
+                    artwork = artworks.ranking,
+                    accentColor = Color(0xFFE53935),
+                    fallbackTint = Color(0xFFFF8A65),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(156.dp),
+                    onClick = {}
+                )
+
+                TbcBattleModeCard(
+                    title = "Custom map",
+                    subtitle = "Build & play custom stages",
+                    kind = BattleModeCardKind.CUSTOM_MAP,
+                    artwork = artworks.customMap,
+                    accentColor = Color(0xFF00A859),
+                    fallbackTint = Color(0xFF81C784),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(156.dp),
+                    onClick = {}
+                )
+            }
+
+            // Đường kẻ ngang vàng nhạt phía dưới 3 thẻ
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+                    .background(TBC_GOLD_MID.copy(alpha = 0.55f))
+            )
         }
     }
 }
 
 @Composable
-private fun BlueArchiveBattleCard(
+private fun TbcBattleModeCard(
     title: String,
     subtitle: String,
     kind: BattleModeCardKind,
     artwork: ImageBitmap?,
+    accentColor: Color,
     fallbackTint: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val density = LocalDensity.current
     val skewPx = with(density) { 8.dp.toPx() }
-    val radiusPx = with(density) { 9.dp.toPx() }
+    val radiusPx = with(density) { 10.dp.toPx() }
     val cardShape = remember(skewPx, radiusPx) { roundedSlantedCardShape(skewPx, radiusPx) }
-
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-        label = "baCardScale"
-    )
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .shadow(elevation = 10.dp, shape = cardShape, clip = false)
-            .clip(cardShape)
-            .background(Color(0xFFF5FAFF))
-            .border(1.5.dp, Color.White, cardShape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
     ) {
-        // Lớp ảnh nền ở nửa dưới thẻ (hoặc gradient dịu nếu chưa đặt file ảnh)
-        if (artwork != null) {
-            Image(
-                bitmap = artwork,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.76f)
-                    .align(Alignment.BottomCenter)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.65f)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White,
-                                fallbackTint.copy(alpha = 0.35f),
-                                fallbackTint.copy(alpha = 0.65f)
-                            )
-                        )
-                    )
-            )
-        }
+        // Bóng đổ mực đen cứng phong cách comic The Battle Cats
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 3.dp, y = 4.dp)
+                .clip(cardShape)
+                .background(TBC_INK)
+        )
 
-        // Lớp phủ chuyển sắc trắng từ trên xuống để chữ phía trên luôn sắc nét
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.00f to Color.White,
-                        0.38f to Color(0xF5FFFFFF),
-                        0.62f to Color(0x88FFFFFF),
-                        1.00f to Color(0x14FFFFFF)
-                    )
-                )
-        )
-
-        // Nội dung tiêu đề + mô tả góc trên bên trái thẻ
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 16.dp, end = 12.dp, top = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .clip(cardShape)
+                .background(TBC_CREAM_TOP)
+                .border(2.5.dp, TBC_INK, cardShape)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    drawBattleCardMiniIcon(kind, BA_ICON_BLUE, BA_CYAN_ACCENT)
-                }
-
-                Text(
-                    text = title,
-                    color = BA_NAVY_TEXT,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black,
-                    fontStyle = FontStyle.Italic,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            // Hình minh họa chế độ ở phần dưới thẻ
+            if (artwork != null) {
+                Image(
+                    bitmap = artwork,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.78f)
+                        .align(Alignment.BottomCenter)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.66f)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    TBC_CREAM_TOP,
+                                    fallbackTint.copy(alpha = 0.42f),
+                                    fallbackTint.copy(alpha = 0.72f)
+                                )
+                            )
+                        )
                 )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            // Lớp hòa sắc vàng kem ấm phía trên để tiêu đề nổi bật mà không che mất ảnh dưới
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to TBC_CREAM_TOP,
+                            0.34f to Color(0xF5FFF8DC),
+                            0.55f to Color(0x66FFF8DC),
+                            0.85f to Color.Transparent,
+                            1.00f to Color.Transparent
+                        )
+                    )
+            )
+
+            // Tiêu đề + dòng mô tả ngắn góc trên bên trái thẻ
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 15.dp, end = 12.dp, top = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .height(11.dp)
-                        .background(BA_CYAN_ACCENT)
-                )
-                Text(
-                    text = subtitle,
-                    color = BA_SUB_TEXT,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Canvas(modifier = Modifier.size(19.dp)) {
+                        drawBattleCardMiniIcon(kind, TBC_CARD_TITLE, accentColor)
+                    }
+
+                    Text(
+                        text = title,
+                        color = TBC_CARD_TITLE,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Black,
+                        fontStyle = FontStyle.Italic,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.5.dp)
+                            .height(11.dp)
+                            .background(accentColor)
+                    )
+                    Text(
+                        text = subtitle,
+                        color = TBC_CARD_SUB,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
 }
 
-private fun DrawScope.drawBattleModeHeaderIcon(accentColor: Color) {
+private fun DrawScope.drawBattleModeHeaderIcon(inkColor: Color) {
     val w = size.width
     val h = size.height
-    val stroke = Stroke(width = w * 0.14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    drawLine(accentColor, Offset(w * 0.18f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), stroke.width, StrokeCap.Round)
-    drawLine(accentColor, Offset(w * 0.82f, h * 0.82f), Offset(w * 0.18f, h * 0.18f), stroke.width, StrokeCap.Round)
-    drawLine(accentColor, Offset(w * 0.14f, h * 0.60f), Offset(w * 0.40f, h * 0.86f), stroke.width * 0.85f, StrokeCap.Round)
-    drawLine(accentColor, Offset(w * 0.86f, h * 0.60f), Offset(w * 0.60f, h * 0.86f), stroke.width * 0.85f, StrokeCap.Round)
+    val stroke = Stroke(width = w * 0.15f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    drawLine(inkColor, Offset(w * 0.18f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), stroke.width, StrokeCap.Round)
+    drawLine(inkColor, Offset(w * 0.82f, h * 0.82f), Offset(w * 0.18f, h * 0.18f), stroke.width, StrokeCap.Round)
+    drawLine(inkColor, Offset(w * 0.14f, h * 0.60f), Offset(w * 0.40f, h * 0.86f), stroke.width * 0.85f, StrokeCap.Round)
+    drawLine(inkColor, Offset(w * 0.86f, h * 0.60f), Offset(w * 0.60f, h * 0.86f), stroke.width * 0.85f, StrokeCap.Round)
 }
 
 private fun DrawScope.drawBattleCardMiniIcon(
@@ -754,11 +764,10 @@ private fun DrawScope.drawBattleCardMiniIcon(
 ) {
     val w = size.width
     val h = size.height
-    val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val stroke = Stroke(width = w * 0.12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
     when (kind) {
         BattleModeCardKind.CAT_SOLOS -> {
-            // Biểu tượng lá cờ chiến đấu giống icon Club trong ảnh
             drawLine(primaryColor, Offset(w * 0.24f, h * 0.16f), Offset(w * 0.24f, h * 0.86f), stroke.width, StrokeCap.Round)
             val flag = Path().apply {
                 moveTo(w * 0.26f, h * 0.20f)
@@ -768,11 +777,10 @@ private fun DrawScope.drawBattleCardMiniIcon(
                 lineTo(w * 0.26f, h * 0.54f)
                 close()
             }
-            drawPath(flag, color = accentColor.copy(alpha = 0.25f))
+            drawPath(flag, color = accentColor.copy(alpha = 0.45f))
             drawPath(flag, color = primaryColor, style = stroke)
         }
         BattleModeCardKind.RANKING -> {
-            // Biểu tượng vương miện / cúp xếp hạng
             val crown = Path().apply {
                 moveTo(w * 0.14f, h * 0.76f)
                 lineTo(w * 0.18f, h * 0.30f)
@@ -783,13 +791,12 @@ private fun DrawScope.drawBattleCardMiniIcon(
                 lineTo(w * 0.86f, h * 0.76f)
                 close()
             }
-            drawPath(crown, color = accentColor.copy(alpha = 0.25f))
+            drawPath(crown, color = accentColor.copy(alpha = 0.45f))
             drawPath(crown, color = primaryColor, style = stroke)
         }
         BattleModeCardKind.CUSTOM_MAP -> {
-            // Biểu tượng thẻ bản đồ chữ M / lưới map
             drawRoundRect(
-                color = accentColor.copy(alpha = 0.22f),
+                color = accentColor.copy(alpha = 0.35f),
                 topLeft = Offset(w * 0.18f, h * 0.14f),
                 size = Size(w * 0.64f, h * 0.72f),
                 cornerRadius = CornerRadius(w * 0.12f, w * 0.12f)
