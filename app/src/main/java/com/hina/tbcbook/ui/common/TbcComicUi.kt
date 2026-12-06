@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.hina.tbcbook.core.assets.AbilityIconKey
 import com.hina.tbcbook.core.assets.TraitIconKey
 import com.hina.tbcbook.core.assets.WikiIconLoader
+import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 
 object TbcPalette {
     val Ink = Color(0xFF1A0F07)
@@ -96,6 +99,20 @@ fun tbcSlantedShape(skewPx: Float): Shape = GenericShape { size, _ ->
     lineTo(size.width - s, size.height)
     lineTo(0f, size.height)
     close()
+}
+
+/**
+ * Modifier clickable kèm âm thanh bấm nút chuẩn toàn game.
+ */
+fun Modifier.tbcSoundClickable(
+    enabled: Boolean = true,
+    onClick: () -> Unit
+): Modifier = composed {
+    val context = LocalContext.current
+    this.clickable(enabled = enabled) {
+        LobbyMediaManager.playButtonClick(context)
+        onClick()
+    }
 }
 
 @Composable
@@ -160,10 +177,6 @@ fun TbcOutlinedText(
     }
 }
 
-/**
- * Hiển thị Icon Trait: ưu tiên ảnh PNG chuẩn từ WikiIconLoader;
- * nếu chưa có ảnh thì tự vẽ huy hiệu vuông đúng màu chuẩn The Battle Cats.
- */
 @Composable
 fun TbcTraitIconBadge(
     trait: TraitIconKey,
@@ -221,10 +234,6 @@ fun TbcTraitIconBadge(
     }
 }
 
-/**
- * Hiển thị Icon Effect / Ability: ưu tiên ảnh PNG chuẩn từ WikiIconLoader;
- * nếu chưa có ảnh thì tự vẽ ô vuông vàng viền đen kiểu icon Ability của game.
- */
 @Composable
 fun TbcAbilityIconBadge(
     ability: AbilityIconKey,
@@ -408,7 +417,7 @@ fun TbcCurrencySlotCompact(
 }
 
 /**
- * Nút phong cách Comic Battle Cats: tự co vừa nội dung (không tự kéo giãn chiếm chỗ trong Row).
+ * Nút phong cách Comic Battle Cats: tự phát âm thanh bấm nút dùng chung trên toàn game.
  */
 @Composable
 fun TbcComicActionButton(
@@ -423,6 +432,7 @@ fun TbcComicActionButton(
     horizontalPadding: Dp = 10.dp,
     enabled: Boolean = true
 ) {
+    val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -461,7 +471,10 @@ fun TbcComicActionButton(
                 enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    LobbyMediaManager.playButtonClick(context)
+                    onClick()
+                }
             )
             .padding(horizontal = horizontalPadding, vertical = 3.dp),
         contentAlignment = Alignment.Center
