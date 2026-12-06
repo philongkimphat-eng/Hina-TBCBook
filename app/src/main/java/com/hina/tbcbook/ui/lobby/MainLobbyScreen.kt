@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -74,6 +75,7 @@ import com.hina.tbcbook.core.anim.UnitAnimRenderer
 import com.hina.tbcbook.core.stats.CatGroup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.min
@@ -480,133 +482,201 @@ private fun BattleModeSelectOverlay(
     artworks: BattleModeArtworks,
     onDismiss: () -> Unit
 ) {
-    if (!visible) return
-
-    BackHandler(enabled = true) {
+    BackHandler(enabled = visible) {
         onDismiss()
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(TBC_OVERLAY_TOP, TBC_OVERLAY_MID, TBC_OVERLAY_BOT)
+    val headerAnim = remember { Animatable(0f) }
+    val cardAnims = remember { List(3) { Animatable(0f) } }
+    val density = LocalDensity.current
+    val slideStartPx = with(density) { 540.dp.toPx() }
+    val headerSlidePx = with(density) { 16.dp.toPx() }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            headerAnim.snapTo(0f)
+            cardAnims.forEach { it.snapTo(0f) }
+
+            launch {
+                headerAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
                 )
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            ),
-        contentAlignment = Alignment.Center
+            }
+
+            cardAnims.forEachIndexed { idx, anim ->
+                launch {
+                    delay(40L + idx * 75L)
+                    anim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.74f,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.88f)
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(TBC_OVERLAY_TOP, TBC_OVERLAY_MID, TBC_OVERLAY_BOT)
+                    )
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {}
+                    onClick = onDismiss
                 ),
-            horizontalAlignment = Alignment.CenterHorizontally
+            contentAlignment = Alignment.Center
         ) {
-            // Tiêu đề Battle tông vàng - nâu mực chuẩn The Battle Cats
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(bottom = 12.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
+                val hProg = headerAnim.value
+                // Tiêu đề Battle tông vàng - nâu mực chuẩn The Battle Cats
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(TBC_GOLD_TOP, TBC_GOLD_MID, TBC_GOLD_BOT)
-                            )
-                        )
-                        .border(2.4.dp, TBC_INK, RoundedCornerShape(9.dp)),
-                    contentAlignment = Alignment.Center
+                        .padding(bottom = 12.dp)
+                        .graphicsLayer {
+                            alpha = hProg.coerceIn(0f, 1f)
+                            translationY = -(1f - hProg) * headerSlidePx
+                            scaleX = 0.90f + 0.10f * hProg
+                            scaleY = 0.90f + 0.10f * hProg
+                        }
                 ) {
-                    Canvas(modifier = Modifier.size(20.dp)) {
-                        drawBattleModeHeaderIcon(TBC_INK)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(TBC_GOLD_TOP, TBC_GOLD_MID, TBC_GOLD_BOT)
+                                )
+                            )
+                            .border(2.4.dp, TBC_INK, RoundedCornerShape(9.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(20.dp)) {
+                            drawBattleModeHeaderIcon(TBC_INK)
+                        }
                     }
+
+                    OutlinedComicText(
+                        text = "BATTLE",
+                        fontSize = 24.sp,
+                        fillColor = TBC_GOLD_TOP,
+                        strokeWidthDp = 4.dp,
+                        shadowOffsetDp = 2.dp,
+                        letterSpacing = 1.sp
+                    )
                 }
 
-                OutlinedComicText(
-                    text = "BATTLE",
-                    fontSize = 24.sp,
-                    fillColor = TBC_GOLD_TOP,
-                    strokeWidthDp = 4.dp,
-                    shadowOffsetDp = 2.dp,
-                    letterSpacing = 1.sp
+                // Đường kẻ ngang vàng nhạt phía trên 3 thẻ bung từ giữa ra
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.5.dp)
+                        .graphicsLayer {
+                            scaleX = hProg.coerceIn(0f, 1f)
+                            alpha = hProg.coerceIn(0f, 1f)
+                        }
+                        .background(TBC_GOLD_MID.copy(alpha = 0.55f))
+                )
+
+                // Hàng 3 thẻ chế độ trượt dài lần lượt từ bên phải sang
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp, horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val p0 = cardAnims[0].value
+                    TbcBattleModeCard(
+                        title = "Cat Solos",
+                        subtitle = "Solo unit combat & stage clear",
+                        kind = BattleModeCardKind.CAT_SOLOS,
+                        artwork = artworks.catSolos,
+                        accentColor = TBC_GOLD_BOT,
+                        fallbackTint = Color(0xFFFFD54F),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(156.dp)
+                            .graphicsLayer {
+                                translationX = (1f - p0) * slideStartPx
+                                alpha = (p0 * 1.35f).coerceIn(0f, 1f)
+                            },
+                        onClick = {}
+                    )
+
+                    val p1 = cardAnims[1].value
+                    TbcBattleModeCard(
+                        title = "Ranking",
+                        subtitle = "Compare & rank unit power",
+                        kind = BattleModeCardKind.RANKING,
+                        artwork = artworks.ranking,
+                        accentColor = Color(0xFFE53935),
+                        fallbackTint = Color(0xFFFF8A65),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(156.dp)
+                            .graphicsLayer {
+                                translationX = (1f - p1) * slideStartPx
+                                alpha = (p1 * 1.35f).coerceIn(0f, 1f)
+                            },
+                        onClick = {}
+                    )
+
+                    val p2 = cardAnims[2].value
+                    TbcBattleModeCard(
+                        title = "Custom map",
+                        subtitle = "Build & play custom stages",
+                        kind = BattleModeCardKind.CUSTOM_MAP,
+                        artwork = artworks.customMap,
+                        accentColor = Color(0xFF00A859),
+                        fallbackTint = Color(0xFF81C784),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(156.dp)
+                            .graphicsLayer {
+                                translationX = (1f - p2) * slideStartPx
+                                alpha = (p2 * 1.35f).coerceIn(0f, 1f)
+                            },
+                        onClick = {}
+                    )
+                }
+
+                // Đường kẻ ngang vàng nhạt phía dưới 3 thẻ bung từ giữa ra
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.5.dp)
+                        .graphicsLayer {
+                            scaleX = hProg.coerceIn(0f, 1f)
+                            alpha = hProg.coerceIn(0f, 1f)
+                        }
+                        .background(TBC_GOLD_MID.copy(alpha = 0.55f))
                 )
             }
-
-            // Đường kẻ ngang vàng nhạt phía trên 3 thẻ
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.5.dp)
-                    .background(TBC_GOLD_MID.copy(alpha = 0.55f))
-            )
-
-            // Hàng 3 thẻ chế độ nằm giữa 2 đường kẻ ngang (tĩnh, không hiệu ứng hoạt ảnh)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 20.dp, horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TbcBattleModeCard(
-                    title = "Cat Solos",
-                    subtitle = "Solo unit combat & stage clear",
-                    kind = BattleModeCardKind.CAT_SOLOS,
-                    artwork = artworks.catSolos,
-                    accentColor = TBC_GOLD_BOT,
-                    fallbackTint = Color(0xFFFFD54F),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(156.dp),
-                    onClick = {}
-                )
-
-                TbcBattleModeCard(
-                    title = "Ranking",
-                    subtitle = "Compare & rank unit power",
-                    kind = BattleModeCardKind.RANKING,
-                    artwork = artworks.ranking,
-                    accentColor = Color(0xFFE53935),
-                    fallbackTint = Color(0xFFFF8A65),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(156.dp),
-                    onClick = {}
-                )
-
-                TbcBattleModeCard(
-                    title = "Custom map",
-                    subtitle = "Build & play custom stages",
-                    kind = BattleModeCardKind.CUSTOM_MAP,
-                    artwork = artworks.customMap,
-                    accentColor = Color(0xFF00A859),
-                    fallbackTint = Color(0xFF81C784),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(156.dp),
-                    onClick = {}
-                )
-            }
-
-            // Đường kẻ ngang vàng nhạt phía dưới 3 thẻ
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.5.dp)
-                    .background(TBC_GOLD_MID.copy(alpha = 0.55f))
-            )
         }
     }
 }
@@ -627,12 +697,44 @@ private fun TbcBattleModeCard(
     val radiusPx = with(density) { 10.dp.toPx() }
     val cardShape = remember(skewPx, radiusPx) { roundedSlantedCardShape(skewPx, radiusPx) }
 
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scope = rememberCoroutineScope()
+    val tapFlash = remember { Animatable(0f) }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessHigh),
+        label = "tbcModeCardScale"
+    )
+    val pressShift by animateDpAsState(
+        targetValue = if (pressed) 3.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "tbcModeCardShift"
+    )
+
+    val highlight = maxOf(if (pressed) 1f else 0f, tapFlash.value)
+    val dynamicScale = pressScale * (1f - 0.03f * tapFlash.value)
+    val dynamicShiftX = pressShift + (2.dp * tapFlash.value)
+    val dynamicShiftY = pressShift + (2.5.dp * tapFlash.value)
+    val borderColor = lerp(TBC_INK, TBC_GOLD_TOP, highlight)
+
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = dynamicScale
+                scaleY = dynamicScale
+            }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    scope.launch {
+                        tapFlash.snapTo(1f)
+                        tapFlash.animateTo(0f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+                    }
+                    onClick()
+                }
             )
     ) {
         // Bóng đổ mực đen cứng phong cách comic The Battle Cats
@@ -647,9 +749,10 @@ private fun TbcBattleModeCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .offset(x = dynamicShiftX, y = dynamicShiftY)
                 .clip(cardShape)
                 .background(TBC_CREAM_TOP)
-                .border(2.5.dp, TBC_INK, cardShape)
+                .border(2.6.dp, borderColor, cardShape)
         ) {
             // Hình minh họa chế độ ở phần dưới thẻ
             if (artwork != null) {
@@ -694,6 +797,22 @@ private fun TbcBattleModeCard(
                         )
                     )
             )
+
+            // Hiệu ứng lóe sáng vàng khi chạm / bấm vào thẻ để xác nhận đã ấn
+            if (highlight > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    TBC_GOLD_TOP.copy(alpha = 0.42f * highlight),
+                                    TBC_GOLD_MID.copy(alpha = 0.24f * highlight)
+                                )
+                            )
+                        )
+                )
+            }
 
             // Tiêu đề + dòng mô tả ngắn góc trên bên trái thẻ
             Column(
