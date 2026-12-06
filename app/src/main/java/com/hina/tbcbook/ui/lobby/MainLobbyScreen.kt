@@ -301,9 +301,16 @@ fun MainLobbyScreen(
                 onToggleMute = {
                     isMuted = !isMuted
                     lobbyMedia.isMuted = isMuted
+                    if (!isMuted) lobbyMedia.playButtonClick()
                 },
-                onReroll = { refreshNonce++ },
-                onOpenDownloads = onOpenDownloads,
+                onReroll = {
+                    lobbyMedia.playButtonClick()
+                    refreshNonce++
+                },
+                onOpenDownloads = {
+                    lobbyMedia.playButtonClick()
+                    onOpenDownloads()
+                },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
@@ -335,7 +342,10 @@ fun MainLobbyScreen(
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .heightIn(min = 42.dp, max = 56.dp),
-                        onClick = { triggerDeadButton(label) }
+                        onClick = {
+                            lobbyMedia.playButtonClick()
+                            triggerDeadButton(label)
+                        }
                     )
                 }
             }
@@ -394,7 +404,10 @@ fun MainLobbyScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                        onClick = onOpenCatArmy
+                        onClick = {
+                            lobbyMedia.playButtonClick()
+                            onOpenCatArmy()
+                        }
                     )
                     ComicBottomDockButton(
                         title = "ENEMY",
@@ -408,7 +421,10 @@ fun MainLobbyScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                        onClick = { triggerDeadButton("ENEMY") }
+                        onClick = {
+                            lobbyMedia.playButtonClick()
+                            triggerDeadButton("ENEMY")
+                        }
                     )
                     ComicBottomDockButton(
                         title = "STAGE",
@@ -421,7 +437,10 @@ fun MainLobbyScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                        onClick = { triggerDeadButton("STAGE") }
+                        onClick = {
+                            lobbyMedia.playButtonClick()
+                            triggerDeadButton("STAGE")
+                        }
                     )
                     ComicBottomDockButton(
                         title = "COMBO",
@@ -434,7 +453,10 @@ fun MainLobbyScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                        onClick = { triggerDeadButton("COMBO") }
+                        onClick = {
+                            lobbyMedia.playButtonClick()
+                            triggerDeadButton("COMBO")
+                        }
                     )
                 }
 
@@ -444,7 +466,10 @@ fun MainLobbyScreen(
                     modifier = Modifier
                         .width(184.dp)
                         .fillMaxHeight(),
-                    onClick = { showBattleMenu = true }
+                    onClick = {
+                        lobbyMedia.playButtonClick()
+                        showBattleMenu = true
+                    }
                 )
             }
         }
@@ -476,8 +501,15 @@ fun MainLobbyScreen(
         BattleModeSelectOverlay(
             visible = showBattleMenu,
             artworks = battleArtworks,
-            onDismiss = { showBattleMenu = false },
-            onOpenCatSolos = onOpenCatSolos
+            onDismiss = {
+                lobbyMedia.playButtonClick()
+                showBattleMenu = false
+            },
+            onOpenCatSolos = {
+                lobbyMedia.playButtonClick()
+                onOpenCatSolos()
+            },
+            onCardTap = { lobbyMedia.playButtonClick() }
         )
     }
 }
@@ -487,7 +519,8 @@ private fun BattleModeSelectOverlay(
     visible: Boolean,
     artworks: BattleModeArtworks,
     onDismiss: () -> Unit,
-    onOpenCatSolos: () -> Unit
+    onOpenCatSolos: () -> Unit,
+    onCardTap: () -> Unit
 ) {
     BackHandler(enabled = visible) {
         onDismiss()
@@ -557,7 +590,6 @@ private fun BattleModeSelectOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val hProg = headerAnim.value
-                // Tiêu đề Battle tông vàng - nâu mực chuẩn The Battle Cats
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -597,7 +629,6 @@ private fun BattleModeSelectOverlay(
                     )
                 }
 
-                // Đường kẻ ngang vàng nhạt phía trên 3 thẻ bung từ giữa ra
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -609,7 +640,6 @@ private fun BattleModeSelectOverlay(
                         .background(TBC_GOLD_MID.copy(alpha = 0.55f))
                 )
 
-                // Hàng 3 thẻ chế độ trượt dài lần lượt từ bên phải sang
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -650,7 +680,7 @@ private fun BattleModeSelectOverlay(
                                 translationX = (1f - p1) * slideStartPx
                                 alpha = (p1 * 1.35f).coerceIn(0f, 1f)
                             },
-                        onClick = {}
+                        onClick = onCardTap
                     )
 
                     val p2 = cardAnims[2].value
@@ -668,11 +698,10 @@ private fun BattleModeSelectOverlay(
                                 translationX = (1f - p2) * slideStartPx
                                 alpha = (p2 * 1.35f).coerceIn(0f, 1f)
                             },
-                        onClick = {}
+                        onClick = onCardTap
                     )
                 }
 
-                // Đường kẻ ngang vàng nhạt phía dưới 3 thẻ bung từ giữa ra
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -744,7 +773,6 @@ private fun TbcBattleModeCard(
                 }
             )
     ) {
-        // Bóng đổ mực đen cứng phong cách comic The Battle Cats
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -761,7 +789,6 @@ private fun TbcBattleModeCard(
                 .background(TBC_CREAM_TOP)
                 .border(2.6.dp, borderColor, cardShape)
         ) {
-            // Hình minh họa chế độ ở phần dưới thẻ
             if (artwork != null) {
                 Image(
                     bitmap = artwork,
@@ -790,7 +817,6 @@ private fun TbcBattleModeCard(
                 )
             }
 
-            // Lớp hòa sắc vàng kem ấm phía trên để tiêu đề nổi bật mà không che mất ảnh dưới
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -805,7 +831,6 @@ private fun TbcBattleModeCard(
                     )
             )
 
-            // Hiệu ứng lóe sáng vàng khi chạm / bấm vào thẻ để xác nhận đã ấn
             if (highlight > 0.01f) {
                 Box(
                     modifier = Modifier
@@ -821,7 +846,6 @@ private fun TbcBattleModeCard(
                 )
             }
 
-            // Tiêu đề + dòng mô tả ngắn góc trên bên trái thẻ
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
