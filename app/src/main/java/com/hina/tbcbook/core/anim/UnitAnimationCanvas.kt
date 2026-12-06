@@ -50,7 +50,6 @@ object UnitAnimRenderer {
         var pivotY: Float,
         var scaleX: Float,
         var scaleY: Float,
-        var globalScale: Float = 1f,
         var extendX: Float = 1f,
         var extendY: Float = 1f,
         var rotationDeg: Float,
@@ -58,17 +57,14 @@ object UnitAnimRenderer {
         var glow: Int,
         var flipX: Boolean = false,
         var flipY: Boolean = false
-    ) {
-        val effectiveScaleX: Float get() = scaleX * globalScale
-        val effectiveScaleY: Float get() = scaleY * globalScale
-    }
+    )
 
     private fun buildPoses(bundle: UnitAnimBundle, anim: MaAnim?, frame: Float): Array<PartPose> {
         val model = bundle.model
         val parts = model.parts
-        val scaleUnit = model.scaleUnit.toFloat()
-        val angleUnit = model.angleUnit.toFloat()
-        val opacityUnit = model.opacityUnit.toFloat()
+        val scaleUnit = model.scaleUnit.takeIf { it != 0 }?.toFloat() ?: 1000f
+        val angleUnit = model.angleUnit.takeIf { it != 0 }?.toFloat() ?: 3600f
+        val opacityUnit = model.opacityUnit.takeIf { it != 0 }?.toFloat() ?: 1000f
 
         val poses = Array(parts.size) { i ->
             val p = parts[i]
@@ -90,7 +86,12 @@ object UnitAnimRenderer {
             )
         }
 
-        if (anim != null) {
+        if (anim != null && parts.isNotEmpty()) {
+            val mulGlobal = FloatArray(parts.size) { 1f }
+            val mulScaleX = FloatArray(parts.size) { 1f }
+            val mulScaleY = FloatArray(parts.size) { 1f }
+            val mulOpacity = FloatArray(parts.size) { 1f }
+
             for (track in anim.tracks) {
                 val pIdx = track.partId
                 if (pIdx !in poses.indices) continue
@@ -106,18 +107,26 @@ object UnitAnimRenderer {
                     5 -> pose.y = base.y.toFloat() + value
                     6 -> pose.pivotX = base.pivotX.toFloat() + value
                     7 -> pose.pivotY = base.pivotY.toFloat() + value
-                    8 -> pose.globalScale = value / scaleUnit
-                    9 -> pose.scaleX = value / scaleUnit
-                    10 -> pose.scaleY = value / scaleUnit
+                    8 -> mulGlobal[pIdx] = value / scaleUnit
+                    9 -> mulScaleX[pIdx] = value / scaleUnit
+                    10 -> mulScaleY[pIdx] = value / scaleUnit
                     11 -> pose.rotationDeg = (base.rotation + value) * 360f / angleUnit
-                    12 -> pose.opacity = (value / opacityUnit).coerceIn(0f, 1f)
+                    12 -> mulOpacity[pIdx] = value / opacityUnit
                     13 -> pose.flipX = value.roundToInt() != 0
                     14 -> pose.flipY = value.roundToInt() != 0
                     50 -> pose.extendX = value / scaleUnit
                     51 -> pose.extendY = value / scaleUnit
-                    52 -> pose.globalScale = value / scaleUnit
-                    53 -> pose.opacity = (value / opacityUnit).coerceIn(0f, 1f)
+                    52 -> mulGlobal[pIdx] = value / scaleUnit
+                    53 -> mulOpacity[pIdx] *= (value / opacityUnit)
                 }
+            }
+
+            for (i in poses.indices) {
+                val base = parts[i]
+                val pose = poses[i]
+                pose.scaleX = (base.scaleX / scaleUnit) * mulGlobal[i] * mulScaleX[i]
+                pose.scaleY = (base.scaleY / scaleUnit) * mulGlobal[i] * mulScaleY[i]
+                pose.opacity = ((base.opacity / opacityUnit) * mulOpacity[i]).coerceIn(0f, 1f)
             }
         }
         return poses
@@ -188,7 +197,7 @@ object UnitAnimRenderer {
 
         val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
         val sampleFrames = if (total > 2) {
-            listOf(0f, total * 0.33f, total * 0.66f)
+            (0 until 8).map { idx -> total * (idx / 8f) }
         } else {
             listOf(0f)
         }
@@ -209,29 +218,25 @@ object UnitAnimRenderer {
         for (frame in sampleFrames) {
             val poses = buildPoses(bundle, anim, frame)
 
-            fun applyMatrixChain(partIdx: Int, depth: Int): Triple<Float, Float, Float> {
+            fun applyMatrixChain(partIdx: Int, depth: Int): Float {
                 if (partIdx !in poses.indices || depth > 64) {
-                    return Triple(1f, 1f, 1f)
+                    return 1f
                 }
                 val pose = poses[partIdx]
                 val hasParent = pose.parentId in poses.indices && pose.parentId != partIdx
-                val (pSx, pSy, pAlpha) = if (hasParent) {
+                val pAlpha = if (hasParent) {
                     applyMatrixChain(pose.parentId, depth + 1)
                 } else {
-                    Triple(1f, 1f, 1f)
+                    1f
                 }
 
-                matrix.preTranslate(pose.x * pSx, pose.y * pSy)
-                val rotSign = if (pSx * pSy < 0f) -1f else 1f
+                matrix.preTranslate(pose.x, pose.y)
                 if (pose.rotationDeg != 0f) {
-                    matrix.preRotate(pose.rotationDeg * rotSign)
+                    matrix.preRotate(pose.rotationDeg)
                 }
+                matrix.preScale(pose.scaleX, pose.scaleY)
 
-                return Triple(
-                    pSx * pose.effectiveScaleX,
-                    pSy * pose.effectiveScaleY,
-                    (pAlpha * pose.opacity).coerceIn(0f, 1f)
-                )
+                return (pAlpha * pose.opacity).coerceIn(0f, 1f)
             }
 
             for (pose in poses) {
@@ -239,14 +244,16 @@ object UnitAnimRenderer {
                 val trimmed = getTrimmed(pose.imgcutId) ?: continue
 
                 matrix.reset()
-                val (accSx, accSy, accAlpha) = applyMatrixChain(pose.index, 0)
-                if (accAlpha <= 0.05f || accSx == 0f || accSy == 0f) continue
+                val accAlpha = applyMatrixChain(pose.index, 0)
+                if (accAlpha <= 0.05f) continue
 
-                val drawSx = accSx * pose.extendX * if (pose.flipX) -1f else 1f
-                val drawSy = accSy * pose.extendY * if (pose.flipY) -1f else 1f
-                if (drawSx == 0f || drawSy == 0f) continue
+                val leafSx = pose.extendX * (if (pose.flipX) -1f else 1f)
+                val leafSy = pose.extendY * (if (pose.flipY) -1f else 1f)
+                if (leafSx == 0f || leafSy == 0f) continue
 
-                matrix.preScale(drawSx, drawSy)
+                if (leafSx != 1f || leafSy != 1f) {
+                    matrix.preScale(leafSx, leafSy)
+                }
                 matrix.preTranslate(-pose.pivotX, -pose.pivotY)
 
                 pts[0] = trimmed.left;  pts[1] = trimmed.top
@@ -304,30 +311,27 @@ object UnitAnimRenderer {
         val dstRect = RectF()
         val rootFlipX = if (flipHorizontal) -1f else 1f
 
-        fun applyChain(partIdx: Int, depth: Int): Triple<Float, Float, Float> {
+        fun applyChain(partIdx: Int, depth: Int): Float {
             if (partIdx !in poses.indices || depth > 64) {
-                return Triple(renderScale * rootFlipX, renderScale, 1f)
+                canvas.scale(renderScale * rootFlipX, renderScale)
+                return 1f
             }
             val pose = poses[partIdx]
             val hasParent = pose.parentId in poses.indices && pose.parentId != partIdx
-            val (pSx, pSy, pAlpha) = if (hasParent) {
+            val pAlpha = if (hasParent) {
                 applyChain(pose.parentId, depth + 1)
             } else {
-                Triple(renderScale * rootFlipX, renderScale, 1f)
+                canvas.scale(renderScale * rootFlipX, renderScale)
+                1f
             }
 
-            canvas.translate(pose.x * pSx, pose.y * pSy)
-
-            val rotSign = if (pSx * pSy < 0f) -1f else 1f
+            canvas.translate(pose.x, pose.y)
             if (pose.rotationDeg != 0f) {
-                canvas.rotate(pose.rotationDeg * rotSign)
+                canvas.rotate(pose.rotationDeg)
             }
+            canvas.scale(pose.scaleX, pose.scaleY)
 
-            return Triple(
-                pSx * pose.effectiveScaleX,
-                pSy * pose.effectiveScaleY,
-                (pAlpha * pose.opacity).coerceIn(0f, 1f)
-            )
+            return (pAlpha * pose.opacity).coerceIn(0f, 1f)
         }
 
         val cuts = bundle.imgCut.cuts
@@ -341,14 +345,16 @@ object UnitAnimRenderer {
 
             canvas.save()
             canvas.translate(originX, originY)
-            val (accSx, accSy, accAlpha) = applyChain(pose.index, 0)
+            val accAlpha = applyChain(pose.index, 0)
 
             val alphaInt = (accAlpha * 255f).roundToInt().coerceIn(0, 255)
-            val drawSx = accSx * pose.extendX * if (pose.flipX) -1f else 1f
-            val drawSy = accSy * pose.extendY * if (pose.flipY) -1f else 1f
+            val leafSx = pose.extendX * (if (pose.flipX) -1f else 1f)
+            val leafSy = pose.extendY * (if (pose.flipY) -1f else 1f)
 
-            if (alphaInt > 0 && drawSx != 0f && drawSy != 0f) {
-                canvas.scale(drawSx, drawSy)
+            if (alphaInt > 0 && leafSx != 0f && leafSy != 0f) {
+                if (leafSx != 1f || leafSy != 1f) {
+                    canvas.scale(leafSx, leafSy)
+                }
                 canvas.translate(-pose.pivotX, -pose.pivotY)
 
                 paint.alpha = alphaInt
@@ -369,8 +375,9 @@ object UnitAnimRenderer {
         if (kfs.isEmpty()) return null
 
         val first = kfs.first().frame
-        if (frame < first) return null
-        if (kfs.size == 1) return kfs[0].value.toFloat()
+        if (frame <= first || kfs.size == 1) {
+            return kfs[0].value.toFloat()
+        }
 
         val last = kfs.last().frame
         val span = last - first
