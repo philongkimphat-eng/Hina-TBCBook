@@ -3,6 +3,8 @@ package com.hina.tbcbook.ui.battle
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -46,9 +48,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -96,8 +100,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -218,6 +224,51 @@ private val P1_DARK = Color(0xFF003647)
 private val P2_COLOR = Color(0xFFFF3D57)
 private val P2_DARK = Color(0xFF470813)
 private val ARCADE_INK = Color(0xFF120A05)
+
+// ───────────── Clash impact: thông số chỉnh nhanh ─────────────
+/** Tổng thời gian effect nổ (ms). Sau khoảng này mới chuyển sang màn meme. */
+private const val CLASH_BURST_MS = 1100
+/** Khựng hình lúc va chạm (ms): unit + hạt đứng yên, chỉ có flash. Tạo cảm giác "đấm" trúng. */
+private const val CLASH_HITSTOP_MS = 70
+/** Thời gian rung màn hình (ms), tính từ lúc hết hit-stop. */
+private const val CLASH_SHAKE_MS = 750
+private const val CLASH_TAU = 6.2831855f
+
+private val CLASH_HOT_WHITE = Color(0xFFFFF8E1)
+private val CLASH_GOLD = Color(0xFFFFC21A)
+private val CLASH_ORANGE = Color(0xFFFF6A00)
+private val CLASH_OUTLINE = Color(0xFFFF4A00)
+private val CLASH_SPARK_COLORS = listOf(
+    Color(0xFFFFE066), // vàng kim
+    Color(0xFFFF9A3D), // cam
+    Color(0xFF9BF6FF)  // xanh băng (màu P1)
+)
+
+private fun clashHash01(n: Int): Float {
+    var x = n * 374761393 + 668265263
+    x = (x xor (x ushr 13)) * 1274126177
+    x = x xor (x ushr 16)
+    return (x and 0xFFFFFF) / 16777215f
+}
+
+private fun easeOutCubic(x: Float): Float {
+    val k = 1f - x.coerceIn(0f, 1f)
+    return 1f - k * k * k
+}
+
+private fun easeOutBack(x: Float): Float {
+    val c1 = 2.0f
+    val c3 = c1 + 1f
+    val k = x.coerceIn(0f, 1f) - 1f
+    return 1f + c3 * k * k * k + c1 * k * k
+}
+
+/** Độ lùi của unit sau va chạm: bật ra nhanh rồi dịch lại một phần. [ts] = giây sau hit-stop. */
+private fun clashRecoil(ts: Float): Float {
+    val kick = easeOutCubic(ts / 0.14f)
+    val s = ((ts - 0.14f) / 0.6f).coerceIn(0f, 1f)
+    return kick * (1f - 0.6f * s * s * (3f - 2f * s))
+}
 
 private val FORM_ROMAN_SYMBOLS = listOf("I", "II", "III", "IV", "V")
 
@@ -372,7 +423,6 @@ fun CatSolosDuelSelectScreen(
     val clashChargeProgress = remember { Animatable(0f) }
     val clashBurstProgress = remember { Animatable(0f) }
     val shakeIntensity = remember { Animatable(0f) }
-    var clashFrameCount by remember { mutableIntStateOf(0) }
 
     var memeBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(Unit) {
@@ -493,55 +543,56 @@ fun CatSolosDuelSelectScreen(
         }.sortedBy { it.id }
     }
 
-    // Trigger chuỗi va chạm sặc sỡ + SFX va chạm + rung màn hình -> bung ảnh meme toàn màn hình
+    // Trigger chuỗi va chạm + SFX va chạm + rung màn hình -> bung ảnh meme toàn màn hình
     fun triggerClashSequence() {
         if (phase != DuelSelectPhase.SELECTING || p1Cat == null || p2Cat == null) return
         scope.launch {
+            p1IsWalkingIn = false
+            p2IsWalkingIn = false
             phase = DuelSelectPhase.CLASHING
             clashChargeProgress.snapTo(0f)
             clashBurstProgress.snapTo(0f)
             shakeIntensity.snapTo(0f)
 
-            // 1. Hai bên lao thẳng vào tâm va chạm
+            // 1. Hai bên lao thẳng vào tâm va chạm từ vị trí hiện tại
             clashChargeProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
             )
 
-            // 2. Phát Sound Effect va chạm đúng khoảnh khắc đụng nhau!
+            // 2. Phát Sound Effect va chạm đúng khoảnh khắc đụng nhau
             activeMedia.playClashSfx()
 
-            // 3. Bùng nổ hiệu ứng sặc sỡ + Rung màn hình dữ dội
+            // 3. Bùng nổ effect tuyến tính theo thời gian thật (hit-stop nằm trong phần vẽ)
             launch {
                 clashBurstProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = CLASH_BURST_MS, easing = LinearEasing)
                 )
             }
+            // Rung màn hình bắt đầu ngay sau hit-stop
             launch {
+                delay(CLASH_HITSTOP_MS.toLong())
                 shakeIntensity.snapTo(1f)
                 shakeIntensity.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 850, easing = LinearEasing)
+                    animationSpec = tween(durationMillis = CLASH_SHAKE_MS, easing = LinearEasing)
                 )
             }
 
-            delay(1000L)
+            delay(CLASH_BURST_MS.toLong())
             phase = DuelSelectPhase.MEME_WIP
         }
     }
 
     var animClockFrames by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(phase) {
+    LaunchedEffect(Unit) {
         var lastNanos = 0L
         while (true) {
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
                     val dt = (now - lastNanos) / 1_000_000_000f
                     animClockFrames += dt * 30f
-                    if (phase == DuelSelectPhase.CLASHING) {
-                        clashFrameCount++
-                    }
                 }
                 lastNanos = now
             }
@@ -549,13 +600,18 @@ fun CatSolosDuelSelectScreen(
     }
 
     val density = LocalDensity.current
-    val shakeAmpPx = with(density) { 20.dp.toPx() } * shakeIntensity.value
+    // Chuẩn hóa pha rung theo animClockFrames (30fps) để 60Hz và 120Hz rung đồng đều như nhau
+    val shakeAmp = shakeIntensity.value * shakeIntensity.value
+    val shakeAmpPx = with(density) { 22.dp.toPx() } * shakeAmp
+    val shakePhase = animClockFrames * 2.1f
     val shakeOffsetX = if (shakeAmpPx > 0.1f) {
-        sin(clashFrameCount * 2.4f) * shakeAmpPx
+        sin(shakePhase) * shakeAmpPx
     } else 0f
     val shakeOffsetY = if (shakeAmpPx > 0.1f) {
-        cos(clashFrameCount * 3.2f) * shakeAmpPx * 0.75f
+        cos(shakePhase * 1.35f) * shakeAmpPx * 0.75f
     } else 0f
+    val shakeRotation = if (shakeAmpPx > 0.1f) sin(shakePhase * 0.7f) * 1.3f * shakeAmp else 0f
+    val shakeZoom = 1f + 0.04f * shakeAmp
 
     Box(
         modifier = Modifier
@@ -564,6 +620,9 @@ fun CatSolosDuelSelectScreen(
             .graphicsLayer {
                 translationX = shakeOffsetX
                 translationY = shakeOffsetY
+                rotationZ = shakeRotation
+                scaleX = shakeZoom
+                scaleY = shakeZoom
             }
     ) {
         RisingEnergyBackgroundCanvas(
@@ -1011,14 +1070,44 @@ private fun DuelStageArenaCanvas(
         val p1ClashX = centerX - w * 0.05f
         val p2ClashX = centerX + w * 0.05f
 
+        // Thời gian (giây) kể từ lúc va chạm. clashSec gồm cả hit-stop; postSec thì không
+        // (bằng 0 trong lúc khựng hình nên unit đứng yên đúng khoảnh khắc đó).
+        val burstSeconds = CLASH_BURST_MS / 1000f
+        val hitStopSeconds = CLASH_HITSTOP_MS / 1000f
+        val clashSec = if (phase == DuelSelectPhase.CLASHING) clashBurst * burstSeconds else 0f
+        val postSec = (clashSec - hitStopSeconds).coerceAtLeast(0f)
+        val recoilPx = w * 0.055f * clashRecoil(postSec)
+
+        // Tính điểm xuất phát thực tế của từng mèo để dù bấm Stat giữa lúc đang đi bộ ra cũng lao tới mượt mà
+        val p1BaseX = p1StartOffX + (p1StandX - p1StartOffX) * p1SlideProgress
+        val p2BaseX = p2StartOffX + (p2StandX - p2StartOffX) * p2SlideProgress
+
         val p1X = when (phase) {
-            DuelSelectPhase.SELECTING -> p1StartOffX + (p1StandX - p1StartOffX) * p1SlideProgress
-            else -> p1StandX + (p1ClashX - p1StandX) * clashCharge
+            DuelSelectPhase.SELECTING -> p1BaseX
+            else -> p1BaseX + (p1ClashX - p1BaseX) * clashCharge - recoilPx
         }
         val p2X = when (phase) {
-            DuelSelectPhase.SELECTING -> p2StartOffX + (p2StandX - p2StartOffX) * p2SlideProgress
-            else -> p2StandX + (p2ClashX - p2StandX) * clashCharge
+            DuelSelectPhase.SELECTING -> p2BaseX
+            else -> p2BaseX + (p2ClashX - p2BaseX) * clashCharge + recoilPx
         }
+        val impactY = groundY - h * 0.22f
+
+        // Chu kỳ vung đòn 1 lần duy nhất: lấy đà khi lao vào (0.0 -> 0.25), khựng đúng điểm chạm lúc hit-stop,
+        // vung hết đòn trong 0.48s sau va chạm rồi trở về dáng IDLE khi bật lùi.
+        val preImpactProgress = ((clashCharge - 0.72f) / 0.28f).coerceIn(0f, 1f) * 0.25f
+        val attackCycle = preImpactProgress + (postSec / 0.48f) * 0.75f
+        val isSingleAttackActive = phase == DuelSelectPhase.CLASHING &&
+            clashCharge >= 0.72f &&
+            attackCycle < 1.0f
+
+        // Hit-flash: unit trắng lóa trong ~0.14s đầu
+        val hitFlash = (1f - clashSec / 0.14f).coerceIn(0f, 1f)
+        paint.colorFilter = if (clashSec > 0f && hitFlash > 0.01f) {
+            PorterDuffColorFilter(
+                android.graphics.Color.argb((hitFlash * 215f).toInt(), 255, 255, 255),
+                PorterDuff.Mode.SRC_ATOP
+            )
+        } else null
 
         drawFighterPedestal(
             cx = p1X,
@@ -1033,10 +1122,16 @@ private fun DuelStageArenaCanvas(
             isActive = activeSlot == SelectSlot.P2 || p2Locked
         )
 
+        // Lớp effect nằm SAU lưng unit: ánh sáng nền + sóng xung kích sát mặt đất
+        if (phase == DuelSelectPhase.CLASHING && clashSec > 0f) {
+            drawClashImpactBack(centerX, impactY, groundY, clashSec)
+        }
+
         if (p1Bundle != null) {
             val animType = when {
-                phase != DuelSelectPhase.SELECTING && clashCharge >= 0.72f -> AnimType.ATTACK
-                phase != DuelSelectPhase.SELECTING || p1IsWalkingIn -> AnimType.WALK
+                isSingleAttackActive -> AnimType.ATTACK
+                phase == DuelSelectPhase.CLASHING && clashCharge < 0.72f -> AnimType.WALK
+                phase == DuelSelectPhase.SELECTING && p1IsWalkingIn -> AnimType.WALK
                 else -> AnimType.IDLE
             }
             val anim = p1Bundle.animations[animType]
@@ -1052,7 +1147,7 @@ private fun DuelStageArenaCanvas(
 
             val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
             val frame = if (animType == AnimType.ATTACK) {
-                ((clashBurst * total * 1.4f) % total)
+                (attackCycle.coerceIn(0f, 1f) * (total - 1).coerceAtLeast(0))
             } else {
                 (clockFrames % total)
             }
@@ -1077,8 +1172,9 @@ private fun DuelStageArenaCanvas(
 
         if (p2Bundle != null) {
             val animType = when {
-                phase != DuelSelectPhase.SELECTING && clashCharge >= 0.72f -> AnimType.ATTACK
-                phase != DuelSelectPhase.SELECTING || p2IsWalkingIn -> AnimType.WALK
+                isSingleAttackActive -> AnimType.ATTACK
+                phase == DuelSelectPhase.CLASHING && clashCharge < 0.72f -> AnimType.WALK
+                phase == DuelSelectPhase.SELECTING && p2IsWalkingIn -> AnimType.WALK
                 else -> AnimType.IDLE
             }
             val anim = p2Bundle.animations[animType]
@@ -1094,7 +1190,7 @@ private fun DuelStageArenaCanvas(
 
             val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
             val frame = if (animType == AnimType.ATTACK) {
-                ((clashBurst * total * 1.4f) % total)
+                (attackCycle.coerceIn(0f, 1f) * (total - 1).coerceAtLeast(0))
             } else {
                 ((clockFrames + 7f) % total)
             }
@@ -1117,71 +1213,286 @@ private fun DuelStageArenaCanvas(
             }
         }
 
-        if (phase == DuelSelectPhase.CLASHING && clashBurst > 0.01f) {
-            val impactY = groundY - h * 0.22f
-            val t = clashBurst.coerceIn(0f, 1f)
-            val fade = (1f - t * 0.85f).coerceIn(0f, 1f)
+        // Lớp effect nằm TRƯỚC mặt unit: flash, sao comic, tia, sóng xung kích, tia lửa, tàn lửa
+        if (phase == DuelSelectPhase.CLASHING && clashSec > 0f) {
+            drawClashImpactFront(centerX, impactY, groundY, clashSec)
+        }
+    }
+}
 
-            if (t < 0.22f) {
-                val flashAlpha = ((0.22f - t) / 0.22f) * 0.70f
-                drawRect(Color.White.copy(alpha = flashAlpha))
-            }
+// ═══════════════════════════════════════════════════════════════════════
+//  CLASH IMPACT EFFECT
+//  sec = giây kể từ lúc va chạm (đã gồm hit-stop). Mọi thứ là hàm thuần của sec,
+//  không giữ state nên không cần thêm biến nào trong Composable.
+//  Dùng BlendMode.Plus (cộng sáng) cho mọi thứ phát sáng -> rực chứ không bị "xám đục"
+//  như phủ trắng alpha lên nền tối.
+// ═══════════════════════════════════════════════════════════════════════
 
-            val ringColors = listOf(Color(0xFFFFEA00), Color(0xFF00E5FF), Color(0xFFFF1744))
-            ringColors.forEachIndexed { idx, col ->
-                val ringRadius = (48.dp.toPx() + t * w * (0.45f + idx * 0.13f))
-                drawCircle(
-                    color = col.copy(alpha = fade * 0.88f),
-                    radius = ringRadius,
-                    center = Offset(centerX, impactY),
-                    style = Stroke(width = (11f - idx * 2.5f).dp.toPx() * fade.coerceAtLeast(0.2f))
-                )
-            }
+/** Phần nằm SAU lưng unit: ánh sáng nền hai màu P1/P2 + sóng xung kích sát mặt đất. */
+private fun DrawScope.drawClashImpactBack(
+    centerX: Float,
+    impactY: Float,
+    groundY: Float,
+    sec: Float
+) {
+    val w = size.width
+    val ts = (sec - CLASH_HITSTOP_MS / 1000f).coerceAtLeast(0f)
 
-            val rayColors = listOf(
-                Color(0xFFFFEA00),
-                Color(0xFF00E5FF),
-                Color(0xFFFF3D57),
-                Color(0xFF76FF03),
-                Color(0xFFE040FB),
-                Color.White
-            )
-            val rayCount = 26
-            for (i in 0 until rayCount) {
-                val angle = (i * (360.0 / rayCount) + t * 28.0) * (PI / 180.0)
-                val innerR = 18.dp.toPx() + t * w * 0.12f
-                val outerR = innerR + (75.dp.toPx() + (i % 4) * 32.dp.toPx()) * (0.4f + t * 0.95f)
-                val pStart = Offset(
-                    x = centerX + (cos(angle) * innerR).toFloat(),
-                    y = impactY + (sin(angle) * innerR).toFloat()
-                )
-                val pEnd = Offset(
-                    x = centerX + (cos(angle) * outerR).toFloat(),
-                    y = impactY + (sin(angle) * outerR).toFloat()
-                )
-                drawLine(
-                    color = rayColors[i % rayColors.size].copy(alpha = fade),
-                    start = pStart,
-                    end = pEnd,
-                    strokeWidth = (5f + (i % 3) * 2.2f).dp.toPx() * fade.coerceAtLeast(0.25f),
-                    cap = StrokeCap.Round
-                )
-            }
+    // 1. Ánh sáng nền: nửa trái xanh (P1), nửa phải đỏ (P2). Cộng lại ở giữa ra trắng-hồng nóng.
+    val glow = (1f - sec / 0.55f).coerceIn(0f, 1f)
+    if (glow > 0f) {
+        val a = glow * glow
+        val r = w * (0.20f + 0.12f * easeOutCubic(ts / 0.4f))
+        val offX = w * 0.05f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(P1_COLOR.copy(alpha = 0.60f * a), Color.Transparent),
+                center = Offset(centerX - offX, impactY),
+                radius = r
+            ),
+            radius = r,
+            center = Offset(centerX - offX, impactY),
+            blendMode = BlendMode.Plus
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(P2_COLOR.copy(alpha = 0.60f * a), Color.Transparent),
+                center = Offset(centerX + offX, impactY),
+                radius = r
+            ),
+            radius = r,
+            center = Offset(centerX + offX, impactY),
+            blendMode = BlendMode.Plus
+        )
+    }
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = fade),
-                        Color(0xFFFFD600).copy(alpha = fade * 0.88f),
-                        Color(0xFFFF1744).copy(alpha = fade * 0.48f),
-                        Color.Transparent
-                    ),
-                    center = Offset(centerX, impactY),
-                    radius = 110.dp.toPx() * (0.6f + t * 0.6f)
+    // 2. Sóng xung kích dẹt trên mặt đất (elip, xanh -> trắng -> đỏ), hai lớp lệch nhịp
+    val cy = groundY + 4.dp.toPx()
+    for (k in 0..1) {
+        val life = 0.55f + k * 0.10f
+        val p = (ts - k * 0.07f) / life
+        if (p <= 0f || p >= 1f) continue
+        val rx = w * (0.06f + (0.50f - k * 0.12f) * easeOutCubic(p))
+        val ry = rx * 0.16f
+        val a = 1f - p
+        drawOval(
+            brush = Brush.horizontalGradient(
+                colors = listOf(P1_COLOR, Color.White, P2_COLOR),
+                startX = centerX - rx,
+                endX = centerX + rx
+            ),
+            topLeft = Offset(centerX - rx, cy - ry),
+            size = Size(rx * 2f, ry * 2f),
+            alpha = 0.95f * a,
+            style = Stroke(width = 14.dp.toPx() * (1f - p) + 2.dp.toPx()),
+            blendMode = BlendMode.Plus
+        )
+    }
+}
+
+/** Phần nằm TRƯỚC mặt unit: lõi sáng, sao comic, tia nhọn, sóng tròn, tia lửa, tàn lửa. */
+private fun DrawScope.drawClashImpactFront(
+    centerX: Float,
+    impactY: Float,
+    groundY: Float,
+    sec: Float
+) {
+    val w = size.width
+    val h = size.height
+    val hitStop = CLASH_HITSTOP_MS / 1000f
+    val ts = (sec - hitStop).coerceAtLeast(0f)
+    val c = Offset(centerX, impactY)
+
+    // 1. Chớp sáng toàn màn: radial (tâm sáng, rìa tối) + CỘNG sáng
+    val screenA = (1f - sec / 0.12f).coerceIn(0f, 1f)
+    if (screenA > 0f) {
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFF3C4).copy(alpha = 0.60f * screenA),
+                    Color(0xFFFF9A3D).copy(alpha = 0.16f * screenA),
+                    Color.Transparent
                 ),
-                radius = 110.dp.toPx() * (0.6f + t * 0.6f),
-                center = Offset(centerX, impactY)
+                center = c,
+                radius = max(w, size.height) * 0.9f
+            ),
+            blendMode = BlendMode.Plus
+        )
+    }
+
+    // 2. Lõi sáng trắng-nóng: bung to rất nhanh (~0.1s), phai dần trong ~0.4s.
+    val coreA = (1f - sec / 0.40f).coerceIn(0f, 1f)
+    if (coreA > 0f) {
+        val r = 120.dp.toPx() * (0.45f + 0.85f * easeOutCubic(sec / 0.10f) + 0.25f * (ts / 0.4f).coerceIn(0f, 1f))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = coreA),
+                    CLASH_HOT_WHITE.copy(alpha = 0.95f * coreA),
+                    CLASH_GOLD.copy(alpha = 0.55f * coreA),
+                    CLASH_ORANGE.copy(alpha = 0.18f * coreA),
+                    Color.Transparent
+                ),
+                center = c,
+                radius = r
+            ),
+            radius = r,
+            center = c,
+            blendMode = BlendMode.Plus
+        )
+    }
+
+    // 3. Sao "POW" kiểu comic (hợp phong cách Battle Cats): nảy ra có overshoot, giữ ngắn rồi tắt.
+    val starLife = 0.34f
+    if (sec < starLife) {
+        val p = sec / starLife
+        val fadeOut = (1f - (p - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        val rBase = 105.dp.toPx() * easeOutBack(sec / 0.09f) * (1f + 0.18f * p)
+        val spikes = 14
+        val star = Path()
+        for (i in 0 until spikes * 2) {
+            val isSpike = i % 2 == 0
+            val ang = CLASH_TAU * i / (spikes * 2) + sec * 0.5f
+            val rr = if (isSpike) rBase * (0.72f + 0.55f * clashHash01(i * 7 + 3)) else rBase * 0.46f
+            val x = centerX + cos(ang) * rr
+            val y = impactY + sin(ang) * rr
+            if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+        }
+        star.close()
+        drawPath(
+            path = star,
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White, CLASH_HOT_WHITE, CLASH_GOLD, CLASH_ORANGE),
+                center = c,
+                radius = (rBase * 1.2f).coerceAtLeast(1f)
+            ),
+            alpha = 0.97f * fadeOut
+        )
+        drawPath(
+            path = star,
+            color = CLASH_OUTLINE,
+            alpha = fadeOut,
+            style = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Miter)
+        )
+    }
+
+    // 4. Tia nhọn (tam giác thon) toả ra, dài ngắn lệch nhau, xen trắng/vàng
+    val rayLife = 0.50f
+    if (sec < rayLife) {
+        val p = sec / rayLife
+        val a = 1f - p
+        val path = Path()
+        val rayCount = 18
+        for (i in 0 until rayCount) {
+            val hs = clashHash01(i * 13 + 5)
+            val ang = CLASH_TAU * i / rayCount + (hs - 0.5f) * 0.25f
+            val r0 = 30.dp.toPx() + easeOutCubic(ts / 0.45f) * w * 0.10f
+            val len = w * (0.10f + 0.20f * hs) * easeOutCubic(sec / 0.16f) * (1f - 0.5f * p)
+            val r1 = r0 + len
+            val half = 0.05f + 0.03f * hs
+            path.reset()
+            path.moveTo(centerX + cos(ang - half) * r0, impactY + sin(ang - half) * r0)
+            path.lineTo(centerX + cos(ang) * r1, impactY + sin(ang) * r1)
+            path.lineTo(centerX + cos(ang + half) * r0, impactY + sin(ang + half) * r0)
+            path.close()
+            drawPath(
+                path = path,
+                color = if (i % 2 == 0) Color.White else CLASH_GOLD,
+                alpha = 0.9f * a,
+                blendMode = BlendMode.Plus
             )
+        }
+    }
+
+    // 5. Sóng xung kích tròn: dày -> mỏng khi nở; 3 lớp (quầng, thân gradient xanh-trắng-đỏ, lõi trắng)
+    for (k in 0..1) {
+        val life = 0.50f - k * 0.08f
+        val p = (ts - k * 0.06f) / life
+        if (p <= 0f || p >= 1f) continue
+        val a = 1f - p
+        val rad = 36.dp.toPx() + easeOutCubic(p) * w * (0.52f - k * 0.17f)
+        val th = 28.dp.toPx() * (1f - p) * (1f - 0.3f * k) + 3.dp.toPx()
+        val body = Brush.horizontalGradient(
+            colors = listOf(P1_COLOR, Color.White, P2_COLOR),
+            startX = centerX - rad,
+            endX = centerX + rad
+        )
+        drawCircle(
+            brush = body, radius = rad, center = c,
+            alpha = 0.22f * a, style = Stroke(width = th * 2.4f), blendMode = BlendMode.Plus
+        )
+        drawCircle(
+            brush = body, radius = rad, center = c,
+            alpha = 0.85f * a, style = Stroke(width = th), blendMode = BlendMode.Plus
+        )
+        drawCircle(
+            color = Color.White, radius = rad, center = c,
+            alpha = 0.90f * a, style = Stroke(width = th * 0.28f), blendMode = BlendMode.Plus
+        )
+    }
+
+    // 6. Tia lửa: vật lý giải tích (có lực cản + trọng lực + nảy nhẹ khi chạm đất), vẽ thành vệt sáng.
+    if (ts > 0f) {
+        val g = h * 1.9f
+        val drag = 3.0f
+        val groundLimit = groundY + 2.dp.toPx()
+        val sparkCount = 60
+        for (i in 0 until sparkCount) {
+            val h1 = clashHash01(i * 3 + 101)
+            val h2 = clashHash01(i * 5 + 211)
+            val h3 = clashHash01(i * 11 + 307)
+            val life = 0.45f + 0.50f * h3
+            if (ts >= life) continue
+
+            val ang = -CLASH_TAU * (0.02f + 0.46f * h1)
+            val speed = w * (0.45f + 1.05f * h2) * (0.75f + 0.25f * abs(cos(ang)))
+            val vx = cos(ang) * speed
+            val vy = sin(ang) * speed
+
+            fun posAt(tt: Float): Offset {
+                val k = (1f - exp(-drag * tt)) / drag
+                val x = centerX + vx * k
+                var y = impactY + vy * k + 0.5f * g * tt * tt
+                if (y > groundLimit) y = groundLimit - (y - groundLimit) * 0.4f
+                return Offset(x, y)
+            }
+
+            val head = posAt(ts)
+            val tail = posAt((ts - 0.09f).coerceAtLeast(0f))
+            val a = 1f - ts / life
+            val width = (2.6.dp.toPx() + 2.8.dp.toPx() * h2) * (0.35f + 0.65f * a)
+            val tint = CLASH_SPARK_COLORS[i % CLASH_SPARK_COLORS.size]
+
+            drawLine(
+                color = tint, start = tail, end = head, strokeWidth = width * 2.4f,
+                cap = StrokeCap.Round, alpha = 0.30f * a, blendMode = BlendMode.Plus
+            )
+            drawLine(
+                color = CLASH_HOT_WHITE, start = tail, end = head, strokeWidth = width,
+                cap = StrokeCap.Round, alpha = a, blendMode = BlendMode.Plus
+            )
+        }
+
+        // 7. Tàn lửa: chấm sáng to hơn, bay chậm lên rồi rơi nhẹ, nhấp nháy
+        val emberCount = 16
+        for (i in 0 until emberCount) {
+            val h1 = clashHash01(i * 17 + 401)
+            val h2 = clashHash01(i * 19 + 503)
+            val h3 = clashHash01(i * 23 + 601)
+            val life = 0.70f + 0.40f * h3
+            if (ts >= life) continue
+
+            val ang = -CLASH_TAU * (0.04f + 0.42f * h1)
+            val v = w * (0.12f + 0.34f * h2)
+            val dist = (1f - exp(-2.2f * ts)) / 2.2f
+            val x = centerX + cos(ang) * v * dist + sin(ts * 7f + i) * 5.dp.toPx()
+            val y = impactY + sin(ang) * v * dist + 0.5f * (h * 0.35f) * ts * ts
+            val flicker = 0.65f + 0.35f * sin(ts * 30f + i * 1.7f)
+            val a = (1f - ts / life) * flicker
+            val r = (2.5f + 4f * h3).dp.toPx() * (1f - 0.6f * ts / life)
+            val tint = if (i % 2 == 0) CLASH_GOLD else CLASH_ORANGE
+            drawCircle(color = tint, radius = r * 3f, center = Offset(x, y), alpha = 0.25f * a, blendMode = BlendMode.Plus)
+            drawCircle(color = CLASH_HOT_WHITE, radius = r, center = Offset(x, y), alpha = a, blendMode = BlendMode.Plus)
         }
     }
 }
