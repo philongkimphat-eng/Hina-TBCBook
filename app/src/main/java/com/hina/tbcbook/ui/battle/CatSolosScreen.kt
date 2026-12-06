@@ -35,9 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -62,6 +60,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hina.tbcbook.core.anim.AnimPackLoader
+import com.hina.tbcbook.core.assets.IconPackLoader
+import com.hina.tbcbook.core.assets.WikiIconLoader
+import com.hina.tbcbook.core.stats.CatGroup
+import com.hina.tbcbook.ui.components.BattleDoorController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -162,17 +165,41 @@ private fun loadCatSolosPreviewBitmap(context: Context): ImageBitmap? {
 
 @Composable
 fun CatSolosScreen(
+    catGroups: List<CatGroup>,
+    animLoader: AnimPackLoader?,
+    iconLoader: IconPackLoader?,
+    wikiIconLoader: WikiIconLoader?,
+    doorController: BattleDoorController,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit
 ) {
+    var inDuelSelect by remember { mutableStateOf(false) }
+
+    if (inDuelSelect) {
+        CatSolosDuelSelectScreen(
+            catGroups = catGroups,
+            animLoader = animLoader,
+            iconLoader = iconLoader,
+            wikiIconLoader = wikiIconLoader,
+            isMuted = isMuted,
+            onToggleMute = onToggleMute,
+            onBack = {
+                doorController.navigate {
+                    inDuelSelect = false
+                }
+            },
+            onHome = onHome
+        )
+        return
+    }
+
     val context = LocalContext.current
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var selectedMode by remember { mutableStateOf(CatSolosMode.DUEL_1V1) }
     var toastText by remember { mutableStateOf<String?>(null) }
 
-    // Hoạt ảnh mở màn khi cánh cửa Battle mở ra
     val headerEnter = remember { Animatable(0f) }
     val modeEnters = remember { List(3) { Animatable(0f) } }
     val previewEnter = remember { Animatable(0f) }
@@ -243,7 +270,6 @@ fun CatSolosScreen(
                 )
             )
     ) {
-        // Họa tiết sọc chéo trang trí nền kiểu arcade The Battle Cats
         Canvas(modifier = Modifier.fillMaxSize()) {
             val stripeW = 34.dp.toPx()
             val gap = 68.dp.toPx()
@@ -266,7 +292,6 @@ fun CatSolosScreen(
                 .fillMaxSize()
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            // 1. Thanh tiêu đề phía trên
             val hVal = headerEnter.value
             CatSolosTopBar(
                 isMuted = isMuted,
@@ -284,7 +309,6 @@ fun CatSolosScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // 2. Bố cục 2 cột: Bên trái 3 nút chế độ — Bên phải khung ảnh 16:9 + nút Start
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -292,7 +316,6 @@ fun CatSolosScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // CỘT TRÁI: 3 nút Đấu 1v1, Đấu theo cấp, Đấu xếp hạng
                 Column(
                     modifier = Modifier
                         .weight(0.36f)
@@ -324,7 +347,6 @@ fun CatSolosScreen(
                     }
                 }
 
-                // CỘT PHẢI: Màn hình ảnh 16:9 phía trên + Nút START phía dưới
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(0.64f)
@@ -345,7 +367,6 @@ fun CatSolosScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(verticalGap)
                     ) {
-                        // Khung màn hình ảnh tỷ lệ chuẩn 16:9
                         CatSolosPreviewScreen16x9(
                             mode = selectedMode,
                             bitmap = previewBitmap,
@@ -360,7 +381,6 @@ fun CatSolosScreen(
                                 }
                         )
 
-                        // Nút START lớn bên dưới
                         CatSolosStartButton(
                             modifier = Modifier
                                 .fillMaxWidth(0.76f)
@@ -370,7 +390,13 @@ fun CatSolosScreen(
                                     alpha = (pStart * 1.3f).coerceIn(0f, 1f)
                                 },
                             onClick = {
-                                toastText = "Sẵn sàng bắt đầu ${selectedMode.title}!"
+                                if (selectedMode == CatSolosMode.DUEL_1V1) {
+                                    doorController.navigate {
+                                        inDuelSelect = true
+                                    }
+                                } else {
+                                    toastText = "${selectedMode.title} — Sắp mở khóa!"
+                                }
                             }
                         )
                     }
@@ -378,7 +404,6 @@ fun CatSolosScreen(
             }
         }
 
-        // Thông báo phản hồi nhanh phía trên
         AnimatedVisibility(
             visible = toastText != null,
             enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
@@ -614,7 +639,6 @@ private fun CatSolosModeButton(
                 }
             )
     ) {
-        // Bóng đổ mực đen cứng
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -660,7 +684,6 @@ private fun CatSolosModeButton(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Ô icon chế độ
                     Box(
                         modifier = Modifier
                             .size(34.dp)
@@ -719,7 +742,6 @@ private fun CatSolosModeButton(
                     }
                 }
 
-                // Nhãn trạng thái / mũi tên chỉ hướng
                 if (selected) {
                     Box(
                         modifier = Modifier
@@ -776,7 +798,6 @@ private fun CatSolosPreviewScreen16x9(
     val frameShape = RoundedCornerShape(14.dp)
 
     Box(modifier = modifier) {
-        // Bóng đổ mực đen cứng phía sau khung 16:9
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -785,7 +806,6 @@ private fun CatSolosPreviewScreen16x9(
                 .background(SOLOS_INK)
         )
 
-        // Khung viền vàng - nâu gỗ bao quanh màn hình 16:9
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -809,7 +829,6 @@ private fun CatSolosPreviewScreen16x9(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    // Nền dự phòng nếu chưa copy ảnh 16:9 vào assets
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -844,7 +863,6 @@ private fun CatSolosPreviewScreen16x9(
                     }
                 }
 
-                // Dải tối nhẹ phía dưới cùng để chữ mô tả nổi rõ trên mọi bức ảnh
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -857,7 +875,6 @@ private fun CatSolosPreviewScreen16x9(
                         )
                 )
 
-                // Ánh sáng lướt nhẹ trên mặt màn hình 16:9
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val bandW = size.width * 0.16f
                     val startX = size.width * sheenPos
@@ -871,7 +888,6 @@ private fun CatSolosPreviewScreen16x9(
                     drawPath(sheenPath, color = Color(0x1EFFFFFF))
                 }
 
-                // Badge góc trên trái của màn hình 16:9
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -898,7 +914,6 @@ private fun CatSolosPreviewScreen16x9(
                     )
                 }
 
-                // Dòng chú thích gọn ở đáy màn hình 16:9
                 Text(
                     text = mode.subtitle,
                     color = SOLOS_CREAM_TOP,
@@ -979,7 +994,6 @@ private fun CatSolosStartButton(
                 }
             )
     ) {
-        // Bóng mực đen cứng
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -1160,9 +1174,7 @@ private fun DrawScope.drawSolosModeGlyph(mode: CatSolosMode, color: Color) {
     val h = size.height
     val stroke = Stroke(width = w * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     when (mode) {
-        CatSolosMode.DUEL_1V1 -> {
-            drawSolosSwordsIcon(color)
-        }
+        CatSolosMode.DUEL_1V1 -> drawSolosSwordsIcon(color)
         CatSolosMode.STAGE_TIER -> {
             drawLine(color, Offset(w * 0.16f, h * 0.80f), Offset(w * 0.40f, h * 0.80f), stroke.width, StrokeCap.Round)
             drawLine(color, Offset(w * 0.40f, h * 0.80f), Offset(w * 0.40f, h * 0.54f), stroke.width, StrokeCap.Round)
