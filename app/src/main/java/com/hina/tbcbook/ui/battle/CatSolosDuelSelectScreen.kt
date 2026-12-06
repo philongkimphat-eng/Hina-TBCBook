@@ -90,6 +90,7 @@ import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
 import com.hina.tbcbook.ui.common.TbcTraitIconBadge
 import com.hina.tbcbook.ui.common.tbcSlantedShape
+import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -321,16 +322,30 @@ fun CatSolosDuelSelectScreen(
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onBack: () -> Unit,
-    onHome: () -> Unit
+    onHome: () -> Unit,
+    lobbyMedia: LobbyMediaManager? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val activeMedia = remember(lobbyMedia) { lobbyMedia ?: LobbyMediaManager.getOrCreate(context) }
+
+    // Bật nhạc nền riêng của màn hình Pick 1v1 và đồng bộ trạng thái mute
+    LaunchedEffect(Unit) {
+        activeMedia.isMuted = isMuted
+        withContext(Dispatchers.IO) {
+            activeMedia.startDuelSelectBgm()
+        }
+    }
+
+    LaunchedEffect(isMuted) {
+        activeMedia.isMuted = isMuted
+    }
 
     var phase by remember { mutableStateOf(DuelSelectPhase.SELECTING) }
     var activeSlot by remember { mutableStateOf(SelectSlot.P1) }
 
-    // Khi đang hiện meme toàn màn hình, bấm Back hệ thống sẽ tắt meme quay lại màn pick unit
     BackHandler(enabled = phase == DuelSelectPhase.MEME_WIP) {
+        activeMedia.playButtonClick()
         phase = DuelSelectPhase.SELECTING
     }
 
@@ -349,13 +364,11 @@ fun CatSolosDuelSelectScreen(
     var p2FormIdx by remember { mutableIntStateOf(0) }
     var p2Locked by remember { mutableStateOf(false) }
 
-    // Trạng thái trượt từ góc khuất màn hình vào vị trí đứng (0f -> 1f)
     val p1SlideProgress = remember { Animatable(0f) }
     val p2SlideProgress = remember { Animatable(0f) }
     var p1IsWalkingIn by remember { mutableStateOf(true) }
     var p2IsWalkingIn by remember { mutableStateOf(true) }
 
-    // Trạng thái va chạm (Clash) và rung màn hình
     val clashChargeProgress = remember { Animatable(0f) }
     val clashBurstProgress = remember { Animatable(0f) }
     val shakeIntensity = remember { Animatable(0f) }
@@ -368,7 +381,6 @@ fun CatSolosDuelSelectScreen(
         }
     }
 
-    // Nạp bundle animation cho P1 & P2
     var p1Bundle by remember { mutableStateOf<UnitAnimBundle?>(null) }
     LaunchedEffect(p1Cat?.id, p1FormIdx, animLoader) {
         val cat = p1Cat
@@ -395,7 +407,6 @@ fun CatSolosDuelSelectScreen(
         }
     }
 
-    // Chọn mèo P1 -> trượt từ mép trái vào với WALK animation, đến nơi tự chuyển sang IDLE
     LaunchedEffect(p1Cat?.id, p1FormIdx) {
         if (p1Cat == null) return@LaunchedEffect
         p1IsWalkingIn = true
@@ -407,7 +418,6 @@ fun CatSolosDuelSelectScreen(
         p1IsWalkingIn = false
     }
 
-    // Chọn mèo P2 -> trượt từ mép phải vào với WALK animation, đến nơi tự chuyển sang IDLE
     LaunchedEffect(p2Cat?.id, p2FormIdx) {
         if (p2Cat == null) return@LaunchedEffect
         p2IsWalkingIn = true
@@ -419,7 +429,6 @@ fun CatSolosDuelSelectScreen(
         p2IsWalkingIn = false
     }
 
-    // Bộ lọc & tìm kiếm giống bên Cat Army
     var selectedRarity by remember { mutableStateOf(DuelRarityTab.NORMAL) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -484,7 +493,7 @@ fun CatSolosDuelSelectScreen(
         }.sortedBy { it.id }
     }
 
-    // Trigger chuỗi va chạm sặc sỡ + rung màn hình -> bung ảnh meme toàn màn hình
+    // Trigger chuỗi va chạm sặc sỡ + SFX va chạm + rung màn hình -> bung ảnh meme toàn màn hình
     fun triggerClashSequence() {
         if (phase != DuelSelectPhase.SELECTING || p1Cat == null || p2Cat == null) return
         scope.launch {
@@ -499,7 +508,10 @@ fun CatSolosDuelSelectScreen(
                 animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
             )
 
-            // 2. Bùng nổ hiệu ứng sặc sỡ + Rung màn hình dữ dội
+            // 2. Phát Sound Effect va chạm đúng khoảnh khắc đụng nhau!
+            activeMedia.playClashSfx()
+
+            // 3. Bùng nổ hiệu ứng sặc sỡ + Rung màn hình dữ dội
             launch {
                 clashBurstProgress.animateTo(
                     targetValue = 1f,
@@ -554,13 +566,11 @@ fun CatSolosDuelSelectScreen(
                 translationY = shakeOffsetY
             }
     ) {
-        // 1. NỀN ĐEN VỚI CÁC DẢI ÁNH SÁNG LAO VÚT LÊN PHÍA TRƯỚC
         RisingEnergyBackgroundCanvas(
             clashBoost = if (phase == DuelSelectPhase.CLASHING) 1f else 0f,
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. SÂN KHẤU ĐỐI ĐẦU 1P (TRÁI) VS 2P (PHẢI) CỠ LỚN
         DuelStageArenaCanvas(
             p1Bundle = p1Bundle,
             p2Bundle = p2Bundle,
@@ -578,7 +588,6 @@ fun CatSolosDuelSelectScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 3. LỚP GIAO DIỆN CHỌN NHÂN VẬT
         if (phase != DuelSelectPhase.MEME_WIP) {
             val p1Form = p1Cat?.forms?.getOrNull(p1FormIdx) ?: p1Cat?.forms?.firstOrNull()
             val p2Form = p2Cat?.forms?.getOrNull(p2FormIdx) ?: p2Cat?.forms?.firstOrNull()
@@ -588,7 +597,6 @@ fun CatSolosDuelSelectScreen(
                     .fillMaxSize()
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                // A. Thanh Top Bar + Bảng tên chiến binh 1P vs 2P
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -597,9 +605,20 @@ fun CatSolosDuelSelectScreen(
                 ) {
                     DuelSelectTopBar(
                         isMuted = isMuted,
-                        onToggleMute = onToggleMute,
-                        onBack = onBack,
-                        onHome = onHome
+                        onToggleMute = {
+                            val nextMuted = !isMuted
+                            activeMedia.isMuted = nextMuted
+                            if (!nextMuted) activeMedia.playButtonClick()
+                            onToggleMute()
+                        },
+                        onBack = {
+                            activeMedia.playButtonClick()
+                            onBack()
+                        },
+                        onHome = {
+                            activeMedia.playButtonClick()
+                            onHome()
+                        }
                     )
 
                     Row(
@@ -607,7 +626,6 @@ fun CatSolosDuelSelectScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Bảng tên P1 góc trên trái
                         FighterNamePlate(
                             slotSymbol = "1P",
                             unitName = p1Form?.name ?: "---",
@@ -616,11 +634,13 @@ fun CatSolosDuelSelectScreen(
                             isActiveSlot = activeSlot == SelectSlot.P1,
                             isLocked = p1Locked,
                             alignRight = false,
-                            onClick = { activeSlot = SelectSlot.P1 },
+                            onClick = {
+                                activeMedia.playButtonClick()
+                                activeSlot = SelectSlot.P1
+                            },
                             modifier = Modifier.widthIn(max = 260.dp)
                         )
 
-                        // Chữ VS ở giữa
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             SolosDuelOutlinedText(
                                 text = "CHARACTER SELECT",
@@ -639,7 +659,6 @@ fun CatSolosDuelSelectScreen(
                             )
                         }
 
-                        // Bảng tên P2 góc trên phải
                         FighterNamePlate(
                             slotSymbol = "2P",
                             unitName = p2Form?.name ?: "---",
@@ -648,13 +667,16 @@ fun CatSolosDuelSelectScreen(
                             isActiveSlot = activeSlot == SelectSlot.P2,
                             isLocked = p2Locked,
                             alignRight = true,
-                            onClick = { activeSlot = SelectSlot.P2 },
+                            onClick = {
+                                activeMedia.playButtonClick()
+                                activeSlot = SelectSlot.P2
+                            },
                             modifier = Modifier.widthIn(max = 260.dp)
                         )
                     }
                 }
 
-                // B. DẢI NÚT ARCADE TRÒN / VUÔNG TRẢI DỌC MÉP TRÁI (1P)
+                // Dải nút tròn / vuông arcade trải dọc mép trái (1P)
                 ArcadeVerticalControlRail(
                     slotSymbol = "1P",
                     accentColor = P1_COLOR,
@@ -662,13 +684,18 @@ fun CatSolosDuelSelectScreen(
                     selectedFormIdx = p1FormIdx,
                     isSlotActive = activeSlot == SelectSlot.P1,
                     isLocked = p1Locked,
-                    onSelectSlot = { activeSlot = SelectSlot.P1 },
+                    onSelectSlot = {
+                        activeMedia.playButtonClick()
+                        activeSlot = SelectSlot.P1
+                    },
                     onSelectForm = { idx ->
+                        activeMedia.playButtonClick()
                         activeSlot = SelectSlot.P1
                         p1FormIdx = idx
                         p1Locked = false
                     },
                     onToggleLock = {
+                        activeMedia.playButtonClick()
                         activeSlot = SelectSlot.P1
                         p1Locked = !p1Locked
                         if (p1Locked && !p2Locked) {
@@ -680,7 +707,7 @@ fun CatSolosDuelSelectScreen(
                         .padding(top = 44.dp)
                 )
 
-                // C. DẢI NÚT ARCADE TRÒN / VUÔNG TRẢI DỌC MÉP PHẢI (2P)
+                // Dải nút tròn / vuông arcade trải dọc mép phải (2P)
                 ArcadeVerticalControlRail(
                     slotSymbol = "2P",
                     accentColor = P2_COLOR,
@@ -688,13 +715,18 @@ fun CatSolosDuelSelectScreen(
                     selectedFormIdx = p2FormIdx,
                     isSlotActive = activeSlot == SelectSlot.P2,
                     isLocked = p2Locked,
-                    onSelectSlot = { activeSlot = SelectSlot.P2 },
+                    onSelectSlot = {
+                        activeMedia.playButtonClick()
+                        activeSlot = SelectSlot.P2
+                    },
                     onSelectForm = { idx ->
+                        activeMedia.playButtonClick()
                         activeSlot = SelectSlot.P2
                         p2FormIdx = idx
                         p2Locked = false
                     },
                     onToggleLock = {
+                        activeMedia.playButtonClick()
                         activeSlot = SelectSlot.P2
                         p2Locked = !p2Locked
                         if (p2Locked && !p1Locked) {
@@ -706,7 +738,6 @@ fun CatSolosDuelSelectScreen(
                         .padding(top = 44.dp)
                 )
 
-                // D. KHU CHỌN NHỎ GỌN (< 46% BỀ NGANG) + NÚT "Stat" Ở GIỮA PHÍA DƯỚI
                 if (phase == DuelSelectPhase.SELECTING) {
                     Column(
                         modifier = Modifier
@@ -722,6 +753,7 @@ fun CatSolosDuelSelectScreen(
                                 label = "Stat",
                                 isSuperHot = bothLocked,
                                 onClick = {
+                                    activeMedia.playButtonClick()
                                     p1Locked = true
                                     p2Locked = true
                                     triggerClashSequence()
@@ -742,17 +774,32 @@ fun CatSolosDuelSelectScreen(
                             p1CatId = p1Cat?.id,
                             p2CatId = p2Cat?.id,
                             iconLoader = iconLoader,
-                            onSelectRarity = { selectedRarity = it },
-                            onToggleSearch = { searchVisible = !searchVisible },
+                            onSelectRarity = {
+                                activeMedia.playButtonClick()
+                                selectedRarity = it
+                            },
+                            onToggleSearch = {
+                                activeMedia.playButtonClick()
+                                searchVisible = !searchVisible
+                            },
                             onSearchQueryChange = { searchQuery = it },
-                            onOpenFilterDialog = { filterDialogOpen = true },
+                            onClearSearch = {
+                                activeMedia.playButtonClick()
+                                searchQuery = ""
+                            },
+                            onOpenFilterDialog = {
+                                activeMedia.playButtonClick()
+                                filterDialogOpen = true
+                            },
                             onResetFilter = {
+                                activeMedia.playButtonClick()
                                 searchQuery = ""
                                 selectedTraits = emptySet()
                                 selectedAbilities = emptySet()
                                 selectedRarity = DuelRarityTab.ALL
                             },
                             onPickCat = { group ->
+                                activeMedia.playButtonClick()
                                 val qLower = searchQuery.trim().lowercase(Locale.US)
                                 val matchedForm = if (qLower.isNotEmpty()) {
                                     group.forms.indexOfFirst {
@@ -779,11 +826,11 @@ fun CatSolosDuelSelectScreen(
             }
         }
 
-        // 4. ẢNH MEME BẤT THÌNH LÌNH CHIẾM TRỌN 100% MÀN HÌNH (KHÔNG BẢNG KHUNG, CHẠM BẤT KỲ ĐÂU ĐỂ TẮT)
         if (phase == DuelSelectPhase.MEME_WIP) {
             FullScreenInstantMemeOverlay(
                 memeBitmap = memeBitmap,
                 onDismissToPick = {
+                    activeMedia.playButtonClick()
                     p1Locked = false
                     p2Locked = false
                     phase = DuelSelectPhase.SELECTING
@@ -792,7 +839,6 @@ fun CatSolosDuelSelectScreen(
         }
     }
 
-    // Hộp thoại bộ lọc Trait / Effect / Ability giống bên Cat Army
     if (filterDialogOpen) {
         DuelCatFilterModalDialog(
             selectedTraits = selectedTraits,
@@ -801,9 +847,11 @@ fun CatSolosDuelSelectScreen(
             matchAll = matchAllFilters,
             wikiIconLoader = wikiIconLoader,
             onToggleTrait = { key ->
+                activeMedia.playButtonClick()
                 selectedTraits = if (key in selectedTraits) selectedTraits - key else selectedTraits + key
             },
             onToggleAbility = { key ->
+                activeMedia.playButtonClick()
                 selectedAbilities = if (key in selectedAbilities) selectedAbilities - key else selectedAbilities + key
             },
             onToggleIncludeTalents = { includeTalentsInFilter = !includeTalentsInFilter },
@@ -823,9 +871,6 @@ fun CatSolosDuelSelectScreen(
     }
 }
 
-/**
- * Nền đen với các dải ánh sáng lao vút lên phía trước.
- */
 @Composable
 private fun RisingEnergyBackgroundCanvas(
     clashBoost: Float,
@@ -915,7 +960,6 @@ private fun RisingEnergyBackgroundCanvas(
             )
         }
 
-        // Đường sàn năng lượng đặt thấp xuống dưới để 2 chiến binh đứng to và hoành tráng
         val groundY = h * 0.855f
         drawLine(
             brush = Brush.horizontalGradient(
@@ -934,9 +978,6 @@ private fun RisingEnergyBackgroundCanvas(
     }
 }
 
-/**
- * Sân khấu vẽ hoạt ảnh 1P (trái -> quay phải) & 2P (phải -> quay trái) cỡ lớn + hiệu ứng va chạm sặc sỡ.
- */
 @Composable
 private fun DuelStageArenaCanvas(
     p1Bundle: UnitAnimBundle?,
@@ -959,7 +1000,6 @@ private fun DuelStageArenaCanvas(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        // Hạ thấp mặt đất xuống 85.5% chiều cao màn hình để tận dụng toàn bộ khoảng trống phía dưới
         val groundY = h * 0.855f
 
         val p1StandX = w * 0.175f
@@ -980,7 +1020,6 @@ private fun DuelStageArenaCanvas(
             else -> p2StandX + (p2ClashX - p2StandX) * clashCharge
         }
 
-        // Bục hào quang dưới chân P1 và P2
         drawFighterPedestal(
             cx = p1X,
             cy = groundY + 4.dp.toPx(),
@@ -994,7 +1033,6 @@ private fun DuelStageArenaCanvas(
             isActive = activeSlot == SelectSlot.P2 || p2Locked
         )
 
-        // Vẽ P1 (to hơn đáng kể, dùng thước đo cơ thể chuẩn để không bị thu nhỏ khi tung chiêu)
         if (p1Bundle != null) {
             val animType = when {
                 phase != DuelSelectPhase.SELECTING && clashCharge >= 0.72f -> AnimType.ATTACK
@@ -1037,7 +1075,6 @@ private fun DuelStageArenaCanvas(
             }
         }
 
-        // Vẽ P2 (to tương xứng với P1, quay mặt sang trái đối diện P1)
         if (p2Bundle != null) {
             val animType = when {
                 phase != DuelSelectPhase.SELECTING && clashCharge >= 0.72f -> AnimType.ATTACK
@@ -1080,7 +1117,6 @@ private fun DuelStageArenaCanvas(
             }
         }
 
-        // Hiệu ứng va chạm bùng nổ sặc sỡ khi 2 mèo lao vào nhau
         if (phase == DuelSelectPhase.CLASHING && clashBurst > 0.01f) {
             val impactY = groundY - h * 0.22f
             val t = clashBurst.coerceIn(0f, 1f)
@@ -1262,9 +1298,6 @@ private fun ArcadeTopPillButton(
     }
 }
 
-/**
- * Bảng tên chiến binh gọn nhẹ ở góc trên trái / phải (không chứa nút bấm công nghiệp bên trong).
- */
 @Composable
 private fun FighterNamePlate(
     slotSymbol: String,
@@ -1329,10 +1362,6 @@ private fun FighterNamePlate(
     }
 }
 
-/**
- * Dải nút arcade tròn / vuông trải dọc hai mép màn hình trái (1P) và phải (2P).
- * Chỉ dùng ký hiệu (1P/2P, I/II/III/IV, ◎/✓), hoàn toàn không dùng icon.
- */
 @Composable
 private fun ArcadeVerticalControlRail(
     slotSymbol: String,
@@ -1355,7 +1384,6 @@ private fun ArcadeVerticalControlRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // 1. Nút tròn chọn phe (1P hoặc 2P)
         ArcadeSymbolicButton(
             symbol = slotSymbol,
             isSelected = isSlotActive,
@@ -1368,7 +1396,6 @@ private fun ArcadeVerticalControlRail(
             onClick = onSelectSlot
         )
 
-        // Đường gạch phân tách mảnh
         Box(
             modifier = Modifier
                 .width(18.dp)
@@ -1376,7 +1403,6 @@ private fun ArcadeVerticalControlRail(
                 .background(accentColor.copy(alpha = 0.35f))
         )
 
-        // 2. Các nút vuông bo góc chuyển Form theo số La Mã (I, II, III, IV...)
         for (idx in 0 until formCount.coerceAtMost(5)) {
             val roman = FORM_ROMAN_SYMBOLS.getOrElse(idx) { "${idx + 1}" }
             val isFormSel = selectedFormIdx == idx
@@ -1393,7 +1419,6 @@ private fun ArcadeVerticalControlRail(
             )
         }
 
-        // Đường gạch phân tách mảnh
         Box(
             modifier = Modifier
                 .width(18.dp)
@@ -1401,7 +1426,6 @@ private fun ArcadeVerticalControlRail(
                 .background(accentColor.copy(alpha = 0.35f))
         )
 
-        // 3. Nút tròn chốt sẵn sàng (✓ khi đã chốt, ◎ khi chưa chốt)
         ArcadeSymbolicButton(
             symbol = if (isLocked) "✓" else "◎",
             isSelected = isLocked,
@@ -1450,7 +1474,6 @@ private fun ArcadeSymbolicButton(
             }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
-        // Bóng đổ mực đen cứng tạo độ nổi nút bấm game thùng
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -1489,9 +1512,6 @@ private fun ArcadeSymbolicButton(
     }
 }
 
-/**
- * Nút "Stat" phong cách game đối kháng đặt ngay phía trên bảng chọn unit.
- */
 @Composable
 private fun ArcadeStatStartButton(
     label: String,
@@ -1563,10 +1583,6 @@ private fun ArcadeStatStartButton(
     }
 }
 
-/**
- * Hộp chọn nhân vật gọn (< 46% bề ngang màn hình), đầy đủ Search + Rarity + Lọc Trait/Effect
- * giống Cat Army và lưới 2 hàng trượt ngang.
- */
 @Composable
 private fun CompactTwoRowCatRosterBox(
     filteredCats: List<CatGroup>,
@@ -1581,6 +1597,7 @@ private fun CompactTwoRowCatRosterBox(
     onSelectRarity: (DuelRarityTab) -> Unit,
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
     onOpenFilterDialog: () -> Unit,
     onResetFilter: () -> Unit,
     onPickCat: (CatGroup) -> Unit,
@@ -1596,7 +1613,6 @@ private fun CompactTwoRowCatRosterBox(
             .padding(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Hàng 1: Rarity tabs + nút Search + nút Lọc Trait/Eff
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1638,7 +1654,6 @@ private fun CompactTwoRowCatRosterBox(
                 }
             }
 
-            // Nút Search
             Box(
                 modifier = Modifier
                     .height(22.dp)
@@ -1656,7 +1671,6 @@ private fun CompactTwoRowCatRosterBox(
                 )
             }
 
-            // Nút Bộ lọc Trait / Effect
             Box(
                 modifier = Modifier
                     .height(22.dp)
@@ -1675,7 +1689,6 @@ private fun CompactTwoRowCatRosterBox(
             }
         }
 
-        // Thanh nhập Search (trượt mở khi bấm Tìm)
         AnimatedVisibility(
             visible = searchVisible || searchQuery.isNotBlank(),
             enter = expandVertically() + fadeIn(),
@@ -1721,7 +1734,7 @@ private fun CompactTwoRowCatRosterBox(
                             .height(24.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(TbcPalette.RedBot)
-                            .clickable { onSearchQueryChange("") }
+                            .clickable(onClick = onClearSearch)
                             .padding(horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1731,7 +1744,6 @@ private fun CompactTwoRowCatRosterBox(
             }
         }
 
-        // Lưới 2 hàng trượt ngang (LazyHorizontalGrid fixed 2 rows)
         if (filteredCats.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -1885,10 +1897,6 @@ private fun CompactRosterCell(
     }
 }
 
-/**
- * Ảnh meme hiện ra bất thình lình chiếm trọn 100% màn hình (kéo giãn full screen, không bảng viền).
- * Chạm vào bất kỳ điểm nào trên màn hình sẽ tắt ngay và quay lại giao diện pick unit.
- */
 @Composable
 private fun FullScreenInstantMemeOverlay(
     memeBitmap: ImageBitmap?,
@@ -1915,7 +1923,6 @@ private fun FullScreenInstantMemeOverlay(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            // Màn hình dự phòng toàn màn hình nếu chưa đặt file meme_wip.png vào assets/battle/
             Box(
                 modifier = Modifier
                     .fillMaxSize()
