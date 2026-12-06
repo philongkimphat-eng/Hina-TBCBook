@@ -1,0 +1,3287 @@
+[
+  {
+    "stem": "000_g00_1",
+    "mamodel": "000_g00_1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_g00_1.maanim"
+    ]
+  },
+  {
+    "stem": "000_g00_2",
+    "mamodel": "000_g00_2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_g00_2.maanim"
+    ]
+  },
+  {
+    "stem": "000_g01_1",
+    "mamodel": "000_g01_1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_g01_1.maanim"
+    ]
+  },
+  {
+    "stem": "000_g01_2",
+    "mamodel": "000_g01_2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_g01_2.maanim"
+    ]
+  },
+  {
+    "stem": "000_g02_1",
+    "mamodel": "000_g02_1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_g02_1.maanim"
+    ]
+  },
+  {
+    "stem": "000_g02_2",
+    "mamodel": "000_g02_2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_g02_2.maanim"
+    ]
+  },
+  {
+    "stem": "000_g03",
+    "mamodel": "000_g03.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_g03.maanim"
+    ]
+  },
+  {
+    "stem": "000_gatya01_03ren",
+    "mamodel": "000_gatya01_03ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_gatya01_03ren.maanim"
+    ]
+  },
+  {
+    "stem": "000_gatya01_05ren",
+    "mamodel": "000_gatya01_05ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_gatya01_05ren.maanim"
+    ]
+  },
+  {
+    "stem": "000_gatya01_07ren",
+    "mamodel": "000_gatya01_07ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "000_gatya01_07ren.maanim"
+    ]
+  },
+  {
+    "stem": "000_m",
+    "mamodel": "000_m.mamodel",
+    "imgcut": "000_m.imgcut",
+    "png": "000_m.png",
+    "maanims": [
+      "000_m00.maanim",
+      "000_m01.maanim",
+      "000_m02.maanim",
+      "000_m03.maanim"
+    ]
+  },
+  {
+    "stem": "000_p",
+    "mamodel": "000_p.mamodel",
+    "imgcut": "000_p.imgcut",
+    "png": "000_p.png",
+    "maanims": [
+      "000_p00.maanim",
+      "000_p01.maanim"
+    ]
+  },
+  {
+    "stem": "000_stamp_f",
+    "mamodel": "000_stamp_f.mamodel",
+    "imgcut": "000_stamp_f.imgcut",
+    "png": "000_stamp_f.png",
+    "maanims": [
+      "000_stamp_f00.maanim"
+    ]
+  },
+  {
+    "stem": "001_img044",
+    "mamodel": "001_img044.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "001_m",
+    "mamodel": "001_m.mamodel",
+    "imgcut": "001_m.imgcut",
+    "png": "001_m.png",
+    "maanims": [
+      "001_m00.maanim",
+      "001_m01.maanim",
+      "001_m02.maanim",
+      "001_m03.maanim"
+    ]
+  },
+  {
+    "stem": "001_p",
+    "mamodel": "001_p.mamodel",
+    "imgcut": "001_p.imgcut",
+    "png": "001_p.png",
+    "maanims": [
+      "001_p00.maanim",
+      "001_p01.maanim"
+    ]
+  },
+  {
+    "stem": "002_bank1",
+    "mamodel": "002_bank1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "002_bank1.maanim"
+    ]
+  },
+  {
+    "stem": "002_getafter",
+    "mamodel": "002_getafter.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "002_getafter.maanim"
+    ]
+  },
+  {
+    "stem": "002_getafter_event00",
+    "mamodel": "002_getafter_event00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "002_getafter_event00.maanim"
+    ]
+  },
+  {
+    "stem": "002_getafter_event01",
+    "mamodel": "002_getafter_event01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "002_getafter_event01.maanim"
+    ]
+  },
+  {
+    "stem": "002_m",
+    "mamodel": "002_m.mamodel",
+    "imgcut": "002_m.imgcut",
+    "png": "002_m.png",
+    "maanims": [
+      "002_m00.maanim",
+      "002_m01.maanim",
+      "002_m02.maanim",
+      "002_m03.maanim"
+    ]
+  },
+  {
+    "stem": "002_p",
+    "mamodel": "002_p.mamodel",
+    "imgcut": "002_p.imgcut",
+    "png": "002_p.png",
+    "maanims": [
+      "002_p00.maanim",
+      "002_p01.maanim"
+    ]
+  },
+  {
+    "stem": "003_bank2",
+    "mamodel": "003_bank2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "003_bank2.maanim"
+    ]
+  },
+  {
+    "stem": "003_getafter",
+    "mamodel": "003_getafter.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "003_getafter.maanim"
+    ]
+  },
+  {
+    "stem": "003_getafter_event00",
+    "mamodel": "003_getafter_event00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "003_getafter_event00.maanim"
+    ]
+  },
+  {
+    "stem": "003_getafter_event01",
+    "mamodel": "003_getafter_event01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "003_getafter_event01.maanim"
+    ]
+  },
+  {
+    "stem": "003_getafter_normal",
+    "mamodel": "003_getafter_normal.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "003_getafter_normal.maanim"
+    ]
+  },
+  {
+    "stem": "003_m",
+    "mamodel": "003_m.mamodel",
+    "imgcut": "003_m.imgcut",
+    "png": "003_m.png",
+    "maanims": [
+      "003_m00.maanim",
+      "003_m01.maanim",
+      "003_m02.maanim",
+      "003_m03.maanim"
+    ]
+  },
+  {
+    "stem": "003_p",
+    "mamodel": "003_p.mamodel",
+    "imgcut": "003_p.imgcut",
+    "png": "003_p.png",
+    "maanims": [
+      "003_p00.maanim",
+      "003_p01.maanim"
+    ]
+  },
+  {
+    "stem": "004_bank3",
+    "mamodel": "004_bank3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "004_bank3.maanim"
+    ]
+  },
+  {
+    "stem": "004_getafter",
+    "mamodel": "004_getafter.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "004_getafter.maanim"
+    ]
+  },
+  {
+    "stem": "004_getafter_event00",
+    "mamodel": "004_getafter_event00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "004_getafter_event00.maanim"
+    ]
+  },
+  {
+    "stem": "004_getafter_event01",
+    "mamodel": "004_getafter_event01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "004_getafter_event01.maanim"
+    ]
+  },
+  {
+    "stem": "004_getafter_normal",
+    "mamodel": "004_getafter_normal.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "004_getafter_normal.maanim"
+    ]
+  },
+  {
+    "stem": "004_m",
+    "mamodel": "004_m.mamodel",
+    "imgcut": "004_m.imgcut",
+    "png": "004_m.png",
+    "maanims": [
+      "004_m00.maanim",
+      "004_m01.maanim",
+      "004_m02.maanim",
+      "004_m03.maanim"
+    ]
+  },
+  {
+    "stem": "004_p",
+    "mamodel": "004_p.mamodel",
+    "imgcut": "004_p.imgcut",
+    "png": "004_f.png",
+    "maanims": [
+      "004_p00.maanim",
+      "004_p01.maanim"
+    ]
+  },
+  {
+    "stem": "005_bank4",
+    "mamodel": "005_bank4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "005_bank4.maanim"
+    ]
+  },
+  {
+    "stem": "005_getafter",
+    "mamodel": "005_getafter.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "005_getafter.maanim"
+    ]
+  },
+  {
+    "stem": "005_getafter_event00",
+    "mamodel": "005_getafter_event00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "005_getafter_event00.maanim"
+    ]
+  },
+  {
+    "stem": "005_getafter_event01",
+    "mamodel": "005_getafter_event01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "005_getafter_event01.maanim"
+    ]
+  },
+  {
+    "stem": "005_getafter_normal",
+    "mamodel": "005_getafter_normal.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "005_getafter_normal.maanim"
+    ]
+  },
+  {
+    "stem": "005_m",
+    "mamodel": "005_m.mamodel",
+    "imgcut": "005_m.imgcut",
+    "png": "005_m.png",
+    "maanims": [
+      "005_m00.maanim",
+      "005_m01.maanim",
+      "005_m02.maanim",
+      "005_m03.maanim"
+    ]
+  },
+  {
+    "stem": "005_p",
+    "mamodel": "005_p.mamodel",
+    "imgcut": "005_p.imgcut",
+    "png": "005_f.png",
+    "maanims": [
+      "005_p00.maanim",
+      "005_p01.maanim"
+    ]
+  },
+  {
+    "stem": "006_charaawa",
+    "mamodel": "006_charaawa.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "006_charaawa.maanim"
+    ]
+  },
+  {
+    "stem": "006_getafter",
+    "mamodel": "006_getafter.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "006_getafter.maanim"
+    ]
+  },
+  {
+    "stem": "006_getafter_event00",
+    "mamodel": "006_getafter_event00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "006_getafter_event00.maanim"
+    ]
+  },
+  {
+    "stem": "006_getafter_event01",
+    "mamodel": "006_getafter_event01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "006_getafter_event01.maanim"
+    ]
+  },
+  {
+    "stem": "006_getafter_normal",
+    "mamodel": "006_getafter_normal.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "006_getafter_normal.maanim"
+    ]
+  },
+  {
+    "stem": "006_m",
+    "mamodel": "006_m.mamodel",
+    "imgcut": "006_m.imgcut",
+    "png": "006_m.png",
+    "maanims": [
+      "006_m00.maanim",
+      "006_m01.maanim",
+      "006_m02.maanim",
+      "006_m03.maanim"
+    ]
+  },
+  {
+    "stem": "006_p",
+    "mamodel": "006_p.mamodel",
+    "imgcut": "006_p.imgcut",
+    "png": "006_f.png",
+    "maanims": [
+      "006_p00.maanim",
+      "006_p01.maanim"
+    ]
+  },
+  {
+    "stem": "007_charaawa",
+    "mamodel": "007_charaawa.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "007_charaawa.maanim"
+    ]
+  },
+  {
+    "stem": "007_get",
+    "mamodel": "007_get.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "007_get.maanim"
+    ]
+  },
+  {
+    "stem": "007_m",
+    "mamodel": "007_m.mamodel",
+    "imgcut": "007_m.imgcut",
+    "png": "007_m.png",
+    "maanims": [
+      "007_m00.maanim",
+      "007_m01.maanim",
+      "007_m02.maanim",
+      "007_m03.maanim"
+    ]
+  },
+  {
+    "stem": "007_p",
+    "mamodel": "007_p.mamodel",
+    "imgcut": "007_p.imgcut",
+    "png": "007_p.png",
+    "maanims": [
+      "007_p00.maanim",
+      "007_p01.maanim"
+    ]
+  },
+  {
+    "stem": "008_charaawa",
+    "mamodel": "008_charaawa.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "008_charaawa.maanim"
+    ]
+  },
+  {
+    "stem": "008_m",
+    "mamodel": "008_m.mamodel",
+    "imgcut": "008_m.imgcut",
+    "png": "008_m.png",
+    "maanims": [
+      "008_m00.maanim",
+      "008_m01.maanim",
+      "008_m02.maanim",
+      "008_m03.maanim"
+    ]
+  },
+  {
+    "stem": "008_p",
+    "mamodel": "008_p.mamodel",
+    "imgcut": "008_p.imgcut",
+    "png": "008_p.png",
+    "maanims": [
+      "008_p00.maanim",
+      "008_p01.maanim"
+    ]
+  },
+  {
+    "stem": "009_m",
+    "mamodel": "009_m.mamodel",
+    "imgcut": "009_m.imgcut",
+    "png": "009_m.png",
+    "maanims": [
+      "009_m00.maanim",
+      "009_m01.maanim",
+      "009_m02.maanim",
+      "009_m03.maanim"
+    ]
+  },
+  {
+    "stem": "009_p",
+    "mamodel": "009_p.mamodel",
+    "imgcut": "009_p.imgcut",
+    "png": "009_p.png",
+    "maanims": [
+      "009_p00.maanim",
+      "009_p01.maanim"
+    ]
+  },
+  {
+    "stem": "010_m",
+    "mamodel": "010_m.mamodel",
+    "imgcut": "010_m.imgcut",
+    "png": "010_m.png",
+    "maanims": [
+      "010_m00.maanim",
+      "010_m01.maanim",
+      "010_m02.maanim",
+      "010_m03.maanim"
+    ]
+  },
+  {
+    "stem": "010_p",
+    "mamodel": "010_p.mamodel",
+    "imgcut": "010_p.imgcut",
+    "png": "010_p.png",
+    "maanims": [
+      "010_p00.maanim",
+      "010_p01.maanim"
+    ]
+  },
+  {
+    "stem": "011_p",
+    "mamodel": "011_p.mamodel",
+    "imgcut": "011_p.imgcut",
+    "png": "011_p.png",
+    "maanims": [
+      "011_p00.maanim",
+      "011_p01.maanim"
+    ]
+  },
+  {
+    "stem": "012_p",
+    "mamodel": "012_p.mamodel",
+    "imgcut": "012_p.imgcut",
+    "png": "012_p.png",
+    "maanims": [
+      "012_p00.maanim",
+      "012_p01.maanim"
+    ]
+  },
+  {
+    "stem": "013_p",
+    "mamodel": "013_p.mamodel",
+    "imgcut": "013_p.imgcut",
+    "png": "462_f.png",
+    "maanims": [
+      "013_p00.maanim",
+      "013_p01.maanim"
+    ]
+  },
+  {
+    "stem": "014_p",
+    "mamodel": "014_p.mamodel",
+    "imgcut": "014_p.imgcut",
+    "png": "014_p.png",
+    "maanims": [
+      "014_p00.maanim",
+      "014_p01.maanim"
+    ]
+  },
+  {
+    "stem": "015_p",
+    "mamodel": "015_p.mamodel",
+    "imgcut": "015_p.imgcut",
+    "png": "535_f.png",
+    "maanims": [
+      "015_p00.maanim",
+      "015_p01.maanim"
+    ]
+  },
+  {
+    "stem": "016_p",
+    "mamodel": "016_p.mamodel",
+    "imgcut": "016_p.imgcut",
+    "png": "568_f.png",
+    "maanims": [
+      "016_p00.maanim",
+      "016_p01.maanim"
+    ]
+  },
+  {
+    "stem": "017_p",
+    "mamodel": "017_p.mamodel",
+    "imgcut": "017_p.imgcut",
+    "png": "017_p.png",
+    "maanims": [
+      "017_p00.maanim",
+      "017_p01.maanim"
+    ]
+  },
+  {
+    "stem": "018_p",
+    "mamodel": "018_p.mamodel",
+    "imgcut": "018_p.imgcut",
+    "png": "018_p.png",
+    "maanims": [
+      "018_p00.maanim",
+      "018_p01.maanim"
+    ]
+  },
+  {
+    "stem": "019_p",
+    "mamodel": "019_p.mamodel",
+    "imgcut": "019_p.imgcut",
+    "png": "019_p.png",
+    "maanims": [
+      "019_p00.maanim",
+      "019_p01.maanim"
+    ]
+  },
+  {
+    "stem": "battle_demonsoul_00",
+    "mamodel": "battle_demonsoul_00.mamodel",
+    "imgcut": "battle_demonsoul_00.imgcut",
+    "png": "battle_demonsoul_00.png",
+    "maanims": [
+      "battle_demonsoul_00.maanim"
+    ]
+  },
+  {
+    "stem": "battle_entry_000",
+    "mamodel": "battle_entry_000.mamodel",
+    "imgcut": "battle_entry_000.imgcut",
+    "png": "battle_entry_000.png",
+    "maanims": [
+      "battle_entry_000.maanim"
+    ]
+  },
+  {
+    "stem": "battle_esmonsoul_00",
+    "mamodel": "battle_esmonsoul_00.mamodel",
+    "imgcut": "battle_esmonsoul_00.imgcut",
+    "png": "battle_demonsoul_00.png",
+    "maanims": [
+      "battle_esmonsoul_00.maanim"
+    ]
+  },
+  {
+    "stem": "battle_itmonsoul_00",
+    "mamodel": "battle_itmonsoul_00.mamodel",
+    "imgcut": "battle_itmonsoul_00.imgcut",
+    "png": "battle_demonsoul_00.png",
+    "maanims": [
+      "battle_itmonsoul_00.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_000",
+    "mamodel": "battle_soul_000.mamodel",
+    "imgcut": "battle_soul_000.imgcut",
+    "png": "battle_soul_000.png",
+    "maanims": [
+      "battle_soul_000.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_001",
+    "mamodel": "battle_soul_001.mamodel",
+    "imgcut": "battle_soul_001.imgcut",
+    "png": "battle_soul_001.png",
+    "maanims": [
+      "battle_soul_001.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_002",
+    "mamodel": "battle_soul_002.mamodel",
+    "imgcut": "battle_soul_002.imgcut",
+    "png": "battle_soul_000.png",
+    "maanims": [
+      "battle_soul_002.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_003",
+    "mamodel": "battle_soul_003.mamodel",
+    "imgcut": "battle_soul_003.imgcut",
+    "png": "battle_soul_003.png",
+    "maanims": [
+      "battle_soul_003.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_004",
+    "mamodel": "battle_soul_004.mamodel",
+    "imgcut": "battle_soul_004.imgcut",
+    "png": "battle_soul_000.png",
+    "maanims": [
+      "battle_soul_004.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_005",
+    "mamodel": "battle_soul_005.mamodel",
+    "imgcut": "battle_soul_005.imgcut",
+    "png": "battle_soul_000.png",
+    "maanims": [
+      "battle_soul_005.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_006",
+    "mamodel": "battle_soul_006.mamodel",
+    "imgcut": "battle_soul_006.imgcut",
+    "png": "battle_soul_000.png",
+    "maanims": [
+      "battle_soul_006.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_007",
+    "mamodel": "battle_soul_007.mamodel",
+    "imgcut": "battle_soul_007.imgcut",
+    "png": "battle_soul_007.png",
+    "maanims": [
+      "battle_soul_007.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_008",
+    "mamodel": "battle_soul_008.mamodel",
+    "imgcut": "battle_soul_008.imgcut",
+    "png": "battle_soul_008.png",
+    "maanims": [
+      "battle_soul_008.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_009",
+    "mamodel": "battle_soul_009.mamodel",
+    "imgcut": "battle_soul_009.imgcut",
+    "png": "battle_soul_009.png",
+    "maanims": [
+      "battle_soul_009.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_010",
+    "mamodel": "battle_soul_010.mamodel",
+    "imgcut": "battle_soul_010.imgcut",
+    "png": "battle_soul_010.png",
+    "maanims": [
+      "battle_soul_010.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_011",
+    "mamodel": "battle_soul_011.mamodel",
+    "imgcut": "battle_soul_011.imgcut",
+    "png": "battle_soul_011.png",
+    "maanims": [
+      "battle_soul_011.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_012",
+    "mamodel": "battle_soul_012.mamodel",
+    "imgcut": "battle_soul_012.imgcut",
+    "png": "battle_soul_012.png",
+    "maanims": [
+      "battle_soul_012.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_013",
+    "mamodel": "battle_soul_013.mamodel",
+    "imgcut": "battle_soul_013.imgcut",
+    "png": "battle_soul_012.png",
+    "maanims": [
+      "battle_soul_013.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_014",
+    "mamodel": "battle_soul_014.mamodel",
+    "imgcut": "battle_soul_014.imgcut",
+    "png": "battle_soul_008.png",
+    "maanims": [
+      "battle_soul_014.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_015",
+    "mamodel": "battle_soul_015.mamodel",
+    "imgcut": "battle_soul_015.imgcut",
+    "png": "battle_soul_008.png",
+    "maanims": [
+      "battle_soul_015.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_016",
+    "mamodel": "battle_soul_016.mamodel",
+    "imgcut": "battle_soul_016.imgcut",
+    "png": "battle_soul_016.png",
+    "maanims": [
+      "battle_soul_016.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_017",
+    "mamodel": "battle_soul_017.mamodel",
+    "imgcut": "battle_soul_017.imgcut",
+    "png": "battle_soul_017.png",
+    "maanims": [
+      "battle_soul_017.maanim"
+    ]
+  },
+  {
+    "stem": "battle_soul_018",
+    "mamodel": "battle_soul_018.mamodel",
+    "imgcut": "battle_soul_018.imgcut",
+    "png": "battle_soul_018.png",
+    "maanims": [
+      "battle_soul_018.maanim"
+    ]
+  },
+  {
+    "stem": "bg06_00",
+    "mamodel": "bg06_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "bg06_00.maanim"
+    ]
+  },
+  {
+    "stem": "bg06_01",
+    "mamodel": "bg06_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "bg06_01.maanim"
+    ]
+  },
+  {
+    "stem": "bg06_02",
+    "mamodel": "bg06_02.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "bg06_02.maanim"
+    ]
+  },
+  {
+    "stem": "bg06_03",
+    "mamodel": "bg06_03.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "bg06_03.maanim"
+    ]
+  },
+  {
+    "stem": "bg06_04",
+    "mamodel": "bg06_04.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "bg06_04.maanim"
+    ]
+  },
+  {
+    "stem": "bg07_00",
+    "mamodel": "bg07_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "bg07_00.maanim"
+    ]
+  },
+  {
+    "stem": "bgEffect_000_00",
+    "mamodel": "bgEffect_000_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_000_01",
+    "mamodel": "bgEffect_000_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_000_02",
+    "mamodel": "bgEffect_000_02.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_000_03",
+    "mamodel": "bgEffect_000_03.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_000_04",
+    "mamodel": "bgEffect_000_04.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_000_05",
+    "mamodel": "bgEffect_000_05.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_001_00",
+    "mamodel": "bgEffect_001_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_001_01",
+    "mamodel": "bgEffect_001_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_001_02",
+    "mamodel": "bgEffect_001_02.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_002_00",
+    "mamodel": "bgEffect_002_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_002_01",
+    "mamodel": "bgEffect_002_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_003_00",
+    "mamodel": "bgEffect_003_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_003_01",
+    "mamodel": "bgEffect_003_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "bgEffect_003_01.maanim"
+    ]
+  },
+  {
+    "stem": "bgEffect_003_02",
+    "mamodel": "bgEffect_003_02.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "bgEffect_003_02.maanim"
+    ]
+  },
+  {
+    "stem": "bgEffect_003_03",
+    "mamodel": "bgEffect_003_03.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_003_04",
+    "mamodel": "bgEffect_003_04.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_004_00",
+    "mamodel": "bgEffect_004_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_004_01",
+    "mamodel": "bgEffect_004_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_004_02",
+    "mamodel": "bgEffect_004_02.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_005_00",
+    "mamodel": "bgEffect_005_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_006_00",
+    "mamodel": "bgEffect_006_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_007",
+    "mamodel": "bgEffect_007.mamodel",
+    "imgcut": "bgEffect_007.imgcut",
+    "png": "bgEffect_007.png",
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_008_00",
+    "mamodel": "bgEffect_008_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_009_00",
+    "mamodel": "bgEffect_009_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_010_00",
+    "mamodel": "bgEffect_010_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_011_00",
+    "mamodel": "bgEffect_011_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_012_00",
+    "mamodel": "bgEffect_012_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_013_00",
+    "mamodel": "bgEffect_013_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_014_00",
+    "mamodel": "bgEffect_014_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_015_00",
+    "mamodel": "bgEffect_015_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_016",
+    "mamodel": "bgEffect_016.mamodel",
+    "imgcut": "bgEffect_016.imgcut",
+    "png": "bgEffect_016.png",
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_017_00",
+    "mamodel": "bgEffect_017_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_018_00",
+    "mamodel": "bgEffect_018_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_019_00",
+    "mamodel": "bgEffect_019_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_020_00",
+    "mamodel": "bgEffect_020_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_021_00",
+    "mamodel": "bgEffect_021_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_022_00",
+    "mamodel": "bgEffect_022_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_023_00",
+    "mamodel": "bgEffect_023_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_024_00",
+    "mamodel": "bgEffect_024_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_025_00",
+    "mamodel": "bgEffect_025_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_026_00",
+    "mamodel": "bgEffect_026_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_027",
+    "mamodel": "bgEffect_027.mamodel",
+    "imgcut": "bgEffect_027.imgcut",
+    "png": "bgEffect_027.png",
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_028",
+    "mamodel": "bgEffect_028.mamodel",
+    "imgcut": "bgEffect_028.imgcut",
+    "png": "bgEffect_028.png",
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_029",
+    "mamodel": "bgEffect_029.mamodel",
+    "imgcut": "bgEffect_029.imgcut",
+    "png": "bgEffect_029.png",
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_030_00",
+    "mamodel": "bgEffect_030_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_031_00",
+    "mamodel": "bgEffect_031_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_032_00",
+    "mamodel": "bgEffect_032_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_033_00",
+    "mamodel": "bgEffect_033_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_033_01",
+    "mamodel": "bgEffect_033_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_034",
+    "mamodel": "bgEffect_034.mamodel",
+    "imgcut": "bgEffect_034.imgcut",
+    "png": "bgEffect_028.png",
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_035_00",
+    "mamodel": "bgEffect_035_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_036",
+    "mamodel": "bgEffect_036.mamodel",
+    "imgcut": "bgEffect_036.imgcut",
+    "png": "bgEffect_036.png",
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_037_00",
+    "mamodel": "bgEffect_037_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_038_00",
+    "mamodel": "bgEffect_038_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_039",
+    "mamodel": "bgEffect_039.mamodel",
+    "imgcut": "bgEffect_039.imgcut",
+    "png": "bgEffect_039.png",
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_040_00",
+    "mamodel": "bgEffect_040_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "bgEffect_042_00",
+    "mamodel": "bgEffect_042_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "boss_welcome",
+    "mamodel": "boss_welcome.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "boss_welcome.maanim"
+    ]
+  },
+  {
+    "stem": "castleCustom_mainChara_001",
+    "mamodel": "castleCustom_mainChara_001.mamodel",
+    "imgcut": "castleCustom_mainChara_001.imgcut",
+    "png": "castleCustom_mainChara_001.png",
+    "maanims": []
+  },
+  {
+    "stem": "castleCustom_researcher_001",
+    "mamodel": "castleCustom_researcher_001.mamodel",
+    "imgcut": "castleCustom_researcher_001.imgcut",
+    "png": "castleCustom_researcher_001.png",
+    "maanims": []
+  },
+  {
+    "stem": "critical",
+    "mamodel": "critical.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "critical.maanim"
+    ]
+  },
+  {
+    "stem": "demonbattle_000",
+    "mamodel": "demonbattle_000.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "demonbattle_000.maanim"
+    ]
+  },
+  {
+    "stem": "demonmap_anim001",
+    "mamodel": "demonmap_anim001.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "demonmap_anim001.maanim"
+    ]
+  },
+  {
+    "stem": "download_char_000",
+    "mamodel": "download_char_000.mamodel",
+    "imgcut": "download_char_000.imgcut",
+    "png": "img031_char_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "evolveAnimation_FourthForm",
+    "mamodel": "evolveAnimation_FourthForm.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "evolveAnimation_FourthForm.maanim"
+    ]
+  },
+  {
+    "stem": "evolveAnimation_ThirdForm",
+    "mamodel": "evolveAnimation_ThirdForm.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "evolveAnimation_ThirdForm.maanim"
+    ]
+  },
+  {
+    "stem": "gamatoto_002",
+    "mamodel": "gamatoto_002.mamodel",
+    "imgcut": "gamatoto_002.imgcut",
+    "png": "gamatoto_002.png",
+    "maanims": []
+  },
+  {
+    "stem": "gamatoto_LvUp_000",
+    "mamodel": "gamatoto_LvUp_000.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gamatoto_LvUp_000.maanim"
+    ]
+  },
+  {
+    "stem": "gamatotoMembers_002",
+    "mamodel": "gamatotoMembers_002.mamodel",
+    "imgcut": "gamatotoMembers_002.imgcut",
+    "png": "gamatotoMembers_002.png",
+    "maanims": []
+  },
+  {
+    "stem": "gamatotoMembers_C_008",
+    "mamodel": "gamatotoMembers_C_008.mamodel",
+    "imgcut": "gamatotoMembers_C_008.imgcut",
+    "png": "gamatotoMembers_C_008.png",
+    "maanims": []
+  },
+  {
+    "stem": "gamatotoMembers_C_058",
+    "mamodel": "gamatotoMembers_C_058.mamodel",
+    "imgcut": "gamatotoMembers_C_058.imgcut",
+    "png": "gamatotoMembers_C_058.png",
+    "maanims": []
+  },
+  {
+    "stem": "gamatotoMembers_C_098",
+    "mamodel": "gamatotoMembers_C_098.mamodel",
+    "imgcut": "gamatotoMembers_C_098.imgcut",
+    "png": "gamatotoMembers_C_098.png",
+    "maanims": []
+  },
+  {
+    "stem": "gamatotoMembers_C_126",
+    "mamodel": "gamatotoMembers_C_126.mamodel",
+    "imgcut": "gamatotoMembers_C_126.imgcut",
+    "png": "gamatotoMembers_C_126.png",
+    "maanims": []
+  },
+  {
+    "stem": "gamatotoMembers_jinja_000",
+    "mamodel": "gamatotoMembers_jinja_000.mamodel",
+    "imgcut": "gamatotoMembers_jinja_000.imgcut",
+    "png": "gamatotoMembers_jinja_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "gatya_000_get_rarity0",
+    "mamodel": "gatya_000_get_rarity0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_get_rarity0.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_get_rarity1",
+    "mamodel": "gatya_000_get_rarity1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_get_rarity1.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_get_rarity2",
+    "mamodel": "gatya_000_get_rarity2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_get_rarity2.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_get_rarity3",
+    "mamodel": "gatya_000_get_rarity3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_get_rarity3.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_get_rarity4",
+    "mamodel": "gatya_000_get_rarity4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_get_rarity4.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_spin_01ren",
+    "mamodel": "gatya_000_spin_01ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_spin_01ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_spin_03ren",
+    "mamodel": "gatya_000_spin_03ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_spin_03ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_spin_05ren",
+    "mamodel": "gatya_000_spin_05ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_spin_05ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_spin_07ren",
+    "mamodel": "gatya_000_spin_07ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_spin_07ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_spin_10ren",
+    "mamodel": "gatya_000_spin_10ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_000_spin_10ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_000_wait",
+    "mamodel": "gatya_000_wait.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "gatya_001_get_rarity0",
+    "mamodel": "gatya_001_get_rarity0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_001_get_rarity0.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_001_get_rarity1",
+    "mamodel": "gatya_001_get_rarity1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_001_get_rarity1.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_001_get_rarity2",
+    "mamodel": "gatya_001_get_rarity2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_001_get_rarity2.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_001_get_rarity3",
+    "mamodel": "gatya_001_get_rarity3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_001_get_rarity3.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_001_get_rarity4",
+    "mamodel": "gatya_001_get_rarity4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_001_get_rarity4.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_001_spin_01ren",
+    "mamodel": "gatya_001_spin_01ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_001_spin_01ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_001_spin_10ren",
+    "mamodel": "gatya_001_spin_10ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_001_spin_10ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_001_wait",
+    "mamodel": "gatya_001_wait.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "gatya_002_get_rarity0",
+    "mamodel": "gatya_002_get_rarity0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_002_get_rarity0.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_002_get_rarity1",
+    "mamodel": "gatya_002_get_rarity1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_002_get_rarity1.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_002_get_rarity2",
+    "mamodel": "gatya_002_get_rarity2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_002_get_rarity2.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_002_get_rarity3",
+    "mamodel": "gatya_002_get_rarity3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_002_get_rarity3.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_002_get_rarity4",
+    "mamodel": "gatya_002_get_rarity4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_002_get_rarity4.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_002_spin_01ren",
+    "mamodel": "gatya_002_spin_01ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_002_spin_01ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_002_spin_10ren",
+    "mamodel": "gatya_002_spin_10ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_002_spin_10ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_002_wait",
+    "mamodel": "gatya_002_wait.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "gatya_003_get_rarity0",
+    "mamodel": "gatya_003_get_rarity0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_003_get_rarity0.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_003_get_rarity1",
+    "mamodel": "gatya_003_get_rarity1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_003_get_rarity1.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_003_get_rarity2",
+    "mamodel": "gatya_003_get_rarity2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_003_get_rarity2.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_003_get_rarity3",
+    "mamodel": "gatya_003_get_rarity3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_003_get_rarity3.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_003_get_rarity4",
+    "mamodel": "gatya_003_get_rarity4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_003_get_rarity4.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_003_spin_01ren",
+    "mamodel": "gatya_003_spin_01ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_003_spin_01ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_003_spin_10ren",
+    "mamodel": "gatya_003_spin_10ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_003_spin_10ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_003_wait",
+    "mamodel": "gatya_003_wait.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "gatya_004_get_rarity0",
+    "mamodel": "gatya_004_get_rarity0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_004_get_rarity0.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_004_get_rarity1",
+    "mamodel": "gatya_004_get_rarity1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_004_get_rarity1.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_004_get_rarity2",
+    "mamodel": "gatya_004_get_rarity2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_004_get_rarity2.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_004_get_rarity3",
+    "mamodel": "gatya_004_get_rarity3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_004_get_rarity3.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_004_get_rarity4",
+    "mamodel": "gatya_004_get_rarity4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_004_get_rarity4.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_004_spin_01ren",
+    "mamodel": "gatya_004_spin_01ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_004_spin_01ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_004_spin_10ren",
+    "mamodel": "gatya_004_spin_10ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_004_spin_10ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_004_wait",
+    "mamodel": "gatya_004_wait.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "gatya_005_get_rarity0",
+    "mamodel": "gatya_005_get_rarity0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_005_get_rarity0.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_005_get_rarity1",
+    "mamodel": "gatya_005_get_rarity1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_005_get_rarity1.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_005_get_rarity2",
+    "mamodel": "gatya_005_get_rarity2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_005_get_rarity2.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_005_get_rarity3",
+    "mamodel": "gatya_005_get_rarity3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_005_get_rarity3.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_005_get_rarity4",
+    "mamodel": "gatya_005_get_rarity4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_005_get_rarity4.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_005_spin_01ren",
+    "mamodel": "gatya_005_spin_01ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_005_spin_01ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_005_spin_10ren",
+    "mamodel": "gatya_005_spin_10ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_005_spin_10ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_005_wait",
+    "mamodel": "gatya_005_wait.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "gatya_006_get_rarity0",
+    "mamodel": "gatya_006_get_rarity0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_006_get_rarity0.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_006_get_rarity1",
+    "mamodel": "gatya_006_get_rarity1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_006_get_rarity1.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_006_get_rarity2",
+    "mamodel": "gatya_006_get_rarity2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_006_get_rarity2.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_006_get_rarity3",
+    "mamodel": "gatya_006_get_rarity3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_006_get_rarity3.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_006_get_rarity4",
+    "mamodel": "gatya_006_get_rarity4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_006_get_rarity4.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_006_spin_01ren",
+    "mamodel": "gatya_006_spin_01ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_006_spin_01ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_006_spin_10ren",
+    "mamodel": "gatya_006_spin_10ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_006_spin_10ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_006_wait",
+    "mamodel": "gatya_006_wait.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "gatya_007_get_rarity0",
+    "mamodel": "gatya_007_get_rarity0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_007_get_rarity0.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_007_get_rarity1",
+    "mamodel": "gatya_007_get_rarity1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_007_get_rarity1.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_007_get_rarity2",
+    "mamodel": "gatya_007_get_rarity2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_007_get_rarity2.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_007_get_rarity3",
+    "mamodel": "gatya_007_get_rarity3.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_007_get_rarity3.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_007_get_rarity4",
+    "mamodel": "gatya_007_get_rarity4.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_007_get_rarity4.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_007_spin_01ren",
+    "mamodel": "gatya_007_spin_01ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_007_spin_01ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_007_spin_10ren",
+    "mamodel": "gatya_007_spin_10ren.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_007_spin_10ren.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_007_wait",
+    "mamodel": "gatya_007_wait.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "gatya_007_wait.maanim"
+    ]
+  },
+  {
+    "stem": "gatya_ChanceEffect_000",
+    "mamodel": "gatya_ChanceEffect_000.mamodel",
+    "imgcut": "gatya_ChanceEffect_000.imgcut",
+    "png": "gatya_ChanceEffect_000.png",
+    "maanims": [
+      "gatya_ChanceEffect_000.maanim"
+    ]
+  },
+  {
+    "stem": "gatyaitem_000_f",
+    "mamodel": "gatyaitem_000_f.mamodel",
+    "imgcut": "gatyaitem_000_f.imgcut",
+    "png": null,
+    "maanims": [
+      "gatyaitem_000_f.maanim"
+    ]
+  },
+  {
+    "stem": "huki001",
+    "mamodel": "huki001.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "img007_000",
+    "mamodel": "img007_000.mamodel",
+    "imgcut": "img007_000.imgcut",
+    "png": "img007_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_A_012",
+    "mamodel": "img007_A_012.mamodel",
+    "imgcut": "img007_A_012.imgcut",
+    "png": "img007_A_012.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_A_019",
+    "mamodel": "img007_A_019.mamodel",
+    "imgcut": "img007_A_019.imgcut",
+    "png": "img007_C_011.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_A_041",
+    "mamodel": "img007_A_041.mamodel",
+    "imgcut": "img007_A_041.imgcut",
+    "png": "img007_A_041.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_A_048",
+    "mamodel": "img007_A_048.mamodel",
+    "imgcut": "img007_A_048.imgcut",
+    "png": "img007_A_048.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_A_052",
+    "mamodel": "img007_A_052.mamodel",
+    "imgcut": "img007_A_052.imgcut",
+    "png": "img007_A_052.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_001",
+    "mamodel": "img007_C_001.mamodel",
+    "imgcut": "img007_C_001.imgcut",
+    "png": "img007_C_001.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_011",
+    "mamodel": "img007_C_011.mamodel",
+    "imgcut": "img007_C_011.imgcut",
+    "png": "img007_C_011.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_029",
+    "mamodel": "img007_C_029.mamodel",
+    "imgcut": "img007_C_029.imgcut",
+    "png": "img007_C_029.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_031",
+    "mamodel": "img007_C_031.mamodel",
+    "imgcut": "img007_C_031.imgcut",
+    "png": "img007_C_031.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_049",
+    "mamodel": "img007_C_049.mamodel",
+    "imgcut": "img007_C_049.imgcut",
+    "png": "img007_C_049.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_052",
+    "mamodel": "img007_C_052.mamodel",
+    "imgcut": "img007_C_052.imgcut",
+    "png": "img007_C_052.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_058",
+    "mamodel": "img007_C_058.mamodel",
+    "imgcut": "img007_C_058.imgcut",
+    "png": "img007_C_058.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_065",
+    "mamodel": "img007_C_065.mamodel",
+    "imgcut": "img007_C_065.imgcut",
+    "png": "img007_C_065.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_069",
+    "mamodel": "img007_C_069.mamodel",
+    "imgcut": "img007_C_069.imgcut",
+    "png": "img007_C_069.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_102",
+    "mamodel": "img007_C_102.mamodel",
+    "imgcut": "img007_C_102.imgcut",
+    "png": "img007_C_102.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_107",
+    "mamodel": "img007_C_107.mamodel",
+    "imgcut": "img007_C_107.imgcut",
+    "png": "img007_C_107.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_126",
+    "mamodel": "img007_C_126.mamodel",
+    "imgcut": "img007_C_126.imgcut",
+    "png": "img007_C_126.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_164",
+    "mamodel": "img007_C_164.mamodel",
+    "imgcut": "img007_C_164.imgcut",
+    "png": "img007_C_011.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_186",
+    "mamodel": "img007_C_186.mamodel",
+    "imgcut": "img007_C_186.imgcut",
+    "png": "img007_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_199",
+    "mamodel": "img007_C_199.mamodel",
+    "imgcut": "img007_C_199.imgcut",
+    "png": "img007_A_012.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_208",
+    "mamodel": "img007_C_208.mamodel",
+    "imgcut": "img007_C_208.imgcut",
+    "png": "img007_C_065.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_C_214",
+    "mamodel": "img007_C_214.mamodel",
+    "imgcut": "img007_C_214.imgcut",
+    "png": "img007_C_214.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_127",
+    "mamodel": "img007_S_127.mamodel",
+    "imgcut": "img007_S_127.imgcut",
+    "png": "img007_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_129",
+    "mamodel": "img007_S_129.mamodel",
+    "imgcut": "img007_S_129.imgcut",
+    "png": "img007_S_129.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_156",
+    "mamodel": "img007_S_156.mamodel",
+    "imgcut": "img007_S_156.imgcut",
+    "png": "img007_C_049.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_159",
+    "mamodel": "img007_S_159.mamodel",
+    "imgcut": "img007_S_159.imgcut",
+    "png": "img007_S_159.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_183",
+    "mamodel": "img007_S_183.mamodel",
+    "imgcut": "img007_S_183.imgcut",
+    "png": "img007_S_183.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_216",
+    "mamodel": "img007_S_216.mamodel",
+    "imgcut": "img007_S_216.imgcut",
+    "png": "img007_S_216.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_244",
+    "mamodel": "img007_S_244.mamodel",
+    "imgcut": "img007_S_244.imgcut",
+    "png": "img007_S_216.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_260",
+    "mamodel": "img007_S_260.mamodel",
+    "imgcut": "img007_S_260.imgcut",
+    "png": "img007_S_260.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_282",
+    "mamodel": "img007_S_282.mamodel",
+    "imgcut": "img007_S_282.imgcut",
+    "png": "img007_S_244.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_284",
+    "mamodel": "img007_S_284.mamodel",
+    "imgcut": "img007_S_284.imgcut",
+    "png": "img007_S_216.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_285",
+    "mamodel": "img007_S_285.mamodel",
+    "imgcut": "img007_S_285.imgcut",
+    "png": "img007_S_285.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_320",
+    "mamodel": "img007_S_320.mamodel",
+    "imgcut": "img007_S_320.imgcut",
+    "png": "img007_C_186.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_324",
+    "mamodel": "img007_S_324.mamodel",
+    "imgcut": "img007_S_324.imgcut",
+    "png": "img007_S_324.png",
+    "maanims": []
+  },
+  {
+    "stem": "img007_S_341",
+    "mamodel": "img007_S_341.mamodel",
+    "imgcut": "img007_S_341.imgcut",
+    "png": "img007_S_341.png",
+    "maanims": []
+  },
+  {
+    "stem": "img011_00_chapter_button",
+    "mamodel": "img011_00_chapter_button.mamodel",
+    "imgcut": "img011_00_chapter_button.imgcut",
+    "png": "img011_00_chapter_button.png",
+    "maanims": [
+      "img011_00_chapter_button.maanim"
+    ]
+  },
+  {
+    "stem": "img011_logo_000",
+    "mamodel": "img011_logo_000.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "img011_logo_000.maanim"
+    ]
+  },
+  {
+    "stem": "img031_char_000",
+    "mamodel": "img031_char_000.mamodel",
+    "imgcut": "img031_char_000.imgcut",
+    "png": "img031_char_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "img031_char_C_107",
+    "mamodel": "img031_char_C_107.mamodel",
+    "imgcut": "img031_char_C_107.imgcut",
+    "png": "img031_char_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "img031_char_S_218",
+    "mamodel": "img031_char_S_218.mamodel",
+    "imgcut": "img031_char_S_218.imgcut",
+    "png": "img031_char_S_218.png",
+    "maanims": []
+  },
+  {
+    "stem": "img031_char_S_282",
+    "mamodel": "img031_char_S_282.mamodel",
+    "imgcut": "img031_char_S_282.imgcut",
+    "png": "img031_char_S_282.png",
+    "maanims": []
+  },
+  {
+    "stem": "img031_char_S_324",
+    "mamodel": "img031_char_S_324.mamodel",
+    "imgcut": "img031_char_S_324.imgcut",
+    "png": "img031_char_S_324.png",
+    "maanims": []
+  },
+  {
+    "stem": "img031_char_S_341",
+    "mamodel": "img031_char_S_341.mamodel",
+    "imgcut": "img031_char_S_341.imgcut",
+    "png": "img031_char_S_341.png",
+    "maanims": []
+  },
+  {
+    "stem": "img045",
+    "mamodel": "img045.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "img060_0",
+    "mamodel": "img060_0.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "img060_0.maanim"
+    ]
+  },
+  {
+    "stem": "img060_1",
+    "mamodel": "img060_1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "img060_1.maanim"
+    ]
+  },
+  {
+    "stem": "img060_2",
+    "mamodel": "img060_2.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "img060_2.maanim"
+    ]
+  },
+  {
+    "stem": "img060_gamatoto_camp_001",
+    "mamodel": "img060_gamatoto_camp_001.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "img060_gamatoto_camp_001.maanim"
+    ]
+  },
+  {
+    "stem": "img060_gamatoto_fire_001",
+    "mamodel": "img060_gamatoto_fire_001.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "img060_gamatoto_fire_001.maanim"
+    ]
+  },
+  {
+    "stem": "img060_success01_effect01",
+    "mamodel": "img060_success01_effect01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "img060_success01_effect01.maanim"
+    ]
+  },
+  {
+    "stem": "jinja_001",
+    "mamodel": "jinja_001.mamodel",
+    "imgcut": "jinja_001.imgcut",
+    "png": "jinja_001.png",
+    "maanims": []
+  },
+  {
+    "stem": "jinja_002",
+    "mamodel": "jinja_002.mamodel",
+    "imgcut": "jinja_002.imgcut",
+    "png": "jinja_002.png",
+    "maanims": []
+  },
+  {
+    "stem": "jinja_003",
+    "mamodel": "jinja_003.mamodel",
+    "imgcut": "jinja_003.imgcut",
+    "png": "jinja_003.png",
+    "maanims": []
+  },
+  {
+    "stem": "jinja_004",
+    "mamodel": "jinja_004.mamodel",
+    "imgcut": "jinja_004.imgcut",
+    "png": "jinja_004.png",
+    "maanims": []
+  },
+  {
+    "stem": "jinja_005",
+    "mamodel": "jinja_005.mamodel",
+    "imgcut": "jinja_005.imgcut",
+    "png": "jinja_005.png",
+    "maanims": []
+  },
+  {
+    "stem": "jinja_006",
+    "mamodel": "jinja_006.mamodel",
+    "imgcut": "jinja_006.imgcut",
+    "png": "jinja_006.png",
+    "maanims": []
+  },
+  {
+    "stem": "jinja_007",
+    "mamodel": "jinja_007.mamodel",
+    "imgcut": "jinja_007.imgcut",
+    "png": "jinja_007.png",
+    "maanims": []
+  },
+  {
+    "stem": "legendmap_anim000",
+    "mamodel": "legendmap_anim000.mamodel",
+    "imgcut": "legendmap_anim000.imgcut",
+    "png": "legendmap_anim000.png",
+    "maanims": [
+      "legendmap_anim000.maanim"
+    ]
+  },
+  {
+    "stem": "MapData_022",
+    "mamodel": "MapData_022.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "MapData_027_00",
+    "mamodel": "MapData_027_00.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "MapData_027_01",
+    "mamodel": "MapData_027_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "MapData_space",
+    "mamodel": "MapData_space.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "matatabi01",
+    "mamodel": "matatabi01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "matatabi01.maanim"
+    ]
+  },
+  {
+    "stem": "medal_get000",
+    "mamodel": "medal_get000.mamodel",
+    "imgcut": "medal_get000.imgcut",
+    "png": "medal_get000.png",
+    "maanims": []
+  },
+  {
+    "stem": "nyankoCastle_001_00_00",
+    "mamodel": "nyankoCastle_001_00_00.mamodel",
+    "imgcut": "nyankoCastle_001_00_00.imgcut",
+    "png": "nyankoCastle_001_00_00.png",
+    "maanims": [
+      "nyankoCastle_001_00_00.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_02_00",
+    "mamodel": "nyankoCastle_001_02_00.mamodel",
+    "imgcut": "nyankoCastle_001_02_00.imgcut",
+    "png": "nyankoCastle_001_02_00.png",
+    "maanims": [
+      "nyankoCastle_001_02_00.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_03_00",
+    "mamodel": "nyankoCastle_001_03_00.mamodel",
+    "imgcut": "nyankoCastle_001_03_00.imgcut",
+    "png": "nyankoCastle_001_03_00.png",
+    "maanims": [
+      "nyankoCastle_001_03_00.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_03_01",
+    "mamodel": "nyankoCastle_001_03_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "nyankoCastle_001_03_01.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_04_00",
+    "mamodel": "nyankoCastle_001_04_00.mamodel",
+    "imgcut": "nyankoCastle_001_04_00.imgcut",
+    "png": "nyankoCastle_001_04_00.png",
+    "maanims": [
+      "nyankoCastle_001_04_00.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_04_01",
+    "mamodel": "nyankoCastle_001_04_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "nyankoCastle_001_04_01.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_05_00",
+    "mamodel": "nyankoCastle_001_05_00.mamodel",
+    "imgcut": "nyankoCastle_001_05_00.imgcut",
+    "png": "nyankoCastle_001_05_00.png",
+    "maanims": [
+      "nyankoCastle_001_05_00.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_05_01",
+    "mamodel": "nyankoCastle_001_05_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "nyankoCastle_001_05_01.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_06_00",
+    "mamodel": "nyankoCastle_001_06_00.mamodel",
+    "imgcut": "nyankoCastle_001_06_00.imgcut",
+    "png": "nyankoCastle_001_06_00.png",
+    "maanims": [
+      "nyankoCastle_001_06_00.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_06_01",
+    "mamodel": "nyankoCastle_001_06_01.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "nyankoCastle_001_06_01.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_06_02",
+    "mamodel": "nyankoCastle_001_06_02.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "nyankoCastle_001_06_02.maanim"
+    ]
+  },
+  {
+    "stem": "nyankoCastle_001_07_00",
+    "mamodel": "nyankoCastle_001_07_00.mamodel",
+    "imgcut": "nyankoCastle_001_07_00.imgcut",
+    "png": "nyankoCastle_001_07_00.png",
+    "maanims": [
+      "nyankoCastle_001_07_00.maanim"
+    ]
+  },
+  {
+    "stem": "opening",
+    "mamodel": "opening.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "opening.maanim"
+    ]
+  },
+  {
+    "stem": "openingSP1",
+    "mamodel": "openingSP1.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "openingSP1.maanim"
+    ]
+  },
+  {
+    "stem": "rain",
+    "mamodel": "rain.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "rain.maanim"
+    ]
+  },
+  {
+    "stem": "reward000",
+    "mamodel": "reward000.mamodel",
+    "imgcut": "reward000.imgcut",
+    "png": "reward000.png",
+    "maanims": [
+      "reward000.maanim"
+    ]
+  },
+  {
+    "stem": "scratch_000",
+    "mamodel": "scratch_000.mamodel",
+    "imgcut": "scratch_000.imgcut",
+    "png": "scratch_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "scratch_001",
+    "mamodel": "scratch_001.mamodel",
+    "imgcut": "scratch_001.imgcut",
+    "png": "scratch_001.png",
+    "maanims": []
+  },
+  {
+    "stem": "scratch_002",
+    "mamodel": "scratch_002.mamodel",
+    "imgcut": "scratch_002.imgcut",
+    "png": "scratch_002.png",
+    "maanims": []
+  },
+  {
+    "stem": "scratch_003",
+    "mamodel": "scratch_003.mamodel",
+    "imgcut": "scratch_003.imgcut",
+    "png": "scratch_003.png",
+    "maanims": []
+  },
+  {
+    "stem": "scratch_after_000",
+    "mamodel": "scratch_after_000.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "scratch_after_001",
+    "mamodel": "scratch_after_001.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "scratch_after_002",
+    "mamodel": "scratch_after_002.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "scratch_after_003",
+    "mamodel": "scratch_after_003.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "set_enemy001_zombie",
+    "mamodel": "set_enemy001_zombie.mamodel",
+    "imgcut": "set_enemy001_zombie.imgcut",
+    "png": "set_enemy001_zombie.png",
+    "maanims": []
+  },
+  {
+    "stem": "skill_attack_invalid",
+    "mamodel": "skill_attack_invalid.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_attack_invalid.maanim"
+    ]
+  },
+  {
+    "stem": "skill_barrier",
+    "mamodel": "skill_barrier.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "skill_barrier_e",
+    "mamodel": "skill_barrier_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_barrier_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_curse",
+    "mamodel": "skill_curse.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_curse.maanim"
+    ]
+  },
+  {
+    "stem": "skill_curse_e",
+    "mamodel": "skill_curse_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_curse_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_demonshield",
+    "mamodel": "skill_demonshield.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_demonshield00.maanim",
+      "skill_demonshield01.maanim"
+    ]
+  },
+  {
+    "stem": "skill_demonsummon",
+    "mamodel": "skill_demonsummon.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_demonsummon.maanim"
+    ]
+  },
+  {
+    "stem": "skill_demonsummon_e",
+    "mamodel": "skill_demonsummon_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_demonsummon_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_down",
+    "mamodel": "skill_down.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_down.maanim"
+    ]
+  },
+  {
+    "stem": "skill_down_e",
+    "mamodel": "skill_down_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_down_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_effect_invalid",
+    "mamodel": "skill_effect_invalid.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_effect_invalid.maanim"
+    ]
+  },
+  {
+    "stem": "skill_effectdef",
+    "mamodel": "skill_effectdef.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_effectdef.maanim"
+    ]
+  },
+  {
+    "stem": "skill_farattack",
+    "mamodel": "skill_farattack.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_farattack.maanim"
+    ]
+  },
+  {
+    "stem": "skill_farattack_e",
+    "mamodel": "skill_farattack_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_farattack_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_guard_e",
+    "mamodel": "skill_guard_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_guard_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_metal_strong",
+    "mamodel": "skill_metal_strong.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_metal_strong.maanim"
+    ]
+  },
+  {
+    "stem": "skill_percentage_attack",
+    "mamodel": "skill_percentage_attack.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_percentage_attack.maanim"
+    ]
+  },
+  {
+    "stem": "skill_shield",
+    "mamodel": "skill_shield.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_shield.maanim"
+    ]
+  },
+  {
+    "stem": "skill_shield_e",
+    "mamodel": "skill_shield_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_shield_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_slow",
+    "mamodel": "skill_slow.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_slow.maanim"
+    ]
+  },
+  {
+    "stem": "skill_slow_e",
+    "mamodel": "skill_slow_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_slow_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_smallvolcano",
+    "mamodel": "skill_smallvolcano.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_smallvolcano00.maanim",
+      "skill_smallvolcano01.maanim",
+      "skill_smallvolcano02.maanim"
+    ]
+  },
+  {
+    "stem": "skill_smallvolcano_e",
+    "mamodel": "skill_smallvolcano_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_smallvolcano_e00.maanim",
+      "skill_smallvolcano_e01.maanim",
+      "skill_smallvolcano_e02.maanim"
+    ]
+  },
+  {
+    "stem": "skill_smallwave_attack",
+    "mamodel": "skill_smallwave_attack.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_smallwave_attack.maanim"
+    ]
+  },
+  {
+    "stem": "skill_smallwave_attack_e",
+    "mamodel": "skill_smallwave_attack_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_smallwave_attack_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_stop",
+    "mamodel": "skill_stop.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_stop.maanim"
+    ]
+  },
+  {
+    "stem": "skill_stop_e",
+    "mamodel": "skill_stop_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_stop_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_strong_attack",
+    "mamodel": "skill_strong_attack.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_strong_attack.maanim"
+    ]
+  },
+  {
+    "stem": "skill_up",
+    "mamodel": "skill_up.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_up.maanim"
+    ]
+  },
+  {
+    "stem": "skill_up_e",
+    "mamodel": "skill_up_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_up_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_volcano",
+    "mamodel": "skill_volcano.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_volcano00.maanim",
+      "skill_volcano01.maanim",
+      "skill_volcano02.maanim"
+    ]
+  },
+  {
+    "stem": "skill_volcano_e",
+    "mamodel": "skill_volcano_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "skill_warp",
+    "mamodel": "skill_warp.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "skill_warp_chara",
+    "mamodel": "skill_warp_chara.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": []
+  },
+  {
+    "stem": "skill_wave_attack",
+    "mamodel": "skill_wave_attack.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_wave_attack.maanim"
+    ]
+  },
+  {
+    "stem": "skill_wave_attack_e",
+    "mamodel": "skill_wave_attack_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_wave_attack_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_wave_invalid",
+    "mamodel": "skill_wave_invalid.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_wave_invalid.maanim"
+    ]
+  },
+  {
+    "stem": "skill_wave_invalid_e",
+    "mamodel": "skill_wave_invalid_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_wave_invalid_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_wave_stop",
+    "mamodel": "skill_wave_stop.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_wave_stop.maanim"
+    ]
+  },
+  {
+    "stem": "skill_wave_stop_e",
+    "mamodel": "skill_wave_stop_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_wave_stop_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_waveguard",
+    "mamodel": "skill_waveguard.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_waveguard.maanim"
+    ]
+  },
+  {
+    "stem": "skill_waveguard_e",
+    "mamodel": "skill_waveguard_e.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_waveguard_e.maanim"
+    ]
+  },
+  {
+    "stem": "skill_zombie_strong",
+    "mamodel": "skill_zombie_strong.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "skill_zombie_strong.maanim"
+    ]
+  },
+  {
+    "stem": "slot_000",
+    "mamodel": "slot_000.mamodel",
+    "imgcut": "slot_000.imgcut",
+    "png": "slot_000.png",
+    "maanims": []
+  },
+  {
+    "stem": "slot_000_retry",
+    "mamodel": "slot_000_retry.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "slot_000_retry.maanim"
+    ]
+  },
+  {
+    "stem": "slot_001",
+    "mamodel": "slot_001.mamodel",
+    "imgcut": "slot_001.imgcut",
+    "png": "slot_001.png",
+    "maanims": []
+  },
+  {
+    "stem": "slot_001_retry",
+    "mamodel": "slot_001_retry.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "slot_001_retry.maanim"
+    ]
+  },
+  {
+    "stem": "slot_002",
+    "mamodel": "slot_002.mamodel",
+    "imgcut": "slot_002.imgcut",
+    "png": "slot_002.png",
+    "maanims": []
+  },
+  {
+    "stem": "slot_002_retry",
+    "mamodel": "slot_002_retry.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "slot_002_retry.maanim"
+    ]
+  },
+  {
+    "stem": "slot_003",
+    "mamodel": "slot_003.mamodel",
+    "imgcut": "slot_003.imgcut",
+    "png": "slot_003.png",
+    "maanims": []
+  },
+  {
+    "stem": "slot_003_retry",
+    "mamodel": "slot_003_retry.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "slot_003_retry.maanim"
+    ]
+  },
+  {
+    "stem": "strong_attack",
+    "mamodel": "strong_attack.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "strong_attack.maanim"
+    ]
+  },
+  {
+    "stem": "worldmap_anim000",
+    "mamodel": "worldmap_anim000.mamodel",
+    "imgcut": "worldmap_anim000.imgcut",
+    "png": "worldmap_anim000.png",
+    "maanims": [
+      "worldmap_anim000.maanim"
+    ]
+  },
+  {
+    "stem": "worldmap_anim001",
+    "mamodel": "worldmap_anim001.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "worldmap_anim001.maanim"
+    ]
+  },
+  {
+    "stem": "worldmap_anim002",
+    "mamodel": "worldmap_anim002.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "worldmap_anim002.maanim"
+    ]
+  },
+  {
+    "stem": "worldmap_anim003",
+    "mamodel": "worldmap_anim003.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "worldmap_anim003.maanim"
+    ]
+  },
+  {
+    "stem": "worldmap_anim004",
+    "mamodel": "worldmap_anim004.mamodel",
+    "imgcut": null,
+    "png": null,
+    "maanims": [
+      "worldmap_anim004.maanim"
+    ]
+  }
+]
