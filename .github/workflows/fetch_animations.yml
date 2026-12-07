@@ -14,15 +14,20 @@ on:
         default: ""
         type: string
       cat_ids:
-        description: "Danh sách ID Cat cần trích xuất (vd: 0,1 hoặc all)"
-        required: true
-        default: "0,1"
+        description: "Danh sách ID Cat cần trích xuất (vd: 0,1 hoặc all, bỏ trống nếu không lấy)"
+        required: false
+        default: ""
         type: string
       enemy_ids:
-        description: "Danh sách ID Enemy cần trích xuất (vd: 0 hoặc all)"
-        required: true
-        default: "0"
+        description: "Danh sách ID Enemy cần trích xuất (vd: 0 hoặc all, bỏ trống nếu không lấy)"
+        required: false
+        default: ""
         type: string
+      extract_warp:
+        description: "Trích xuất hiệu ứng Warp (warp_in / warp_out)"
+        required: false
+        default: true
+        type: boolean
 
 jobs:
   extract-animations:
@@ -52,6 +57,7 @@ jobs:
           GAME_VERSION: ${{ inputs.game_version }}
           CAT_IDS: ${{ inputs.cat_ids }}
           ENEMY_IDS: ${{ inputs.enemy_ids }}
+          EXTRACT_WARP: ${{ inputs.extract_warp }}
         run: |
           python3 - << 'EOF'
           import importlib
@@ -141,8 +147,9 @@ jobs:
           print("Loading GamePacks...", flush=True)
           game_packs = GamePacks.from_apk(apk)
 
-          cat_filter = os.environ.get("CAT_IDS", "0,1").strip().lower()
-          enemy_filter = os.environ.get("ENEMY_IDS", "0").strip().lower()
+          cat_filter = os.environ.get("CAT_IDS", "").strip().lower()
+          enemy_filter = os.environ.get("ENEMY_IDS", "").strip().lower()
+          want_warp = os.environ.get("EXTRACT_WARP", "true").strip().lower() in ("1", "true", "yes")
 
           cat_id_set = None if cat_filter == "all" else {
               int(x.strip()) for x in cat_filter.split(",") if x.strip().isdigit()
@@ -153,6 +160,7 @@ jobs:
 
           cat_re = re.compile(r"^(\d{3})_([fcsu])(\d{2})?\.(png|imgcut|mamodel|maanim)$")
           enemy_re = re.compile(r"^(\d{3})_e(\d{2})?\.(png|imgcut|mamodel|maanim)$")
+          warp_re = re.compile(r"^(warp_(?:in|out))(\d{2})?\.(png|imgcut|mamodel|maanim)$")
 
           def match_target(fname):
               mc = cat_re.match(fname)
@@ -165,6 +173,10 @@ jobs:
                   eid = int(me.group(1))
                   if enemy_id_set is None or eid in enemy_id_set:
                       return f"enemies/{me.group(1)}_e/{fname}"
+              if want_warp:
+                  mw = warp_re.match(fname)
+                  if mw:
+                      return f"effects/{mw.group(1)}/{fname}"
               return None
 
           os.makedirs("out_anim", exist_ok=True)
@@ -188,6 +200,16 @@ jobs:
                   candidates.extend([f"{prefix}.png", f"{prefix}.imgcut", f"{prefix}.mamodel"])
                   for i in range(6):
                       candidates.append(f"{prefix}{i:02d}.maanim")
+              if want_warp:
+                  for wname in ("warp_in", "warp_out"):
+                      candidates.extend([
+                          f"{wname}.png",
+                          f"{wname}.imgcut",
+                          f"{wname}.mamodel",
+                          f"{wname}.maanim",
+                          f"{wname}00.maanim",
+                          f"{wname}01.maanim",
+                      ])
 
               for fname in candidates:
                   folder = match_target(fname)
