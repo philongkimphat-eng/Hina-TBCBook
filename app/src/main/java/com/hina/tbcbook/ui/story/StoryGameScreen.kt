@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Paint
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,6 +32,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -41,6 +44,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -56,6 +60,7 @@ import com.hina.tbcbook.ui.common.TbcComicActionButton
 import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
@@ -64,7 +69,8 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private const val WORLD_WIDTH_UNITS = 2600f
-private const val WORLD_MIN_X = 120f
+private const val WORLD_SPAWN_LEFT_X = 24f
+private const val WORLD_MIN_X = 90f
 private const val WORLD_MAX_X = WORLD_WIDTH_UNITS - 120f
 private const val TBC_VIEW_HEIGHT_UNITS = 540f
 
@@ -97,10 +103,13 @@ fun StoryGameScreen(
     }
     var currentHp by remember(bahamutStats.maxHp) { mutableIntStateOf(bahamutStats.maxHp) }
 
-    // 2. Chỉ số Level 1 & Form 1 của 5 Normal Cat đầu tiên (ID 0..4)
+    // 2. Chỉ số Level 1 & Form 1 của 5 Normal Cat đầu tiên (ID 0..4) + thời gian cooldown riêng
     val normalCatSlots = remember(catGroups) {
         StoryUnitStatsResolver.resolveFirstFiveNormalCats(context, catGroups)
     }
+
+    // Thời gian cooldown còn lại (giây) của từng slot mèo (catId -> giây còn lại)
+    val cooldownRemainingMap = remember { mutableStateMapOf<Int, Float>() }
 
     // Nạp nền cơ bản giống CatSolosScreen
     var basicBgBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -139,7 +148,7 @@ fun StoryGameScreen(
         normalCatBundles.putAll(loaded)
     }
 
-    // Nạp Icon của Bahamut Form 2 và 5 Normal Cat Form 1
+    // Nạp Icon nguyên bản của Bahamut Form 2 và 5 Normal Cat Form 1
     var bahamutForm2Icon by remember(iconLoader, animLoader, bahamutStats.catId) {
         mutableStateOf<ImageBitmap?>(null)
     }
@@ -210,7 +219,7 @@ fun StoryGameScreen(
         label = "bahamutFacingSign"
     )
 
-    // Vòng lặp vật lý 2D cho Bahamut Form 2 + các Normal Cat đang di chuyển sang phải
+    // Vòng lặp vật lý 2D: cập nhật di chuyển Bahamut, mèo đồng minh và thời gian hồi chiêu (cooldown)
     LaunchedEffect(bahamutStats.moveSpeed) {
         var lastNanos = 0L
         val targetCruisingSpeed = bahamutStats.moveSpeed * 15f
@@ -219,6 +228,22 @@ fun StoryGameScreen(
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+
+                    // 1. Giảm thời gian cooldown của các slot mèo đang nạp
+                    if (cooldownRemainingMap.isNotEmpty()) {
+                        val activeIds = cooldownRemainingMap.keys.toList()
+                        for (id in activeIds) {
+                            val rem = cooldownRemainingMap[id] ?: continue
+                            val nextRem = rem - dt
+                            if (nextRem <= 0f) {
+                                cooldownRemainingMap.remove(id)
+                            } else {
+                                cooldownRemainingMap[id] = nextRem
+                            }
+                        }
+                    }
+
+                    // 2. Di chuyển Bahamut Form 2
                     val moveDir = currentMoveDirState
                     val targetVel = moveDir * targetCruisingSpeed
 
@@ -238,7 +263,7 @@ fun StoryGameScreen(
                         currentAnimFrame = 0f
                     }
 
-                    // Cập nhật frame hoạt ảnh của Bahamut (30 FPS chuẩn TBC)
+                    // 3. Cập nhật frame hoạt ảnh của Bahamut (30 FPS chuẩn TBC)
                     val bundle = bahamutBundle
                     if (bundle != null) {
                         val anim = if (isWalking) {
@@ -256,7 +281,7 @@ fun StoryGameScreen(
                         currentAnimFrame = nextFrame
                     }
 
-                    // Cập nhật di chuyển sang phải & animation WALK cho các Normal Cat được gọi ra
+                    // 4. Cập nhật các Normal Cat xuất phát từ cuối đường bên trái tiến thẳng sang phải
                     if (summonedUnits.isNotEmpty()) {
                         for (i in summonedUnits.indices.reversed()) {
                             val unit = summonedUnits[i]
@@ -282,7 +307,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // Camera bám theo Bahamut mượt mà
+                    // 5. Camera bám theo Bahamut mượt mà
                     if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
                         val worldScale = viewportHeightPx / TBC_VIEW_HEIGHT_UNITS
                         val visibleWorldWidth = viewportWidthPx / worldScale
@@ -374,7 +399,7 @@ fun StoryGameScreen(
                 )
             }
 
-            // Vẽ Bahamut Form 2 (chỉ dùng bóng tròn có sẵn trong animation của unit)
+            // Vẽ Bahamut Form 2
             val bBundle = bahamutBundle
             val bMetrics = bahamutMetrics
             if (bBundle != null && bMetrics != null) {
@@ -412,7 +437,7 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ các Normal Cat được gọi ra tại vị trí của Bahamut và đi về phía bên phải
+            // Vẽ các Normal Cat đi từ cuối đường bên trái sang phải
             for (unit in summonedUnits) {
                 val uBundle = normalCatBundles[unit.stats.catId] ?: continue
                 val uMetrics = normalCatMetricsMap[unit.stats.catId] ?: continue
@@ -447,7 +472,7 @@ fun StoryGameScreen(
             }
         }
 
-        // 2. HUD góc trên: Icon Bahamut Form 2 đứng ngoài bên trái + Tên & Thanh máu nhỏ nhãn HP ngay bên cạnh
+        // 2. HUD góc trên: Icon Bahamut Form 2 trần trụi không khung + Tên & Thanh máu nhãn HP bên cạnh
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -460,36 +485,25 @@ fun StoryGameScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Icon Bahamut Form 2 đứng độc lập bên ngoài (không nằm trong bảng)
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x99160D06))
-                        .border(2.dp, TbcPalette.GoldMid, RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val icon = bahamutForm2Icon
-                    if (icon != null) {
-                        Image(
-                            bitmap = icon,
-                            contentDescription = bahamutStats.displayName,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(2.dp)
-                        )
-                    } else {
-                        Text(
-                            text = "025",
-                            color = TbcPalette.GoldTop,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                    }
+                // Icon Bahamut Form 2 xuất hiện nguyên bản không bọc khung hay nền
+                val icon = bahamutForm2Icon
+                if (icon != null) {
+                    Image(
+                        bitmap = icon,
+                        contentDescription = bahamutStats.displayName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(width = 58.dp, height = 45.dp)
+                    )
+                } else {
+                    Text(
+                        text = "025",
+                        color = TbcPalette.GoldTop,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black
+                    )
                 }
 
-                // Cột tên nhân vật + thanh máu nhỏ nhãn "HP" bên dưới tên
+                // Tên nhân vật + Thanh máu nhỏ nhãn HP ngay bên dưới tên
                 val hpRatio = (currentHp.toFloat() / bahamutStats.maxHp.coerceAtLeast(1).toFloat())
                     .coerceIn(0f, 1f)
                 Column(
@@ -500,7 +514,9 @@ fun StoryGameScreen(
                         fontSize = 13.5.sp,
                         fillColor = Color.White,
                         outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.6.dp
+                        strokeWidthDp = 2.6.dp,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.padding(start = 3.dp)
                     )
 
                     Row(
@@ -512,7 +528,9 @@ fun StoryGameScreen(
                             fontSize = 10.5.sp,
                             fillColor = TbcPalette.GoldTop,
                             outlineColor = TbcPalette.Ink,
-                            strokeWidthDp = 2.4.dp
+                            strokeWidthDp = 2.4.dp,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.padding(start = 3.dp)
                         )
 
                         Box(
@@ -542,7 +560,8 @@ fun StoryGameScreen(
                             fontSize = 10.sp,
                             fillColor = Color.White,
                             outlineColor = TbcPalette.Ink,
-                            strokeWidthDp = 2.2.dp
+                            strokeWidthDp = 2.2.dp,
+                            textAlign = TextAlign.Start
                         )
                     }
                 }
@@ -586,7 +605,7 @@ fun StoryGameScreen(
             }
         }
 
-        // 3. Bộ nút di chuyển Trái / Phải đơn giản ở góc dưới bên trái (chỉ có mũi tên bên trong)
+        // 3. Bộ nút di chuyển Trái / Phải đơn giản ở góc dưới bên trái
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -617,30 +636,35 @@ fun StoryGameScreen(
             )
         }
 
-        // 4. Hàng 5 slot nhỏ gọn góc dưới bên phải cho 5 Normal Cat đầu tiên (Form 1, Level 1)
+        // 4. Hàng 5 icon Normal Cat nguyên bản (không khung) góc dưới bên phải kèm Cooldown
         Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(end = 16.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             normalCatSlots.forEach { catStats ->
+                val remainingSec = cooldownRemainingMap[catStats.catId] ?: 0f
                 NormalCatSummonSlot(
                     stats = catStats,
                     icon = normalCatIcons[catStats.catId],
+                    remainingCooldownSec = remainingSec,
                     onSummon = {
-                        storyAudio.playSummonSfx()
-                        summonedUnits.add(
-                            SummonedStoryUnit(
-                                instanceId = nextSummonInstanceId++,
-                                stats = catStats,
-                                worldX = playerWorldX,
-                                currentHp = catStats.maxHp,
-                                animFrame = 0f,
-                                facingRight = true
+                        if (remainingSec <= 0f) {
+                            cooldownRemainingMap[catStats.catId] = catStats.cooldownSeconds
+                            storyAudio.playSummonSfx()
+                            summonedUnits.add(
+                                SummonedStoryUnit(
+                                    instanceId = nextSummonInstanceId++,
+                                    stats = catStats,
+                                    worldX = WORLD_SPAWN_LEFT_X,
+                                    currentHp = catStats.maxHp,
+                                    animFrame = 0f,
+                                    facingRight = true
+                                )
                             )
-                        )
+                        }
                     }
                 )
             }
@@ -706,41 +730,63 @@ private fun SimpleArrowPadButton(
 private fun NormalCatSummonSlot(
     stats: StoryUnitStats,
     icon: ImageBitmap?,
+    remainingCooldownSec: Float,
     onSummon: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
 
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessHigh),
-        label = "catSlotScale"
+    val isCoolingDown = remainingCooldownSec > 0f
+    val chargeProgress = if (isCoolingDown && stats.cooldownSeconds > 0f) {
+        (1f - (remainingCooldownSec / stats.cooldownSeconds)).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+
+    // Hoạt ảnh thu nhỏ nhẹ khi nhấn vào để tạo cảm giác bấm rõ ràng
+    val tapPulseScale = remember { Animatable(1f) }
+    val holdScale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessHigh),
+        label = "catSlotHoldScale"
     )
-    val slotAlpha by animateFloatAsState(
-        targetValue = if (pressed) 0.98f else 0.84f,
-        animationSpec = tween(durationMillis = 90),
-        label = "catSlotAlpha"
-    )
+    val combinedScale = holdScale * tapPulseScale.value
+
+    // Bộ lọc làm tối trực tiếp phần hình ảnh icon khi đang cooldown (không tạo khung vuông)
+    val dimIconColorFilter = remember {
+        val matrix = ColorMatrix().apply {
+            setToScale(0.42f, 0.42f, 0.42f, 1f)
+        }
+        ColorFilter.colorMatrix(matrix)
+    }
 
     Box(
         modifier = Modifier
-            .size(width = 42.dp, height = 36.dp)
+            .size(width = 60.dp, height = 46.dp)
             .graphicsLayer {
-                alpha = slotAlpha
-                scaleX = scale
-                scaleY = scale
+                scaleX = combinedScale
+                scaleY = combinedScale
             }
-            .clip(RoundedCornerShape(7.dp))
-            .background(Color(0xB8181009))
-            .border(
-                width = 1.6.dp,
-                color = if (pressed) Color.White else TbcPalette.GoldMid,
-                shape = RoundedCornerShape(7.dp)
-            )
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onSummon
+                onClick = {
+                    if (!isCoolingDown) {
+                        scope.launch {
+                            tapPulseScale.stop()
+                            tapPulseScale.snapTo(0.84f)
+                            tapPulseScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.46f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                        onSummon()
+                    }
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -749,19 +795,43 @@ private fun NormalCatSummonSlot(
                 bitmap = icon,
                 contentDescription = stats.displayName,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(2.dp)
+                colorFilter = if (isCoolingDown) dimIconColorFilter else null,
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             Text(
                 text = String.format(Locale.US, "%03d", stats.catId),
-                color = TbcPalette.CreamTop,
-                fontSize = 10.sp,
+                color = if (isCoolingDown) Color.Gray else Color.White,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Black,
                 maxLines = 1,
                 overflow = TextOverflow.Clip
             )
+        }
+
+        // Thanh nạp màu xanh lam trên nền thanh đen chạy từ 0% đến 100% khi đang cooldown
+        if (isCoolingDown) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.Black)
+                    .border(0.8.dp, Color(0xFF141824), RoundedCornerShape(2.dp))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(chargeProgress)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(Color(0xFF0077FF), Color(0xFF29D4FF))
+                            )
+                        )
+                )
+            }
         }
     }
 }
