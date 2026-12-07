@@ -29,6 +29,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -103,14 +104,15 @@ private enum class StoryCampaignEntry(
     )
 }
 
-private data class StoryStageNode(
+data class StoryStageNode(
     val code: String,
     val name: String,
     val energyLabel: String,
-    val isBoss: Boolean = false
+    val isBoss: Boolean = false,
+    val isTutorial: Boolean = false
 )
 
-private data class BahamutStoryChapter(
+data class BahamutStoryChapter(
     val index: Int,
     val codeLabel: String,
     val actRoman: String,
@@ -124,6 +126,59 @@ private data class BahamutStoryChapter(
     val stages: List<StoryStageNode>
 )
 
+private val CH1_STAGE_NAMES = listOf(
+    "Tàn Tích Phong Ấn",
+    "Hẻm Núi Tro Tàn",
+    "Tiếng Vọng Bóng Đêm",
+    "Đồi Gió Hú",
+    "Cổng Đá Cổ Xưa",
+    "Rừng Sương Mù",
+    "Dòng Sông Đen",
+    "Đền Thờ Đổ Nát",
+    "Bóng Ma Ký Ức",
+    "Kẻ Gác Đền Trung Tâm",
+    "Vách Đá Lửa",
+    "Thung Lũng Bóng Tối",
+    "Hành Lang Cấm Địa",
+    "Ngọn Tháp Gãy",
+    "Biển Cát Xám",
+    "Thành Trì Hoang Phế",
+    "Dấu Vết Rồng Thần",
+    "Cơn Thịnh Nộ Thức Giấc",
+    "Cánh Cổng Cuối Cùng",
+    "Hộ Vệ Khởi Nguyên"
+)
+
+private val CH1_STAGES: List<StoryStageNode> = buildList {
+    add(
+        StoryStageNode(
+            code = "Tutorial",
+            name = "Thức Tỉnh Trong Bóng Tối",
+            energyLabel = "Mở đầu",
+            isBoss = false,
+            isTutorial = true
+        )
+    )
+    for (num in 1..20) {
+        val stageTitle = CH1_STAGE_NAMES.getOrElse(num - 1) { "Thử Thách $num" }
+        val isBossStage = num == 20
+        val isMidBoss = num == 10
+        add(
+            StoryStageNode(
+                code = "1-$num",
+                name = stageTitle,
+                energyLabel = when {
+                    isBossStage -> "BOSS"
+                    isMidBoss -> "MID-BOSS"
+                    else -> "Ải $num"
+                },
+                isBoss = isBossStage || isMidBoss,
+                isTutorial = false
+            )
+        )
+    }
+}
+
 private val BAHAMUT_CHAPTERS = listOf(
     BahamutStoryChapter(
         index = 1,
@@ -136,12 +191,7 @@ private val BAHAMUT_CHAPTERS = listOf(
         accentTop = Color(0xFFFFE75A),
         accentBot = Color(0xFFFF6D00),
         isUnlocked = true,
-        stages = listOf(
-            StoryStageNode("1-1", "Tàn Tích Phong Ấn", "Mở đầu"),
-            StoryStageNode("1-2", "Hẻm Núi Tro Tàn", "Thử thách"),
-            StoryStageNode("1-3", "Tiếng Vọng Bóng Đêm", "Cao trào"),
-            StoryStageNode("1-4", "Kẻ Gác Đền Cổ Đại", "BOSS", isBoss = true)
-        )
+        stages = CH1_STAGES
     ),
     BahamutStoryChapter(
         index = 2,
@@ -267,18 +317,21 @@ private fun loadChapterArtBitmap(context: Context, chapterIndex: Int): ImageBitm
 @Composable
 fun StoryModeScreen(
     doorController: BattleDoorController,
+    startInChapterSelect: Boolean = false,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
+    onLaunchStage: (BahamutStoryChapter, StoryStageNode) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit
 ) {
     val context = LocalContext.current
-    var inChapterSelect by remember { mutableStateOf(false) }
+    var inChapterSelect by remember { mutableStateOf(startInChapterSelect) }
 
     if (inChapterSelect) {
         BahamutChapterSelectScreen(
             isMuted = isMuted,
             onToggleMute = onToggleMute,
+            onLaunchStage = onLaunchStage,
             onBackToStoryList = {
                 doorController.navigate {
                     inChapterSelect = false
@@ -529,15 +582,11 @@ fun StoryModeScreen(
     }
 }
 
-/**
- * Giao diện chọn Chapter Story tham khảo Honkai Impact 3rd (dải Chapter ngang nối tuyến tính,
- * thẻ nghiêng phóng to tâm điểm, khung tóm tắt góc dưới trái & nút khởi hành góc dưới phải)
- * phối trọn tông màu The Battle Cats.
- */
 @Composable
 private fun BahamutChapterSelectScreen(
     isMuted: Boolean,
     onToggleMute: () -> Unit,
+    onLaunchStage: (BahamutStoryChapter, StoryStageNode) -> Unit,
     onBackToStoryList: () -> Unit,
     onHome: () -> Unit
 ) {
@@ -609,12 +658,10 @@ private fun BahamutChapterSelectScreen(
                 )
             )
     ) {
-        // Nền chiến thuật kiểu HI3 kết hợp họa tiết truyện tranh TBC
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
 
-            // Các đường chéo tốc độ nhẹ
             val stripeW = 30.dp.toPx()
             val gap = 74.dp.toPx()
             var x = -h
@@ -630,7 +677,6 @@ private fun BahamutChapterSelectScreen(
                 x += gap
             }
 
-            // Vòng la bàn tọa độ HI3 xoay chậm ở trung tâm
             val cx = w * 0.50f
             val cy = h * 0.46f
             val rOuter = min(w, h) * 0.44f
@@ -660,7 +706,6 @@ private fun BahamutChapterSelectScreen(
                 )
             }
 
-            // Đường ray timeline ngang nối các Chapter (đặc trưng chọn chương HI3)
             val railY = h * 0.44f
             drawLine(
                 brush = Brush.horizontalGradient(
@@ -684,7 +729,6 @@ private fun BahamutChapterSelectScreen(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Thanh tiêu đề trên cùng
             StoryTopBar(
                 ribbonTitle = "BAHAMUT PHIÊU LƯU KÝ",
                 subBadge = "STORY CHAPTERS",
@@ -697,7 +741,6 @@ private fun BahamutChapterSelectScreen(
                     .height(44.dp)
             )
 
-            // 2. Dải chọn Chapter ngang phong cách Honkai Impact 3rd
             LazyRow(
                 state = listState,
                 modifier = Modifier
@@ -729,7 +772,6 @@ private fun BahamutChapterSelectScreen(
                 }
             }
 
-            // 3. Cụm thông tin cốt truyện góc dưới trái + nút VÀO CHƯƠNG góc dưới phải (đặc trưng HI3)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -737,7 +779,6 @@ private fun BahamutChapterSelectScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
-                // Khung tóm tắt chương bên trái
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -813,7 +854,6 @@ private fun BahamutChapterSelectScreen(
                             )
                         }
 
-                        // Chỉ số chương nhỏ gọn bên phải hộp mô tả
                         Column(
                             horizontalAlignment = Alignment.End,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -842,7 +882,7 @@ private fun BahamutChapterSelectScreen(
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = if (selectedChapter.isUnlocked) "${selectedChapter.stages.size} Ải cốt truyện" else "Chưa mở khóa",
+                                    text = if (selectedChapter.isUnlocked) "Tutorial + 1-1..1-20" else "Chưa mở khóa",
                                     color = TbcPalette.CreamTop,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold
@@ -852,7 +892,6 @@ private fun BahamutChapterSelectScreen(
                     }
                 }
 
-                // Nút hành động lớn góc dưới phải kiểu HI3 × TBC
                 StoryStartButton(
                     label = if (selectedChapter.isUnlocked) "VÀO CHƯƠNG" else "CHƯA MỞ",
                     enabled = selectedChapter.isUnlocked,
@@ -871,14 +910,14 @@ private fun BahamutChapterSelectScreen(
             }
         }
 
-        // Bảng danh sách ải khi mở Chương 1
         val activeStageChapter = stageSheetChapter
         if (activeStageChapter != null) {
             ChapterStagePreviewOverlay(
                 chapter = activeStageChapter,
                 onSelectStage = { st ->
                     LobbyMediaManager.playButtonClick(context)
-                    toastText = "${st.code} ${st.name} — Màn chơi đang được xây dựng!"
+                    stageSheetChapter = null
+                    onLaunchStage(activeStageChapter, st)
                 },
                 onClose = {
                     LobbyMediaManager.playButtonClick(context)
@@ -952,7 +991,6 @@ private fun Hi3TbcChapterCard(
                 onClick = onClick
             )
     ) {
-        // Bóng đổ khối truyện tranh
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -968,7 +1006,6 @@ private fun Hi3TbcChapterCard(
                 .background(TbcPalette.WoodDark)
                 .border(if (isSelected) 3.2.dp else 2.2.dp, borderColor, cardShape)
         ) {
-            // Ảnh minh họa hoặc biểu tượng huy hiệu Chapter
             if (artwork != null) {
                 Image(
                     bitmap = artwork,
@@ -1001,7 +1038,6 @@ private fun Hi3TbcChapterCard(
                 }
             }
 
-            // Phủ tối nếu chương chưa mở
             if (!chapter.isUnlocked) {
                 Box(
                     modifier = Modifier
@@ -1010,7 +1046,6 @@ private fun Hi3TbcChapterCard(
                 )
             }
 
-            // Lớp gradient đọc chữ trên/dưới
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1024,7 +1059,6 @@ private fun Hi3TbcChapterCard(
                     )
             )
 
-            // Nhãn góc trên trái (CH.01) & trạng thái góc trên phải
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1072,7 +1106,6 @@ private fun Hi3TbcChapterCard(
                 }
             }
 
-            // Tiêu đề & số hiệu chương phía dưới thẻ
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -1122,7 +1155,7 @@ private fun ChapterStagePreviewOverlay(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.84f)
+                .fillMaxWidth(0.90f)
                 .clip(RoundedCornerShape(16.dp))
                 .background(
                     Brush.verticalGradient(
@@ -1162,8 +1195,8 @@ private fun ChapterStagePreviewOverlay(
                         )
                     }
                     StoryOutlinedText(
-                        text = chapter.title,
-                        fontSize = 16.sp,
+                        text = "${chapter.title} (Tutorial • 1-1 → 1-20)",
+                        fontSize = 15.sp,
                         fillColor = TbcPalette.GoldTop,
                         strokeWidthDp = 3.dp
                     )
@@ -1179,26 +1212,34 @@ private fun ChapterStagePreviewOverlay(
                 )
             }
 
-            Row(
+            // Dải chọn ải cuộn ngang: Tutorial đầu tiên, sau đó 1-1 đến 1-20
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                chapter.stages.forEach { st ->
+                items(chapter.stages) { st ->
+                    val cardBrush = when {
+                        st.isTutorial -> Brush.verticalGradient(
+                            listOf(TbcPalette.GoldTop, TbcPalette.GoldMid, TbcPalette.GoldBot)
+                        )
+                        st.isBoss -> Brush.verticalGradient(
+                            listOf(Color(0xFFFF7961), Color(0xFFB71C1C))
+                        )
+                        else -> Brush.verticalGradient(
+                            listOf(TbcPalette.CreamTop, TbcPalette.CreamBot)
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(94.dp)
+                            .width(156.dp)
+                            .height(102.dp)
                             .clip(cardShape)
-                            .background(
-                                if (st.isBoss) {
-                                    Brush.verticalGradient(listOf(Color(0xFFFF7961), Color(0xFFB71C1C)))
-                                } else {
-                                    Brush.verticalGradient(listOf(TbcPalette.CreamTop, TbcPalette.CreamBot))
-                                }
-                            )
+                            .background(cardBrush)
                             .border(2.4.dp, TbcPalette.Ink, cardShape)
                             .clickable { onSelectStage(st) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
@@ -1211,21 +1252,46 @@ private fun ChapterStagePreviewOverlay(
                             ) {
                                 Text(
                                     text = st.code,
-                                    color = if (st.isBoss) TbcPalette.GoldTop else TbcPalette.OrangeHot,
-                                    fontSize = 12.sp,
+                                    color = when {
+                                        st.isTutorial -> TbcPalette.Ink
+                                        st.isBoss -> TbcPalette.GoldTop
+                                        else -> TbcPalette.OrangeHot
+                                    },
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Black
                                 )
-                                Text(
-                                    text = st.energyLabel,
-                                    color = if (st.isBoss) Color.White else TbcPalette.WoodMid,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(
+                                            when {
+                                                st.isTutorial -> TbcPalette.WoodDark
+                                                st.isBoss -> Color(0x881A0F07)
+                                                else -> Color(0x221A0F07)
+                                            }
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = st.energyLabel,
+                                        color = when {
+                                            st.isTutorial -> TbcPalette.GoldTop
+                                            st.isBoss -> Color.White
+                                            else -> TbcPalette.WoodMid
+                                        },
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
                             }
 
                             Text(
                                 text = st.name,
-                                color = if (st.isBoss) Color.White else TbcPalette.Ink,
+                                color = when {
+                                    st.isTutorial -> TbcPalette.Ink
+                                    st.isBoss -> Color.White
+                                    else -> TbcPalette.Ink
+                                },
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Black,
                                 maxLines = 2,
