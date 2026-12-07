@@ -41,6 +41,7 @@ import com.hina.tbcbook.ui.components.rememberBattleDoorController
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.lobby.MainLobbyScreen
 import com.hina.tbcbook.ui.lobby.SplashIntroScreen
+import com.hina.tbcbook.ui.story.StoryModeScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -51,7 +52,8 @@ private enum class AppStage {
     LOBBY,
     CAT_ARMY_LIST,
     CAT_DETAIL,
-    CAT_SOLOS
+    CAT_SOLOS,
+    STORY_MODE
 }
 
 private enum class ActiveAudioZone {
@@ -258,7 +260,7 @@ private fun HinaTbcBookRoot(
             return@LaunchedEffect
         }
         when (stage) {
-            AppStage.LOBBY, AppStage.CAT_SOLOS -> {
+            AppStage.LOBBY, AppStage.CAT_SOLOS, AppStage.STORY_MODE -> {
                 onAudioZoneChanged(ActiveAudioZone.LOBBY)
             }
             AppStage.CAT_ARMY_LIST, AppStage.CAT_DETAIL -> {
@@ -278,7 +280,10 @@ private fun HinaTbcBookRoot(
 
     BackHandler(
         enabled = !doorController.isTransitioning &&
-            (stage == AppStage.CAT_DETAIL || stage == AppStage.CAT_ARMY_LIST || stage == AppStage.CAT_SOLOS)
+            (stage == AppStage.CAT_DETAIL ||
+                stage == AppStage.CAT_ARMY_LIST ||
+                stage == AppStage.CAT_SOLOS ||
+                stage == AppStage.STORY_MODE)
     ) {
         when (stage) {
             AppStage.CAT_DETAIL -> {
@@ -286,7 +291,7 @@ private fun HinaTbcBookRoot(
                     stage = AppStage.CAT_ARMY_LIST
                 }
             }
-            AppStage.CAT_ARMY_LIST, AppStage.CAT_SOLOS -> {
+            AppStage.CAT_ARMY_LIST, AppStage.CAT_SOLOS, AppStage.STORY_MODE -> {
                 doorController.navigate(isTargetLoading = { isCoreLoading }) {
                     lobbyVisitTrigger++
                     stage = AppStage.LOBBY
@@ -380,6 +385,12 @@ private fun HinaTbcBookRoot(
                             lobbyVisitTrigger++
                             stage = AppStage.CAT_SOLOS
                         }
+                    },
+                    onOpenStoryMode = {
+                        doorController.navigate {
+                            lobbyVisitTrigger++
+                            stage = AppStage.STORY_MODE
+                        }
                     }
                 )
             }
@@ -407,7 +418,27 @@ private fun HinaTbcBookRoot(
                     }
                 )
             }
-            
+
+            AppStage.STORY_MODE -> {
+                StoryModeScreen(
+                    doorController = doorController,
+                    isMuted = isMuted,
+                    onToggleMute = toggleMute,
+                    onBack = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
+                        }
+                    },
+                    onHome = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
+                        }
+                    }
+                )
+            }
+
             AppStage.CAT_ARMY_LIST -> {
                 CatArmyListScreen(
                     catGroups = catGroups,
