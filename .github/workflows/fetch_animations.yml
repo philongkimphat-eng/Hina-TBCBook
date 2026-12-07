@@ -41,52 +41,187 @@ jobs:
           GAME_VERSION: ${{ inputs.game_version }}
         run: |
           python3 - << 'EOF'
-          import os, re, zipfile, tbcml
+          import importlib
+          import os
+          import pkgutil
+          import re
+          import zipfile
+          import tbcml
+
+          def find_symbol(name):
+              for mod in (tbcml, getattr(tbcml, "core", None)):
+                  if mod is not None and hasattr(mod, name):
+                      return getattr(mod, name)
+              if hasattr(tbcml, "__path__"):
+                  for _, modname, _ in pkgutil.walk_packages(tbcml.__path__, tbcml.__name__ + "."):
+                      try:
+                          sub = importlib.import_module(modname)
+                          if hasattr(sub, name):
+                              return getattr(sub, name)
+                      except Exception:
+                          pass
+              return None
+
+          def to_raw_bytes(obj):
+              if obj is None:
+                  return None
+              if isinstance(obj, (bytes, bytearray)):
+                  return bytes(obj)
+              for attr in ("dec_data", "data"):
+                  inner = getattr(obj, attr, None)
+                  if inner is not None and inner is not obj:
+                      res = to_raw_bytes(inner)
+                      if res is not None:
+                          return res
+              for method in ("to_bytes", "get_bytes", "to_bytes_io"):
+                  fn = getattr(obj, method, None)
+                  if callable(fn):
+                      try:
+                          val = fn()
+                          if isinstance(val, (bytes, bytearray)):
+                              return bytes(val)
+                          if hasattr(val, "getvalue"):
+                              return val.getvalue()
+                      except Exception:
+                          pass
+              return None
+
+          CountryCode = find_symbol("CountryCode")
+          Apk = find_symbol("Apk")
+          GamePacks = find_symbol("GamePacks")
+          GameVersion = find_symbol("GameVersion")
 
           cc_str = os.environ.get("CC_STR", "en").lower()
-          cc = tbcml.CountryCode.from_code(cc_str)
+          cc = CountryCode.from_code(cc_str) if hasattr(CountryCode, "from_code") else getattr(CountryCode, cc_str.upper())
           gv_input = os.environ.get("GAME_VERSION", "").strip()
-          gv = tbcml.GameVersion.from_string(gv_input) if gv_input else tbcml.Apk.get_latest_version_v2(cc)
 
-          print(f"Downloading APK {gv.to_string()} ({cc_str})...", flush=True)
-          apk = tbcml.Apk(gv, cc)
-          if not apk.download_v2(force=False):
-              apk.download(force=False)
+          if gv_input:
+              gv = GameVersion.from_string(gv_input)
+          else:
+              gv = Apk.get_latest_version_v2(cc)
+              if gv is None:
+                  all_v2 = Apk.get_all_versions_v2(cc)
+                  if not all_v2:
+                      raise SystemExit("v2 khong tra ve phien ban nao.")
+                  gv = all_v2[-1]
+
+          print(f"Target version: {gv.to_string()} ({cc})", flush=True)
+          apk = Apk(gv, cc)
+
+          ok = apk.download_v2(force=False)
+          if not ok:
+              ok = apk.download(force=False)
+          if not ok:
+              raise SystemExit("Khong tai duoc file APK.")
+
+          print("Extracting APK...", flush=True)
           apk.extract(decode_resources=False, force=False)
+
+          print("Downloading & copying server files...", flush=True)
           try:
               apk.download_server_files(copy=True)
-          except Exception:
-              pass
+              if hasattr(apk, "copy_server_files"):
+                  apk.copy_server_files()
+          except Exception as e:
+              print(f"Warning server files: {e}", flush=True)
 
-          game_packs = tbcml.GamePacks.from_apk(apk)
+          print("Loading GamePacks...", flush=True)
+          game_packs = GamePacks.from_apk(apk)
+
           effect_re = re.compile(r"^(warp|wave|wave_e|reppa|reppa_e|barrier|shield|curse|soul)(\d{2})?\.(png|imgcut|mamodel|maanim)$")
 
           os.makedirs("out_effects", exist_ok=True)
           zip_path = "out_effects/battle_effects.zip"
           saved = {}
 
+          # Cach 1: Tra cuu truc tiep ten file effect
+          lookup_fn = getattr(game_packs, "find_file", None) or getattr(game_packs, "get_file", None)
+          if callable(lookup_fn):
+              candidates = []
+              for prefix in ("warp", "wave", "wave_e", "reppa", "reppa_e", "barrier", "shield", "curse", "soul"):
+                  candidates.extend([f"{prefix}.png", f"{prefix}.imgcut", f"{prefix}.mamodel"])
+                  for i in range(4):
+                      candidates.append(f"{prefix}{i:02d}.maanim")
+
+              for fname in candidates:
+                  m = effect_re.match(fname)
+                  if not m:
+                      continue
+                  out_path = f"{m.group(1)}/{fname}"
+                  if out_path in saved:
+                      continue
+                  try:
+                      raw = to_raw_bytes(lookup_fn(fname))
+                      if raw:
+                          saved[out_path] = raw
+                  except Exception:
+                      pass
+
+          # Cach 2: Quet toan bo pack ben trong GamePacks (bo sung neu Cach 1 thieu)
+          pack_objs = []
           for k, v in vars(game_packs).items():
-              packs = v.values() if isinstance(v, dict) else (v if isinstance(v, (list, tuple)) else [])
-              for pack in packs:
-                  files = pack.get_files() if hasattr(pack, "get_files") else {}
-                  items = files.items() if isinstance(files, dict) else []
-                  for fn, fobj in items:
-                      m = effect_re.match(fn)
-                      if m and fn not in saved:
-                          raw = getattr(fobj, "dec_data", None) or getattr(fobj, "data", None)
-                          if hasattr(raw, "to_bytes"):
-                              raw = raw.to_bytes()
-                          if isinstance(raw, (bytes, bytearray)):
-                              saved[f"{m.group(1)}/{fn}"] = bytes(raw)
+              if isinstance(v, dict) and v:
+                  pack_objs.extend(v.values())
+              elif isinstance(v, (list, tuple)) and v:
+                  pack_objs.extend(v)
+
+          for pack in pack_objs:
+              entries = []
+              if hasattr(pack, "get_files") and callable(pack.get_files):
+                  try:
+                      gf = pack.get_files()
+                      if isinstance(gf, dict):
+                          entries = list(gf.items())
+                      elif isinstance(gf, (list, tuple)):
+                          for item in gf:
+                              fn = getattr(item, "file_name", None) or getattr(item, "name", None)
+                              if fn:
+                                  entries.append((fn, item))
+                  except Exception:
+                      pass
+
+              if not entries and hasattr(pack, "get_file_names") and callable(pack.get_file_names):
+                  try:
+                      for fn in pack.get_file_names():
+                          entries.append((fn, None))
+                  except Exception:
+                      pass
+
+              if not entries and hasattr(pack, "__dict__"):
+                  for pk, pv in vars(pack).items():
+                      if isinstance(pv, dict) and pv:
+                          first_k = next(iter(pv.keys()))
+                          if isinstance(first_k, str):
+                              entries = list(pv.items())
+                              break
+
+              for fn, fobj in entries:
+                  m = effect_re.match(fn)
+                  if not m:
+                      continue
+                  out_path = f"{m.group(1)}/{fn}"
+                  if out_path in saved:
+                      continue
+                  if fobj is None and hasattr(pack, "get_file"):
+                      try:
+                          fobj = pack.get_file(fn)
+                      except Exception:
+                          fobj = None
+                  raw = to_raw_bytes(fobj)
+                  if raw:
+                      saved[out_path] = raw
 
           if not saved:
-              raise SystemExit("Khong tim thay file effect nao!")
+              raise SystemExit("Khong tim thay file effect nao trong GamePacks!")
 
           with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
               for path, data in sorted(saved.items()):
                   zf.writestr(path, data)
 
-          print(f"Done! Extracted {len(saved)} effect files.", flush=True)
+          size_kb = os.path.getsize(zip_path) / 1024
+          print(f"SUCCESS: Extracted {len(saved)} effect files ({size_kb:.1f} KB):", flush=True)
+          for s in sorted(saved.keys()):
+              print("  +", s, flush=True)
           EOF
 
       - name: Upload battle effects
