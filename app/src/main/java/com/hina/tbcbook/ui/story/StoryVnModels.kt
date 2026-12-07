@@ -18,14 +18,16 @@ data class VnChoiceOption(
 
 data class VnTextSegment(
     val text: String,
-    val motionOnStart: VnActorMotion = VnActorMotion.NONE
+    val motionOnStart: VnActorMotion = VnActorMotion.NONE,
+    val voiceKey: String? = null
 )
 
 data class VnDialogueStep(
     val id: String,
     val speakerCatId: Int? = null,
-    val speakerFormIndex: Int = 1, // 0 = Form 1, 1 = Form 2 (Evolved), 2 = Form 3 (True)
+    val speakerFormIndex: Int = 1,
     val speakerNameOverride: String? = null,
+    val speakerSubtitle: String? = null,
     val actorSide: VnActorSide = VnActorSide.LEFT,
     val hideActor: Boolean = false,
     val segments: List<VnTextSegment>,
@@ -45,11 +47,13 @@ data class StoryVnScript(
 
 object StoryScriptRegistry {
 
-    /**
-     * Kịch bản chuẩn của Tutorial (Arc 1 - Tutorial):
-     * - Nền màn hình đen mặc định
-     * - Unit mã 089 Form 2 (formIndex = 1) bên trái màn hình, chạy Idle animation
-     */
+    fun cleanUnitDisplayName(rawName: String): String {
+        return rawName
+            .replace(Regex("\\s*\\([^)]*\\)"), "")
+            .trim()
+            .ifEmpty { rawName.trim() }
+    }
+
     fun getScriptForStage(
         chapterCode: String,
         chapterTitle: String,
@@ -66,27 +70,28 @@ object StoryScriptRegistry {
                 useBlackBackground = true,
                 isTutorialOnly = true,
                 steps = listOf(
-                    // Hộp 1: [ Ồ? *click để hiện tiếp* Bạn đã tỉnh dậy rồi sao? ]
+                    // Hộp 1: [ Ồ? *click* Bạn đã tỉnh dậy rồi sao? ]
                     VnDialogueStep(
                         id = "tut_1",
                         speakerCatId = 89,
                         speakerFormIndex = 1,
+                        speakerNameOverride = "???",
                         actorSide = VnActorSide.LEFT,
                         segments = listOf(
-                            VnTextSegment("Ồ?"),
-                            VnTextSegment(" Bạn đã tỉnh dậy rồi sao?")
+                            VnTextSegment("Ồ?", voiceKey = "tut_01"),
+                            VnTextSegment(" Bạn đã tỉnh dậy rồi sao?", voiceKey = "tut_02")
                         )
                     ),
                     // Hộp 2: [ Hay thật đấy, đột ngột như thế này... *click* liệu mình có thể biết tên của bạn không? ]
-                    // Sau khi chạy xong sẽ mở khung nhập tên (mặc định Bahamut, tối đa 10 ký tự)
                     VnDialogueStep(
                         id = "tut_2",
                         speakerCatId = 89,
                         speakerFormIndex = 1,
+                        speakerNameOverride = "???",
                         actorSide = VnActorSide.LEFT,
                         segments = listOf(
-                            VnTextSegment("Hay thật đấy, đột ngột như thế này..."),
-                            VnTextSegment(" liệu mình có thể biết tên của bạn không?")
+                            VnTextSegment("Hay thật đấy, đột ngột như thế này...", voiceKey = "tut_03"),
+                            VnTextSegment(" liệu mình có thể biết tên của bạn không?", voiceKey = "tut_04")
                         ),
                         requestNameInputAfter = true
                     ),
@@ -95,62 +100,67 @@ object StoryScriptRegistry {
                         id = "tut_3",
                         speakerCatId = 89,
                         speakerFormIndex = 1,
+                        speakerNameOverride = "???",
                         actorSide = VnActorSide.LEFT,
                         segments = listOf(
-                            VnTextSegment("Cái gì...?"),
+                            VnTextSegment("Cái gì...?", voiceKey = "tut_05"),
                             VnTextSegment(
                                 text = " Bạn...",
-                                motionOnStart = VnActorMotion.SHAKE_ONCE
+                                motionOnStart = VnActorMotion.SHAKE_ONCE,
+                                voiceKey = "tut_06"
                             ),
                             VnTextSegment(
                                 text = " Bạn là <username> sao?",
-                                motionOnStart = VnActorMotion.SHAKE_ONCE
+                                motionOnStart = VnActorMotion.SHAKE_ONCE,
+                                voiceKey = "tut_07"
                             )
                         )
                     ),
-                    // Hộp 4: [ *nhân vật nhảy lên hai cái* Tôi có phần chưa đỡ được, nhưng thôi cũng mừng bạn đã trở lại, <username> ]
+                    // Hộp 4: [ *nhảy 2 cái* Tôi có phần chưa đỡ được, nhưng thôi cũng mừng bạn đã trở lại, <username> ]
                     VnDialogueStep(
                         id = "tut_4",
                         speakerCatId = 89,
                         speakerFormIndex = 1,
+                        speakerNameOverride = "???",
                         actorSide = VnActorSide.LEFT,
                         segments = listOf(
                             VnTextSegment(
                                 text = "Tôi có phần chưa đỡ được, nhưng thôi cũng mừng bạn đã trở lại, <username>",
-                                motionOnStart = VnActorMotion.DOUBLE_HOP
+                                motionOnStart = VnActorMotion.DOUBLE_HOP,
+                                voiceKey = "tut_08"
                             )
                         )
                     ),
-                    // Hộp 5: [ Bạn còn nhớ gì không? ] -> Hiện nút lựa chọn [ không nhớ gì cả. ]
+                    // Hộp 5: [ Bạn còn nhớ gì không? ] -> Hiện nút [ không nhớ gì cả. ]
                     VnDialogueStep(
                         id = "tut_5",
                         speakerCatId = 89,
                         speakerFormIndex = 1,
+                        speakerNameOverride = "???",
                         actorSide = VnActorSide.LEFT,
                         segments = listOf(
-                            VnTextSegment("Bạn còn nhớ gì không?")
+                            VnTextSegment("Bạn còn nhớ gì không?", voiceKey = "tut_09")
                         ),
                         choices = listOf(
                             VnChoiceOption(id = "forgot_all", label = "không nhớ gì cả.")
                         )
                     ),
                     // Hộp 6: [ Quả nhiên là vậy, *click* thế thì tôi sẽ dành thời gian để bạn làm quen lại nhé? ]
-                    // Sau khi chạy xong màn hình sẽ tối dần lại.
                     VnDialogueStep(
                         id = "tut_6",
                         speakerCatId = 89,
                         speakerFormIndex = 1,
+                        speakerNameOverride = "???",
                         actorSide = VnActorSide.LEFT,
                         segments = listOf(
-                            VnTextSegment("Quả nhiên là vậy,"),
-                            VnTextSegment(" thế thì tôi sẽ dành thời gian để bạn làm quen lại nhé?")
+                            VnTextSegment("Quả nhiên là vậy,", voiceKey = "tut_10"),
+                            VnTextSegment(" thế thì tôi sẽ dành thời gian để bạn làm quen lại nhé?", voiceKey = "tut_11")
                         )
                     )
                 )
             )
         }
 
-        // Mẫu kịch bản mặc định cho các ải 1-1 -> 1-20 để dùng chung hệ thống
         return StoryVnScript(
             chapterCode = chapterCode,
             chapterTitle = chapterTitle,
