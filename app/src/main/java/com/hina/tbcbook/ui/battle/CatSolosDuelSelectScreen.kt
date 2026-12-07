@@ -260,6 +260,19 @@ private fun clashRecoil(ts: Float): Float {
     return kick * (1f - 0.6f * s * s * (3f - 2f * s))
 }
 
+private fun computeCanonicalSelectUnitScale(
+    bodyWidth: Float,
+    bodyHeight: Float,
+    screenWidth: Float,
+    screenHeight: Float
+): Float {
+    val worldScale = (screenHeight / 470f) * 0.96f
+    val bw = bodyWidth.coerceAtLeast(24f)
+    val bh = bodyHeight.coerceAtLeast(24f)
+    val maxCeilingScale = min((screenWidth * 0.34f) / bw, (screenHeight * 0.62f) / bh)
+    return min(worldScale, maxCeilingScale).coerceAtLeast(0.25f)
+}
+
 private val FORM_ROMAN_SYMBOLS = listOf("I", "II", "III", "IV", "V")
 
 private fun buildDuelCatFilterIndex(group: CatGroup): DuelCatFilterIndex {
@@ -494,7 +507,6 @@ fun CatSolosDuelSelectScreen(
         }.sortedBy { it.id }
     }
 
-    // Va chạm + SFX + rung màn hình -> đóng/mở cửa fusuma sang sân đấu Bg000 & Warp
     fun triggerClashSequence() {
         val cat1 = p1Cat ?: return
         val cat2 = p2Cat ?: return
@@ -1071,10 +1083,12 @@ private fun DuelStageArenaCanvas(
 
             val metrics = UnitAnimRenderer.measureCanonicalMetrics(p1Bundle)
             val body = metrics.bodyBounds
-            val bw = body.width().coerceAtLeast(36f)
-            val bh = body.height().coerceAtLeast(36f)
-            val scale = min((w * 0.28f) / bw, (h * 0.56f) / bh)
-                .coerceIn(0.48f * density, 2.20f * density)
+            val scale = computeCanonicalSelectUnitScale(
+                bodyWidth = body.width(),
+                bodyHeight = body.height(),
+                screenWidth = w,
+                screenHeight = h
+            )
 
             val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
             val frame = if (animType == AnimType.ATTACK) {
@@ -1114,10 +1128,12 @@ private fun DuelStageArenaCanvas(
 
             val metrics = UnitAnimRenderer.measureCanonicalMetrics(p2Bundle)
             val body = metrics.bodyBounds
-            val bw = body.width().coerceAtLeast(36f)
-            val bh = body.height().coerceAtLeast(36f)
-            val scale = min((w * 0.28f) / bw, (h * 0.56f) / bh)
-                .coerceIn(0.48f * density, 2.20f * density)
+            val scale = computeCanonicalSelectUnitScale(
+                bodyWidth = body.width(),
+                bodyHeight = body.height(),
+                screenWidth = w,
+                screenHeight = h
+            )
 
             val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
             val frame = if (animType == AnimType.ATTACK) {
