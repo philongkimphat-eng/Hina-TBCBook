@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -68,6 +69,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.sin
 
 private val ARENA_P1_COLOR = Color(0xFF00E5FF)
 private val ARENA_P1_DARK = Color(0xFF003647)
@@ -137,6 +139,7 @@ fun CatSolosDuelArenaScreen(
 
     var bg000Bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var warpPack by remember { mutableStateOf<WarpEffectPack?>(null) }
+    var warpLoadedChecked by remember { mutableStateOf(false) }
     var p1Bundle by remember { mutableStateOf<UnitAnimBundle?>(null) }
     var p2Bundle by remember { mutableStateOf<UnitAnimBundle?>(null) }
 
@@ -144,6 +147,7 @@ fun CatSolosDuelArenaScreen(
         withContext(Dispatchers.IO) {
             bg000Bitmap = loadBg000Bitmap(context)
             warpPack = BattleEffectLoader.loadWarpEffectPack(context)
+            warpLoadedChecked = true
         }
     }
 
@@ -169,12 +173,10 @@ fun CatSolosDuelArenaScreen(
         }
     }
 
-    // Nhịp đếm frame chuẩn 30 FPS cho cả Warp entrance và IDLE của 2 unit
     var warpReplayNonce by remember { mutableIntStateOf(0) }
     var warpElapsedFrames by remember(warpReplayNonce) { mutableFloatStateOf(0f) }
     var idleClockFrames by remember { mutableFloatStateOf(0f) }
 
-    // Đợi cửa fusuma bắt đầu mở xong mới bung cổng dịch chuyển để nhìn trọn pha xuất hiện
     var doorsCleared by remember(warpReplayNonce) { mutableStateOf(!isDoorTransitioning) }
     LaunchedEffect(isDoorTransitioning, warpReplayNonce) {
         if (!isDoorTransitioning) {
@@ -203,7 +205,6 @@ fun CatSolosDuelArenaScreen(
         }
     }
 
-    // Kéo ngang để trượt camera dọc theo nền Bg000 vô tận
     var cameraOffsetX by remember { mutableFloatStateOf(0f) }
     var showPanHint by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
@@ -237,7 +238,6 @@ fun CatSolosDuelArenaScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Thanh điều hướng & bảng tên 2 bên trên cùng
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -343,6 +343,25 @@ fun CatSolosDuelArenaScreen(
             }
         }
 
+        if (warpLoadedChecked) {
+            val statusLabel = warpPack?.debugStatus ?: "Không thấy skill_warp.png trong assets"
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0x99080C14))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "Warp: $statusLabel",
+                    color = Color(0xFF80D8FF),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = showPanHint,
             enter = fadeIn(),
@@ -391,12 +410,11 @@ private fun InfiniteBg000BattleCanvas(
         val h = size.height
         val groundY = h * 0.82f
 
-        // 1. Vẽ nền Bg000 lặp vô tận theo trục ngang (x từ -∞ đến +∞)
+        // 1. Vẽ nền Bg000 lặp vô tận theo trục ngang
         if (bgBitmap != null && bgBitmap.width > 0 && bgBitmap.height > 0) {
             val scale = h / bgBitmap.height.toFloat()
             val tileW = (bgBitmap.width * scale).coerceAtLeast(1f)
 
-            // Chuẩn hóa pha lặp theo modulo để cameraOffsetX có thể kéo vô hạn không bao giờ hết map
             val wrappedOffset = ((cameraOffsetX % tileW) + tileW) % tileW
             val firstIdx = floor((-wrappedOffset) / tileW).toInt() - 1
             val lastIdx = ceil((w - wrappedOffset) / tileW).toInt() + 1
@@ -406,13 +424,11 @@ private fun InfiniteBg000BattleCanvas(
                 val native = canvas.nativeCanvas
                 for (i in firstIdx..lastIdx) {
                     val left = wrappedOffset + i * tileW
-                    // Chồng mí 0.5px để không bao giờ hở khe pixel giữa 2 ô Bg000
                     dstRect.set(left - 0.5f, 0f, left + tileW + 0.5f, h)
                     native.drawBitmap(bgBitmap, srcRect, dstRect, bgPaint)
                 }
             }
         } else {
-            // Fallback bầu trời + bãi cỏ nếu thiếu tệp Bg000.png
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(Color(0xFF5EB5E0), Color(0xFFA8E0F7)),
@@ -431,7 +447,7 @@ private fun InfiniteBg000BattleCanvas(
             )
         }
 
-        // 2. Tọa độ đứng đối đầu của P1 (trái, nhìn sang phải) và P2 (phải, nhìn sang trái)
+        // 2. Tọa độ đứng đối đầu của P1 và P2
         val arenaCenterX = w * 0.50f + cameraOffsetX
         val spawnOffset = min(w * 0.26f, 240.dp.toPx())
         val p1X = arenaCenterX - spawnOffset
@@ -443,7 +459,7 @@ private fun InfiniteBg000BattleCanvas(
         val p1CharaWarp = BattleEffectLoader.evaluateCharaWarp(warpPack?.charaExitAnim, p1WarpFrame)
         val p2CharaWarp = BattleEffectLoader.evaluateCharaWarp(warpPack?.charaExitAnim, p2WarpFrame)
 
-        // 3. Bóng đổ tiếp đất dưới chân 2 unit (đậm dần khi unit hạ từ cổng dịch chuyển xuống đất)
+        // 3. Bóng đổ tiếp đất dưới chân 2 unit
         if (p1CharaWarp.alpha > 0.01f) {
             val heightFactor = (1f - (-p1CharaWarp.offsetY / 260f).coerceIn(0f, 1f))
             drawUnitGroundShadow(
@@ -463,7 +479,7 @@ private fun InfiniteBg000BattleCanvas(
             )
         }
 
-        // 4. Vẽ P1 (bên trái, flipHorizontal = true để hướng mặt về P2)
+        // 4. Vẽ P1 (bên trái, nhìn sang phải)
         if (p1Bundle != null && p1CharaWarp.alpha > 0.01f) {
             val anim = p1Bundle.animations[AnimType.IDLE]
                 ?: p1Bundle.animations[AnimType.WALK]
@@ -503,7 +519,7 @@ private fun InfiniteBg000BattleCanvas(
             unitPaint.alpha = 255
         }
 
-        // 5. Vẽ P2 (bên phải, flipHorizontal = false để hướng mặt về P1)
+        // 5. Vẽ P2 (bên phải, nhìn sang trái)
         if (p2Bundle != null && p2CharaWarp.alpha > 0.01f) {
             val anim = p2Bundle.animations[AnimType.IDLE]
                 ?: p2Bundle.animations[AnimType.WALK]
@@ -543,7 +559,7 @@ private fun InfiniteBg000BattleCanvas(
             unitPaint.alpha = 255
         }
 
-        // 6. Vẽ hiệu ứng cổng dịch chuyển skill_warp_exit (30 frames) thả 2 unit xuống sân
+        // 6. Vẽ hiệu ứng cổng dịch chuyển Warp ở cả 2 bên
         val wp = warpPack
         val exitAnim = wp?.warpExitAnim
         if (wp != null && exitAnim != null) {
@@ -581,7 +597,122 @@ private fun InfiniteBg000BattleCanvas(
                     )
                 }
             }
+        } else {
+            // Cắt trực tiếp phần cổng xanh góc trên bên trái từ skill_warp.png (256x128) + vòng sáng Warp
+            val portalBmp = wp?.warpBundle?.spriteSheet
+            val portalY = groundY - h * 0.42f
+            if (p1WarpFrame in 0f..28f) {
+                drawSpriteWarpPortal(
+                    spriteSheet = portalBmp,
+                    cx = p1X,
+                    cy = portalY,
+                    groundY = groundY,
+                    frame = p1WarpFrame,
+                    srcRect = srcRect,
+                    dstRect = dstRect,
+                    paint = effectPaint
+                )
+            }
+            if (p2WarpFrame in 0f..28f) {
+                drawSpriteWarpPortal(
+                    spriteSheet = portalBmp,
+                    cx = p2X,
+                    cy = portalY,
+                    groundY = groundY,
+                    frame = p2WarpFrame,
+                    srcRect = srcRect,
+                    dstRect = dstRect,
+                    paint = effectPaint
+                )
+            }
         }
+    }
+}
+
+private fun DrawScope.drawSpriteWarpPortal(
+    spriteSheet: Bitmap?,
+    cx: Float,
+    cy: Float,
+    groundY: Float,
+    frame: Float,
+    srcRect: Rect,
+    dstRect: RectF,
+    paint: Paint
+) {
+    // 0..6f: mở rộng nhanh | 6..18f: giữ ổn định thả unit | 18..28f: thu nhỏ & biến mất
+    val openT = when {
+        frame < 6f -> (frame / 6f).coerceIn(0f, 1f)
+        frame <= 18f -> 1f
+        else -> (1f - (frame - 18f) / 10f).coerceIn(0f, 1f)
+    }
+    if (openT <= 0.01f) return
+
+    val pulse = 1f + 0.06f * sin(frame * 1.1f)
+    val portalW = 148.dp.toPx() * openT * pulse
+    val portalH = 44.dp.toPx() * openT * pulse
+
+    // Luồng sáng dịch chuyển chiếu từ cổng xuống mặt đất
+    val beamAlpha = 0.42f * openT
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF00E5FF).copy(alpha = beamAlpha),
+                Color(0xFF2979FF).copy(alpha = beamAlpha * 0.45f),
+                Color.Transparent
+            ),
+            startY = cy,
+            endY = groundY
+        ),
+        topLeft = Offset(cx - portalW * 0.36f, cy),
+        size = Size(portalW * 0.72f, (groundY - cy).coerceAtLeast(1f)),
+        blendMode = BlendMode.Plus
+    )
+
+    // Hào quang xanh quanh cổng
+    drawOval(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFF00E5FF).copy(alpha = 0.75f * openT),
+                Color(0xFF2962FF).copy(alpha = 0.30f * openT),
+                Color.Transparent
+            ),
+            center = Offset(cx, cy),
+            radius = (portalW * 0.65f).coerceAtLeast(1f)
+        ),
+        topLeft = Offset(cx - portalW * 0.65f, cy - portalH * 0.95f),
+        size = Size(portalW * 1.30f, portalH * 1.90f),
+        blendMode = BlendMode.Plus
+    )
+
+    if (spriteSheet != null && spriteSheet.width > 0 && spriteSheet.height > 0) {
+        // Nửa trái góc trên của skill_warp.png (256x128) là cổng xoáy viền xanh dương
+        srcRect.set(0, 0, spriteSheet.width / 2, (spriteSheet.height * 0.27f).toInt().coerceAtLeast(1))
+        dstRect.set(
+            cx - portalW * 0.55f,
+            cy - portalH * 0.55f,
+            cx + portalW * 0.55f,
+            cy + portalH * 0.55f
+        )
+        paint.alpha = (openT * 255f).toInt().coerceIn(0, 255)
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawBitmap(spriteSheet, srcRect, dstRect, paint)
+        }
+        paint.alpha = 255
+    } else {
+        // Fallback hình học nếu chưa có skill_warp.png
+        drawOval(
+            color = Color(0xFF060B19),
+            topLeft = Offset(cx - portalW * 0.48f, cy - portalH * 0.46f),
+            size = Size(portalW * 0.96f, portalH * 0.92f),
+            alpha = openT
+        )
+        drawOval(
+            color = Color(0xFF00E5FF),
+            topLeft = Offset(cx - portalW * 0.48f, cy - portalH * 0.46f),
+            size = Size(portalW * 0.96f, portalH * 0.92f),
+            alpha = openT,
+            style = Stroke(width = 3.dp.toPx())
+        )
     }
 }
 
