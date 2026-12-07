@@ -269,7 +269,7 @@ private fun HinaTbcBookRoot(
             return@LaunchedEffect
         }
         when (stage) {
-            AppStage.LOBBY, AppStage.CAT_SOLOS, AppStage.STORY_MODE, AppStage.STORY_VN -> {
+            AppStage.LOBBY, AppStage.CAT_SOLOS -> {
                 onAudioZoneChanged(ActiveAudioZone.LOBBY)
             }
             AppStage.CAT_ARMY_LIST, AppStage.CAT_DETAIL -> {
@@ -278,9 +278,9 @@ private fun HinaTbcBookRoot(
                     runCatching { lobbyMedia.startCatArmyBgm() }
                 }
             }
-            AppStage.SPLASH, AppStage.ANIM_DOWNLOAD -> {
+            AppStage.STORY_MODE, AppStage.STORY_VN, AppStage.SPLASH, AppStage.ANIM_DOWNLOAD -> {
                 onAudioZoneChanged(ActiveAudioZone.NONE)
-                runCatching { lobbyMedia.pauseBgm() }
+                runCatching { lobbyMedia.stopBgm() }
             }
         }
     }
@@ -475,6 +475,7 @@ private fun HinaTbcBookRoot(
                         script = script,
                         catGroups = catGroups,
                         animLoader = animLoader,
+                        isMuted = isMuted,
                         onFinishVn = { _ ->
                             doorController.navigate {
                                 returnToChapterSelect = true
