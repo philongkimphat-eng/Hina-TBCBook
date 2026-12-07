@@ -9,7 +9,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -29,13 +28,11 @@ data class CharaWarpPose(
 )
 
 /**
- * Đọc trực tiếp hiệu ứng chiến đấu từ app/src/main/assets/battle-effects.zip (không giải nén ra bộ nhớ máy),
- * có fallback sang thư mục assets/battle/effects/ nếu có tệp rời.
+ * Đọc trực tiếp hiệu ứng chiến đấu từ battle_effects.zip trong assets
+ * (hỗ trợ assets/battle_effects.zip, assets/battle/effects/battle_effects.zip hoặc thư mục giải nén rời).
  */
 object BattleEffectLoader {
 
-    private const val ZIP_ASSET_PATH = "battle-effects.zip"
-    private const val LOOSE_EFFECTS_DIR = "battle/effects"
     private val DISCRETE_MODS = setOf(0, 1, 2, 3, 13, 14)
 
     @Volatile
@@ -44,14 +41,26 @@ object BattleEffectLoader {
     fun loadWarpEffectPack(context: Context): WarpEffectPack? {
         cachedWarpPack?.let { return it }
 
-        val entries = readPrefixedEntriesFromZip(context, "skill_warp")
+        val entries = readPrefixedEntriesFromAssetsZip(context, "skill_warp")
 
         fun readFileBytes(folder: String, fileName: String): ByteArray? {
             val key = fileName.lowercase(Locale.US)
             entries[key]?.let { return it }
-            return runCatching {
-                context.assets.open("$LOOSE_EFFECTS_DIR/$folder/$fileName").use { it.readBytes() }
-            }.getOrNull()
+
+            val looseRoots = listOf(
+                "battle/effects/$folder/$fileName",
+                "battle/effects/battle_effects/$folder/$fileName",
+                "battle_effects/$folder/$fileName",
+                "effects/$folder/$fileName",
+                "$folder/$fileName"
+            )
+            for (path in looseRoots) {
+                val bytes = runCatching {
+                    context.assets.open(path).use { it.readBytes() }
+                }.getOrNull()
+                if (bytes != null) return bytes
+            }
+            return null
         }
 
         fun readFileText(folder: String, fileName: String): String? =
@@ -140,26 +149,59 @@ object BattleEffectLoader {
         )
     }
 
-    private fun readPrefixedEntriesFromZip(context: Context, prefixLower: String): Map<String, ByteArray> {
+    private fun findEffectZipAssetPaths(context: Context): List<String> {
+        val candidates = LinkedHashSet<String>().apply {
+            add("battle_effects.zip")
+            add("battle-effects.zip")
+            add("battle/effects/battle_effects.zip")
+            add("battle/effects/battle-effects.zip")
+            add("battle/battle_effects.zip")
+            add("battle/battle-effects.zip")
+            add("effects/battle_effects.zip")
+            add("effects/battle-effects.zip")
+        }
+
+        val scanDirs = listOf("", "battle", "battle/effects", "effects")
+        for (dir in scanDirs) {
+            val names = runCatching { context.assets.list(dir) }.getOrNull() ?: continue
+            for (name in names) {
+                if (name.endsWith(".zip", ignoreCase = true) &&
+                    (name.contains("effect", ignoreCase = true) || name.contains("warp", ignoreCase = true))
+                ) {
+                    candidates.add(if (dir.isEmpty()) name else "$dir/$name")
+                }
+            }
+        }
+        return candidates.toList()
+    }
+
+    private fun readPrefixedEntriesFromAssetsZip(context: Context, prefixLower: String): Map<String, ByteArray> {
         val result = HashMap<String, ByteArray>()
-        runCatching {
-            context.assets.open(ZIP_ASSET_PATH).use { rawIn ->
-                ZipInputStream(BufferedInputStream(rawIn, 64 * 1024)).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory) {
-                            val baseName = entry.name
-                                .substringAfterLast('/')
-                                .substringAfterLast('\\')
-                                .lowercase(Locale.US)
-                            if (baseName.startsWith(prefixLower)) {
-                                result[baseName] = zis.readBytes()
+        for (zipAssetPath in findEffectZipAssetPaths(context)) {
+            val opened = runCatching {
+                context.assets.open(zipAssetPath).use { rawIn ->
+                    ZipInputStream(BufferedInputStream(rawIn, 64 * 1024)).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory) {
+                                val baseName = entry.name
+                                    .substringAfterLast('/')
+                                    .substringAfterLast('\\')
+                                    .lowercase(Locale.US)
+                                if (baseName.startsWith(prefixLower)) {
+                                    result[baseName] = zis.readBytes()
+                                }
                             }
+                            zis.closeEntry()
+                            entry = zis.nextEntry
                         }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
                     }
                 }
+                true
+            }.getOrDefault(false)
+
+            if (opened && result.isNotEmpty()) {
+                return result
             }
         }
         return result
