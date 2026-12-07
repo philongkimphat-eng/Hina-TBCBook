@@ -32,7 +32,8 @@ data class StoryUnitStats(
     val attackDamage: Int,
     val attackRange: Int,
     val knockbacks: Int,
-    val tbaFrames: Int
+    val tbaFrames: Int,
+    val cooldownSeconds: Float = 5f
 )
 
 data class SummonedStoryUnit(
@@ -49,6 +50,14 @@ object StoryUnitStatsResolver {
     const val BAHAMUT_CAT_ID = 25
     const val BAHAMUT_FORM_2_INDEX = 1
 
+    private val COOLDOWN_BY_CAT_ID: Map<Int, Float> = mapOf(
+        0 to 5f,   // Cat: 5s
+        1 to 5f,   // Tank Cat: 5s
+        2 to 9f,   // Axe Cat: 9s
+        3 to 15f,  // Gross Cat: 15s
+        4 to 10f   // Cow Cat: 10s
+    )
+
     private val FALLBACK_STATS_BY_ID_AND_FORM: Map<Pair<Int, Int>, StoryUnitStats> = mapOf(
         // Bahamut Form 2 (Crazed Bahamut Cat - Level 1 base)
         (25 to 1) to StoryUnitStats(
@@ -60,7 +69,8 @@ object StoryUnitStatsResolver {
             attackDamage = 5000,
             attackRange = 450,
             knockbacks = 3,
-            tbaFrames = 220
+            tbaFrames = 220,
+            cooldownSeconds = 0f
         ),
         // 5 Normal Cat đầu tiên (Form 1 - Level 1 base)
         (0 to 0) to StoryUnitStats(
@@ -72,7 +82,8 @@ object StoryUnitStatsResolver {
             attackDamage = 8,
             attackRange = 140,
             knockbacks = 3,
-            tbaFrames = 37
+            tbaFrames = 37,
+            cooldownSeconds = 5f
         ),
         (1 to 0) to StoryUnitStats(
             catId = 1,
@@ -83,7 +94,8 @@ object StoryUnitStatsResolver {
             attackDamage = 2,
             attackRange = 110,
             knockbacks = 1,
-            tbaFrames = 67
+            tbaFrames = 67,
+            cooldownSeconds = 5f
         ),
         (2 to 0) to StoryUnitStats(
             catId = 2,
@@ -94,7 +106,8 @@ object StoryUnitStatsResolver {
             attackDamage = 25,
             attackRange = 130,
             knockbacks = 3,
-            tbaFrames = 37
+            tbaFrames = 37,
+            cooldownSeconds = 9f
         ),
         (3 to 0) to StoryUnitStats(
             catId = 3,
@@ -105,7 +118,8 @@ object StoryUnitStatsResolver {
             attackDamage = 50,
             attackRange = 350,
             knockbacks = 3,
-            tbaFrames = 77
+            tbaFrames = 77,
+            cooldownSeconds = 15f
         ),
         (4 to 0) to StoryUnitStats(
             catId = 4,
@@ -116,7 +130,8 @@ object StoryUnitStatsResolver {
             attackDamage = 15,
             attackRange = 140,
             knockbacks = 3,
-            tbaFrames = 13
+            tbaFrames = 13,
+            cooldownSeconds = 10f
         )
     )
 
@@ -139,7 +154,7 @@ object StoryUnitStatsResolver {
     }
 
     /**
-     * Lấy 5 Normal Cat đầu tiên (ID 0..4, Form 1 -> formIndex = 0, chỉ số Level 1)
+     * Lấy 5 Normal Cat đầu tiên (ID 0..4, Form 1 -> formIndex = 0, chỉ số Level 1 & thời gian cooldown riêng)
      */
     fun resolveFirstFiveNormalCats(
         context: Context,
@@ -171,7 +186,8 @@ object StoryUnitStatsResolver {
                 attackDamage = 10,
                 attackRange = 140,
                 knockbacks = 3,
-                tbaFrames = 40
+                tbaFrames = 40,
+                cooldownSeconds = COOLDOWN_BY_CAT_ID[catId] ?: 5f
             )
 
         val grp = catGroups.firstOrNull { it.id == catId }
@@ -210,6 +226,8 @@ object StoryUnitStatsResolver {
             }
         }
 
+        val resolvedCooldown = COOLDOWN_BY_CAT_ID[catId] ?: fallback.cooldownSeconds
+
         return StoryUnitStats(
             catId = catId,
             formIndex = formIndex,
@@ -219,12 +237,13 @@ object StoryUnitStatsResolver {
             attackDamage = if (atk > 0) atk else fallback.attackDamage,
             attackRange = if (range > 0) range else fallback.attackRange,
             knockbacks = if (kb > 0) kb else fallback.knockbacks,
-            tbaFrames = if (tba > 0) tba else fallback.tbaFrames
+            tbaFrames = if (tba > 0) tba else fallback.tbaFrames,
+            cooldownSeconds = resolvedCooldown
         )
     }
 
     /**
-     * Nạp icon unit (qua IconPackLoader, thư mục assets icons, hoặc trích xuất từ sprite animation nếu thiếu file icon).
+     * Nạp icon unit nguyên bản (đã có viền sẵn trong tài nguyên game).
      */
     fun loadUnitIconBitmap(
         context: Context,
@@ -233,13 +252,11 @@ object StoryUnitStatsResolver {
         catId: Int,
         formIndex: Int
     ): ImageBitmap? {
-        // 1. Thử nạp qua IconPackLoader sẵn có của app
         if (iconLoader != null) {
             val fromLoader = invokeIconLoader(iconLoader, catId, formIndex)
             if (fromLoader != null) return fromLoader
         }
 
-        // 2. Thử nạp trực tiếp từ assets theo quy ước đặt tên icon TBC (f = Form 1, c = Form 2, s = Form 3)
         val formLetter = when (formIndex) {
             0 -> "f"
             1 -> "c"
@@ -264,7 +281,6 @@ object StoryUnitStatsResolver {
             if (bmp != null) return bmp.asImageBitmap()
         }
 
-        // 3. Fallback: Vẽ chân dung unit từ frame IDLE của AnimPackLoader để luôn có icon sắc nét
         if (animLoader != null) {
             val bundle = runCatching {
                 animLoader.loadCatAnim(catId, formIndex) ?: animLoader.loadCatAnim(catId, 0)
