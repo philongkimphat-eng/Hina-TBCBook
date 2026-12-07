@@ -545,7 +545,7 @@ private fun BahamutChapterSelectScreen(
     var selectedIdx by remember { mutableIntStateOf(0) }
     var stageSheetChapter by remember { mutableStateOf<BahamutStoryChapter?>(null) }
     var toastText by remember { mutableStateOf<String?>(null) }
-    var chapterArts by remember { mutableStateOf>(emptyMap()) }
+    var chapterArts by remember { mutableStateOf(emptyMap<Int, ImageBitmap>()) }
     var heroBanner by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val listState = rememberLazyListState()
