@@ -86,13 +86,13 @@ private enum class LobbyIconKind {
 }
 
 private enum class BattleModeCardKind {
-    CAT_SOLOS, RANKING, CUSTOM_MAP
+    CAT_SOLOS, RANKING, STORY_MODE
 }
 
 private data class BattleModeArtworks(
     val catSolos: ImageBitmap? = null,
     val ranking: ImageBitmap? = null,
-    val customMap: ImageBitmap? = null
+    val storyMode: ImageBitmap? = null
 )
 
 private val TBC_INK = Color(0xFF1A0F07)
@@ -153,7 +153,7 @@ private fun comicCardShape(tiltPx: Float): Shape = GenericShape { size, _ ->
 }
 
 private fun loadFirstMatchingAssetBitmap(context: Context, baseNames: List<String>): ImageBitmap? {
-    val folders = listOf("battle/", "", "lobby/", "images/")
+    val folders = listOf("battle/", "story/", "", "lobby/", "images/")
     val exts = listOf(".png", ".jpg", ".jpeg", ".webp")
     for (folder in folders) {
         for (name in baseNames) {
@@ -182,9 +182,9 @@ private fun loadBattleModeArtworks(context: Context): BattleModeArtworks {
             context,
             listOf("ranking", "rank", "battle_ranking", "battle_2")
         ),
-        customMap = loadFirstMatchingAssetBitmap(
+        storyMode = loadFirstMatchingAssetBitmap(
             context,
-            listOf("custom_map", "custommap", "custom", "battle_custom_map", "battle_3")
+            listOf("story_mode", "storymode", "story", "bahamut_story", "custom_map", "custommap", "custom", "battle_3")
         )
     )
 }
@@ -198,7 +198,8 @@ fun MainLobbyScreen(
     visitTrigger: Int,
     onOpenDownloads: () -> Unit,
     onOpenCatArmy: () -> Unit = {},
-    onOpenCatSolos: () -> Unit = {}
+    onOpenCatSolos: () -> Unit = {},
+    onOpenStoryMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var refreshNonce by remember { mutableIntStateOf(0) }
@@ -509,6 +510,10 @@ fun MainLobbyScreen(
                 lobbyMedia.playButtonClick()
                 onOpenCatSolos()
             },
+            onOpenStoryMode = {
+                lobbyMedia.playButtonClick()
+                onOpenStoryMode()
+            },
             onCardTap = { lobbyMedia.playButtonClick() }
         )
     }
@@ -520,6 +525,7 @@ private fun BattleModeSelectOverlay(
     artworks: BattleModeArtworks,
     onDismiss: () -> Unit,
     onOpenCatSolos: () -> Unit,
+    onOpenStoryMode: () -> Unit,
     onCardTap: () -> Unit
 ) {
     BackHandler(enabled = visible) {
@@ -685,10 +691,10 @@ private fun BattleModeSelectOverlay(
 
                     val p2 = cardAnims[2].value
                     TbcBattleModeCard(
-                        title = "Custom map",
-                        subtitle = "Build & play custom stages",
-                        kind = BattleModeCardKind.CUSTOM_MAP,
-                        artwork = artworks.customMap,
+                        title = "Story Mode",
+                        subtitle = "Story chapters & chronicles",
+                        kind = BattleModeCardKind.STORY_MODE,
+                        artwork = artworks.storyMode,
                         accentColor = Color(0xFF00A859),
                         fallbackTint = Color(0xFF81C784),
                         modifier = Modifier
@@ -698,7 +704,7 @@ private fun BattleModeSelectOverlay(
                                 translationX = (1f - p2) * slideStartPx
                                 alpha = (p2 * 1.35f).coerceIn(0f, 1f)
                             },
-                        onClick = onCardTap
+                        onClick = onOpenStoryMode
                     )
                 }
 
@@ -944,28 +950,25 @@ private fun DrawScope.drawBattleCardMiniIcon(
             drawPath(crown, color = accentColor.copy(alpha = 0.45f))
             drawPath(crown, color = primaryColor, style = stroke)
         }
-        BattleModeCardKind.CUSTOM_MAP -> {
-            drawRoundRect(
-                color = accentColor.copy(alpha = 0.35f),
-                topLeft = Offset(w * 0.18f, h * 0.14f),
-                size = Size(w * 0.64f, h * 0.72f),
-                cornerRadius = CornerRadius(w * 0.12f, w * 0.12f)
-            )
-            drawRoundRect(
-                color = primaryColor,
-                topLeft = Offset(w * 0.18f, h * 0.14f),
-                size = Size(w * 0.64f, h * 0.72f),
-                cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
-                style = stroke
-            )
-            val mPath = Path().apply {
-                moveTo(w * 0.32f, h * 0.66f)
-                lineTo(w * 0.32f, h * 0.34f)
-                lineTo(w * 0.50f, h * 0.52f)
-                lineTo(w * 0.68f, h * 0.34f)
-                lineTo(w * 0.68f, h * 0.66f)
+        BattleModeCardKind.STORY_MODE -> {
+            val leftPage = Path().apply {
+                moveTo(w * 0.14f, h * 0.22f)
+                lineTo(w * 0.50f, h * 0.30f)
+                lineTo(w * 0.50f, h * 0.82f)
+                lineTo(w * 0.14f, h * 0.74f)
+                close()
             }
-            drawPath(mPath, color = primaryColor, style = stroke)
+            val rightPage = Path().apply {
+                moveTo(w * 0.86f, h * 0.22f)
+                lineTo(w * 0.50f, h * 0.30f)
+                lineTo(w * 0.50f, h * 0.82f)
+                lineTo(w * 0.86f, h * 0.74f)
+                close()
+            }
+            drawPath(leftPage, color = accentColor.copy(alpha = 0.40f))
+            drawPath(rightPage, color = accentColor.copy(alpha = 0.40f))
+            drawPath(leftPage, color = primaryColor, style = stroke)
+            drawPath(rightPage, color = primaryColor, style = stroke)
         }
     }
 }
