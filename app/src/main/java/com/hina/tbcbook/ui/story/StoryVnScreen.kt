@@ -1,5 +1,6 @@
 package com.hina.tbcbook.ui.story
 
+import android.graphics.LightingColorFilter
 import android.graphics.Paint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -72,6 +73,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 
+private enum class OpeningPhase {
+    DOOR_OPENING,
+    CHAPTER_BANNER,
+    CHARACTER_ENTRANCE,
+    DIALOGUE_ACTIVE
+}
+
 @Composable
 fun StoryVnScreen(
     script: StoryVnScript,
@@ -103,7 +111,9 @@ fun StoryVnScreen(
     var showNameInputDialog by remember { mutableStateOf(false) }
     var nameInputCompletedForStep by remember { mutableIntStateOf(-1) }
     var isFadingToBlack by remember { mutableStateOf(false) }
-    var showCenterChapterTitle by remember { mutableStateOf(true) }
+
+    var openingPhase by remember(script.stageCode) { mutableStateOf(OpeningPhase.DOOR_OPENING) }
+    var showCenterChapterTitle by remember(script.stageCode) { mutableStateOf(false) }
 
     val activeStep = script.steps.getOrNull(stepIndex) ?: script.steps.last()
     val segments = activeStep.segments
@@ -130,7 +140,7 @@ fun StoryVnScreen(
         }
     }
 
-    // Nạp bundle animation nhân vật
+    // Nạp sẵn bundle animation nhân vật ngay khi vào màn (khi chưa hiển thị)
     var actorBundle by remember { mutableStateOf<UnitAnimBundle?>(null) }
     LaunchedEffect(activeStep.speakerCatId, activeStep.speakerFormIndex, animLoader) {
         val catId = activeStep.speakerCatId
@@ -168,35 +178,92 @@ fun StoryVnScreen(
         }
     }
 
-    // Hoạt ảnh chuyển động nhân vật
+    // Hoạt ảnh chuyển động & độ sáng của nhân vật
     val actorAlpha = remember { Animatable(0f) }
-    val actorOffsetX = remember { Animatable(0f) }
+    val actorBrightness = remember { Animatable(0.12f) }
+    val actorOffsetX = remember { Animatable(-48f) }
     val actorOffsetY = remember { Animatable(0f) }
     val actorSquashX = remember { Animatable(1f) }
     val actorSquashY = remember { Animatable(1f) }
 
+    val dialogueAreaAlpha = remember { Animatable(0f) }
     val blackoutAlpha = remember { Animatable(0f) }
 
-    // Banner tiêu đề chương ở giữa màn hình: hiện từ từ rồi tan biến dần
+    // Nhịp đạo diễn mở màn tuần tự:
+    // 1. Chờ cửa trượt mở hẳn -> 2. Hiện tiêu đề chương rồi tan dần -> 3. Nhân vật hiện sáng dần & trượt vào -> 4. Mở thoại
     LaunchedEffect(script.stageCode) {
-        showCenterChapterTitle = true
-        delay(2200L)
+        openingPhase = OpeningPhase.DOOR_OPENING
         showCenterChapterTitle = false
-    }
+        actorAlpha.snapTo(0f)
+        actorBrightness.snapTo(0.12f)
+        actorOffsetX.snapTo(if (activeStep.actorSide == VnActorSide.LEFT) -48f else 48f)
+        dialogueAreaAlpha.snapTo(0f)
 
-    // Hiệu ứng xuất hiện nhân vật mượt mà
-    LaunchedEffect(activeStep.speakerCatId, activeStep.hideActor) {
-        if (activeStep.hideActor || activeStep.speakerCatId == null) {
-            actorAlpha.animateTo(0f, tween(240))
-        } else if (actorAlpha.value < 0.99f) {
-            actorOffsetX.snapTo(if (activeStep.actorSide == VnActorSide.LEFT) -36f else 36f)
+        // Bước 1: Chờ cánh cửa trượt mở hoàn toàn
+        delay(650L)
+        if (openingPhase != OpeningPhase.DOOR_OPENING) return@LaunchedEffect
+
+        // Bước 2: Tiêu đề chương hiện từ từ ở giữa màn hình rồi tan biến dần
+        openingPhase = OpeningPhase.CHAPTER_BANNER
+        showCenterChapterTitle = true
+        delay(2050L)
+        if (openingPhase != OpeningPhase.CHAPTER_BANNER) return@LaunchedEffect
+
+        showCenterChapterTitle = false
+        delay(650L)
+        if (openingPhase != OpeningPhase.CHAPTER_BANNER) return@LaunchedEffect
+
+        // Bước 3: Khoảnh khắc gặp nhân vật — hiện mờ từ bóng tối, sáng dần và trượt nhẹ vào vị trí
+        openingPhase = OpeningPhase.CHARACTER_ENTRANCE
+        if (!activeStep.hideActor && activeStep.speakerCatId != null) {
             launch {
                 actorOffsetX.animateTo(
-                    0f,
-                    spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow)
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 950, easing = FastOutSlowInEasing)
                 )
             }
-            actorAlpha.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+            launch {
+                actorBrightness.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
+                )
+            }
+            actorAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
+            )
+            // Giữ thêm 1 nhịp ngắn để người xem kịp nhìn thấy cô ấy trước khi cất tiếng
+            delay(260L)
+        }
+        if (openingPhase != OpeningPhase.CHARACTER_ENTRANCE) return@LaunchedEffect
+
+        // Bước 4: Mở vùng thoại và bắt đầu câu đầu tiên
+        openingPhase = OpeningPhase.DIALOGUE_ACTIVE
+        dialogueAreaAlpha.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+        )
+    }
+
+    // Xử lý ẩn/hiện nhân vật khi đổi nhân vật ở các bước thoại về sau
+    LaunchedEffect(activeStep.speakerCatId, activeStep.hideActor, openingPhase) {
+        if (openingPhase == OpeningPhase.DOOR_OPENING || openingPhase == OpeningPhase.CHAPTER_BANNER) {
+            return@LaunchedEffect
+        }
+        if (openingPhase == OpeningPhase.CHARACTER_ENTRANCE) return@LaunchedEffect
+
+        if (activeStep.hideActor || activeStep.speakerCatId == null) {
+            actorAlpha.animateTo(0f, tween(260))
+        } else if (actorAlpha.value < 0.99f) {
+            actorOffsetX.snapTo(if (activeStep.actorSide == VnActorSide.LEFT) -40f else 40f)
+            actorBrightness.snapTo(0.2f)
+            launch {
+                actorOffsetX.animateTo(0f, tween(650, easing = FastOutSlowInEasing))
+            }
+            launch {
+                actorBrightness.animateTo(1f, tween(700, easing = FastOutSlowInEasing))
+            }
+            actorAlpha.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
         }
     }
 
@@ -235,8 +302,13 @@ fun StoryVnScreen(
         }
     }
 
-    // Chạy chữ từng ký tự + phát voice (nếu có file trong assets) + kích hoạt diễn xuất
-    LaunchedEffect(stepIndex, safeSegIdx, username) {
+    // Chỉ bắt đầu gõ chữ và phát voice khi openingPhase đạt DIALOGUE_ACTIVE
+    LaunchedEffect(openingPhase, stepIndex, safeSegIdx, username) {
+        if (openingPhase != OpeningPhase.DIALOGUE_ACTIVE) {
+            revealedCharsInCurrentSeg = 0
+            return@LaunchedEffect
+        }
+
         revealedCharsInCurrentSeg = 0
         triggerActorMotion(currentSeg.motionOnStart)
         if (!isFastForward) {
@@ -245,7 +317,7 @@ fun StoryVnScreen(
 
         val fullLen = currentSeg.text.length
         while (revealedCharsInCurrentSeg < fullLen) {
-            val charDelay = if (isFastForward) 6L else 26L
+            val charDelay = if (isFastForward) 6L else 28L
             delay(charDelay)
             val stepChars = if (isFastForward) 3 else 1
             revealedCharsInCurrentSeg = (revealedCharsInCurrentSeg + stepChars).coerceAtMost(fullLen)
@@ -253,8 +325,12 @@ fun StoryVnScreen(
     }
 
     // Mở hộp nhập tên sau khi câu hỏi tên chạy xong
-    LaunchedEffect(stepIndex, isStepFullyTyped) {
-        if (activeStep.requestNameInputAfter && isStepFullyTyped && nameInputCompletedForStep != stepIndex) {
+    LaunchedEffect(openingPhase, stepIndex, isStepFullyTyped) {
+        if (openingPhase == OpeningPhase.DIALOGUE_ACTIVE &&
+            activeStep.requestNameInputAfter &&
+            isStepFullyTyped &&
+            nameInputCompletedForStep != stepIndex
+        ) {
             delay(280L)
             isFastForward = false
             showNameInputDialog = true
@@ -262,7 +338,8 @@ fun StoryVnScreen(
     }
 
     // Tự động tua nhanh khi bật nút AUTO
-    LaunchedEffect(isFastForward, stepIndex, safeSegIdx, isCurrentSegTyping, showNameInputDialog) {
+    LaunchedEffect(openingPhase, isFastForward, stepIndex, safeSegIdx, isCurrentSegTyping, showNameInputDialog) {
+        if (openingPhase != OpeningPhase.DIALOGUE_ACTIVE) return@LaunchedEffect
         if (!isFastForward || showNameInputDialog || isFadingToBlack) return@LaunchedEffect
         if (!isCurrentSegTyping) {
             if (activeStep.requestNameInputAfter && nameInputCompletedForStep != stepIndex) {
@@ -285,10 +362,22 @@ fun StoryVnScreen(
         }
     }
 
+    fun skipIntroToDialogue() {
+        showCenterChapterTitle = false
+        openingPhase = OpeningPhase.DIALOGUE_ACTIVE
+        scope.launch {
+            actorOffsetX.snapTo(0f)
+            actorBrightness.snapTo(1f)
+            actorAlpha.snapTo(if (!activeStep.hideActor && activeStep.speakerCatId != null) 1f else 0f)
+            dialogueAreaAlpha.snapTo(1f)
+        }
+    }
+
     fun finishScriptWithBlackout(skipped: Boolean) {
         if (isFadingToBlack) return
         isFadingToBlack = true
         isFastForward = false
+        showCenterChapterTitle = false
         storyAudio.stopVoice()
         scope.launch {
             blackoutAlpha.animateTo(
@@ -303,6 +392,12 @@ fun StoryVnScreen(
     fun handleAdvanceTap() {
         if (showNameInputDialog || isFadingToBlack) return
         storyAudio.playStoryTapSfx()
+
+        // Nếu chạm trong lúc đang chiếu mở màn (tiêu đề chương / nhân vật xuất hiện), chuyển thẳng vào hội thoại
+        if (openingPhase != OpeningPhase.DIALOGUE_ACTIVE) {
+            skipIntroToDialogue()
+            return
+        }
 
         if (isCurrentSegTyping) {
             revealedCharsInCurrentSeg = currentSeg.text.length
@@ -360,115 +455,130 @@ fun StoryVnScreen(
                 onClick = { handleAdvanceTap() }
             )
     ) {
-        // 1. Sân khấu nhân vật cỡ lớn tự nhiên (nửa trên nổi rõ, phần chân chìm sau lớp phủ thoại bên dưới)
-        VnCharacterStageLayer(
-            bundle = actorBundle,
-            side = activeStep.actorSide,
-            alpha = actorAlpha.value,
-            offsetXDp = actorOffsetX.value,
-            offsetYDp = actorOffsetY.value,
-            squashX = actorSquashX.value,
-            squashY = actorSquashY.value
-        )
+        // 1. Sân khấu nhân vật cỡ lớn (hiện mờ + sáng dần + trượt nhẹ vào từ giai đoạn CHARACTER_ENTRANCE)
+        if (openingPhase == OpeningPhase.CHARACTER_ENTRANCE || openingPhase == OpeningPhase.DIALOGUE_ACTIVE) {
+            VnCharacterStageLayer(
+                bundle = actorBundle,
+                side = activeStep.actorSide,
+                alpha = actorAlpha.value,
+                brightness = actorBrightness.value,
+                offsetXDp = actorOffsetX.value,
+                offsetYDp = actorOffsetY.value,
+                squashX = actorSquashX.value,
+                squashY = actorSquashY.value
+            )
+        }
 
-        // 2. Lớp phủ nền tối chuyển sắc (gradient) ở phần dưới màn hình để hiển thị hội thoại tự nhiên
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(0.46f)
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.32f to Color(0x990A0603),
-                        0.62f to Color(0xE00A0603),
-                        1.0f to Color(0xFA060402)
-                    )
-                )
-        )
-
-        // 3. Nội dung hội thoại (Tên nhân vật + Đường kẻ mờ dần sang phải + Lời thoại)
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(0.84f)
-                .padding(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            if (speakerDisplayName.isNotBlank()) {
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TbcOutlinedText(
-                        text = speakerDisplayName,
-                        fontSize = 20.sp,
-                        fillColor = Color.White,
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 3.2.dp,
-                        letterSpacing = 0.6.sp,
-                        textAlign = TextAlign.Start
-                    )
-
-                    if (!activeStep.speakerSubtitle.isNullOrBlank()) {
-                        Text(
-                            text = activeStep.speakerSubtitle,
-                            color = TbcPalette.GoldTop,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(bottom = 2.dp)
+        // 2. Lớp phủ nền tối chuyển sắc (gradient) ở đáy màn hình — chỉ hiện khi vào hội thoại
+        if (dialogueAreaAlpha.value > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.46f)
+                    .graphicsLayer { alpha = dialogueAreaAlpha.value }
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.32f to Color(0x990A0603),
+                            0.62f to Color(0xE00A0603),
+                            1.0f to Color(0xFA060402)
                         )
+                    )
+            )
+
+            // 3. Nội dung hội thoại (Tên nhân vật + Đường kẻ mờ dần sang phải + Lời thoại)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(0.84f)
+                    .padding(bottom = 18.dp)
+                    .graphicsLayer { alpha = dialogueAreaAlpha.value },
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                if (speakerDisplayName.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TbcOutlinedText(
+                            text = speakerDisplayName,
+                            fontSize = 20.sp,
+                            fillColor = Color.White,
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 3.2.dp,
+                            letterSpacing = 0.6.sp,
+                            textAlign = TextAlign.Start
+                        )
+
+                        if (!activeStep.speakerSubtitle.isNullOrBlank()) {
+                            Text(
+                                text = activeStep.speakerSubtitle,
+                                color = TbcPalette.GoldTop,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
                     }
+
+                    // Đường kẻ mảnh tông vàng TBC mờ dần sang phải
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.6.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to TbcPalette.GoldMid.copy(alpha = 0.85f),
+                                    0.55f to TbcPalette.GoldMid.copy(alpha = 0.32f),
+                                    1.0f to Color.Transparent
+                                )
+                            )
+                    )
                 }
 
-                // Đường kẻ mảnh tông vàng TBC mờ dần sang phải
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.6.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                0.0f to TbcPalette.GoldMid.copy(alpha = 0.85f),
-                                0.55f to TbcPalette.GoldMid.copy(alpha = 0.32f),
-                                1.0f to Color.Transparent
-                            )
-                        )
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp)
-                    .padding(end = 26.dp)
-            ) {
-                Text(
-                    text = displayedBoxText,
-                    color = Color(0xFFFFF8E8),
-                    fontSize = 16.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 24.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                val showChoicesNow = isStepFullyTyped && activeStep.choices.isNotEmpty() && !showNameInputDialog
-                if (!isCurrentSegTyping && !showChoicesNow && !showNameInputDialog && !isFadingToBlack) {
+                        .height(68.dp)
+                        .padding(end = 26.dp)
+                ) {
                     Text(
-                        text = "▼",
-                        color = TbcPalette.GoldTop,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Black,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset(x = 22.dp, y = arrowBounce.dp)
+                        text = displayedBoxText,
+                        color = Color(0xFFFFF8E8),
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 24.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
                     )
+
+                    val showChoicesNow = isStepFullyTyped && activeStep.choices.isNotEmpty() && !showNameInputDialog
+                    if (openingPhase == OpeningPhase.DIALOGUE_ACTIVE &&
+                        !isCurrentSegTyping &&
+                        !showChoicesNow &&
+                        !showNameInputDialog &&
+                        !isFadingToBlack
+                    ) {
+                        Text(
+                            text = "▼",
+                            color = TbcPalette.GoldTop,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 22.dp, y = arrowBounce.dp)
+                        )
+                    }
                 }
             }
         }
 
         // 4. Thanh lựa chọn hiện phía trên vùng thoại (vd: [ không nhớ gì cả. ])
-        val showChoices = isStepFullyTyped && activeStep.choices.isNotEmpty() && !showNameInputDialog
+        val showChoices = openingPhase == OpeningPhase.DIALOGUE_ACTIVE &&
+            isStepFullyTyped &&
+            activeStep.choices.isNotEmpty() &&
+            !showNameInputDialog
         AnimatedVisibility(
             visible = showChoices,
             enter = fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 2 },
@@ -499,87 +609,98 @@ fun StoryVnScreen(
             }
         }
 
-        // 5. Thanh điều khiển góc trên (Nhãn ải bên trái, nút AUTO & SKIP gọn đẹp bên phải)
-        Row(
+        // 5. Thanh điều khiển góc trên (chỉ hiện rõ sau khi cửa mở xong)
+        AnimatedVisibility(
+            visible = openingPhase != OpeningPhase.DOOR_OPENING,
+            enter = fadeIn(tween(400)),
+            exit = fadeOut(tween(200)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x991A0F07))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(TbcPalette.GoldMid)
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = script.stageCode,
-                        color = TbcPalette.Ink,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
-                Text(
-                    text = script.stageTitle,
-                    color = TbcPalette.CreamTop.copy(alpha = 0.9f),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TbcComicActionButton(
-                    label = if (isFastForward) "AUTO ON" else "AUTO",
-                    onClick = {
-                        storyAudio.playStoryTapSfx()
-                        isFastForward = !isFastForward
-                    },
-                    topColor = if (isFastForward) TbcPalette.GreenTop else TbcPalette.CreamTop,
-                    botColor = if (isFastForward) TbcPalette.GreenBot else TbcPalette.CreamBot,
-                    textColor = Color.White,
-                    fontSize = 11.5.sp,
-                    cornerRadius = 9.dp,
-                    horizontalPadding = 14.dp,
-                    modifier = Modifier.height(32.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x991A0F07))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(TbcPalette.GoldMid)
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = script.stageCode,
+                            color = TbcPalette.Ink,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    Text(
+                        text = script.stageTitle,
+                        color = TbcPalette.CreamTop.copy(alpha = 0.9f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-                TbcComicActionButton(
-                    label = "SKIP ⏭",
-                    onClick = {
-                        storyAudio.playStoryTapSfx()
-                        finishScriptWithBlackout(skipped = true)
-                    },
-                    topColor = TbcPalette.GoldTop,
-                    botColor = TbcPalette.OrangeHot,
-                    textColor = Color.White,
-                    fontSize = 11.5.sp,
-                    cornerRadius = 9.dp,
-                    horizontalPadding = 14.dp,
-                    modifier = Modifier.height(32.dp)
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TbcComicActionButton(
+                        label = if (isFastForward) "AUTO ON" else "AUTO",
+                        onClick = {
+                            storyAudio.playStoryTapSfx()
+                            if (openingPhase != OpeningPhase.DIALOGUE_ACTIVE) {
+                                skipIntroToDialogue()
+                            }
+                            isFastForward = !isFastForward
+                        },
+                        topColor = if (isFastForward) TbcPalette.GreenTop else TbcPalette.CreamTop,
+                        botColor = if (isFastForward) TbcPalette.GreenBot else TbcPalette.CreamBot,
+                        textColor = Color.White,
+                        fontSize = 11.5.sp,
+                        cornerRadius = 9.dp,
+                        horizontalPadding = 14.dp,
+                        modifier = Modifier.height(32.dp)
+                    )
+
+                    TbcComicActionButton(
+                        label = "SKIP ⏭",
+                        onClick = {
+                            storyAudio.playStoryTapSfx()
+                            finishScriptWithBlackout(skipped = true)
+                        },
+                        topColor = TbcPalette.GoldTop,
+                        botColor = TbcPalette.OrangeHot,
+                        textColor = Color.White,
+                        fontSize = 11.5.sp,
+                        cornerRadius = 9.dp,
+                        horizontalPadding = 14.dp,
+                        modifier = Modifier.height(32.dp)
+                    )
+                }
             }
         }
 
-        // 6. Tiêu đề chương hiện giữa màn hình: KHÔNG khung viền, thanh nền mờ dần trái phải, hiện từ từ rồi tan biến dần
+        // 6. Tiêu đề chương hiện giữa màn hình trước tiên: KHÔNG khung viền, mờ dần trái phải, hiện từ từ rồi tan biến dần
         AnimatedVisibility(
             visible = showCenterChapterTitle,
-            enter = fadeIn(tween(durationMillis = 750, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(durationMillis = 900, easing = FastOutSlowInEasing)),
+            enter = fadeIn(tween(durationMillis = 700, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(durationMillis = 650, easing = FastOutSlowInEasing)),
             modifier = Modifier.align(Alignment.Center)
         ) {
             Column(
@@ -596,7 +717,6 @@ fun StoryVnScreen(
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Đường viền chỉ vàng trên mờ dần 2 đầu trái phải
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -633,7 +753,6 @@ fun StoryVnScreen(
                     )
                 }
 
-                // Đường viền chỉ vàng dưới mờ dần 2 đầu trái phải
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -690,12 +809,13 @@ private fun VnCharacterStageLayer(
     bundle: UnitAnimBundle?,
     side: VnActorSide,
     alpha: Float,
+    brightness: Float,
     offsetXDp: Float,
     offsetYDp: Float,
     squashX: Float,
     squashY: Float
 ) {
-    if (bundle == null || alpha <= 0.01f) return
+    if (bundle == null || alpha <= 0.005f) return
 
     val idleAnim = remember(bundle.key) {
         bundle.animations[AnimType.IDLE]
@@ -732,6 +852,14 @@ private fun VnCharacterStageLayer(
     val flipHorizontal = side == VnActorSide.LEFT
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
 
+    val clampedBrightness = brightness.coerceIn(0f, 1f)
+    paint.colorFilter = if (clampedBrightness >= 0.995f) {
+        null
+    } else {
+        val ch = (clampedBrightness * 255f).toInt().coerceIn(0, 255)
+        LightingColorFilter(android.graphics.Color.rgb(ch, ch, ch), 0)
+    }
+
     Canvas(
         modifier = Modifier
             .fillMaxSize()
@@ -748,7 +876,6 @@ private fun VnCharacterStageLayer(
         val bw = body.width().coerceAtLeast(32f)
         val bh = body.height().coerceAtLeast(32f)
 
-        // Khung hình cận cảnh VN chuẩn: nhân vật lớn từ gần mép trên xuống qua đáy màn hình (chân ẩn sau lớp phủ thoại)
         val targetBodyHeight = size.height * 1.12f
         val maxBodyWidth = size.width * 0.64f
         val renderScale = min(targetBodyHeight / bh, maxBodyWidth / bw)
@@ -762,12 +889,13 @@ private fun VnCharacterStageLayer(
         }
         val originY = topScreenY - body.top * renderScale
 
-        // Quầng sáng nhẹ phía sau nhân vật để nổi bật trên nền đen
+        // Quầng sáng sau lưng nhân vật cũng sáng dần lên theo độ sáng của cô ấy
+        val glowAlphaScale = clampedBrightness * alpha.coerceIn(0f, 1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0x24FFB703),
-                    Color(0x0CFFB703),
+                    Color(0x28FFB703).copy(alpha = 0.16f * glowAlphaScale),
+                    Color(0x10FFB703).copy(alpha = 0.06f * glowAlphaScale),
                     Color.Transparent
                 ),
                 center = Offset(centerX, size.height * 0.44f),
