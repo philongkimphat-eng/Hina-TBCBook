@@ -1,11 +1,8 @@
 package com.hina.tbcbook.ui.battle
 
-import android.content.Context
-import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -57,7 +54,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -111,8 +107,7 @@ private enum class SelectSlot { P1, P2 }
 
 private enum class DuelSelectPhase {
     SELECTING,
-    CLASHING,
-    MEME_WIP
+    CLASHING
 }
 
 private enum class DuelRarityTab(val label: String, val rarityCode: Int?) {
@@ -225,12 +220,8 @@ private val P2_COLOR = Color(0xFFFF3D57)
 private val P2_DARK = Color(0xFF470813)
 private val ARCADE_INK = Color(0xFF120A05)
 
-// ───────────── Clash impact: thông số chỉnh nhanh ─────────────
-/** Tổng thời gian effect nổ (ms). Sau khoảng này mới chuyển sang màn meme. */
 private const val CLASH_BURST_MS = 1100
-/** Khựng hình lúc va chạm (ms): unit + hạt đứng yên, chỉ có flash. Tạo cảm giác "đấm" trúng. */
 private const val CLASH_HITSTOP_MS = 70
-/** Thời gian rung màn hình (ms), tính từ lúc hết hit-stop. */
 private const val CLASH_SHAKE_MS = 750
 private const val CLASH_TAU = 6.2831855f
 
@@ -239,9 +230,9 @@ private val CLASH_GOLD = Color(0xFFFFC21A)
 private val CLASH_ORANGE = Color(0xFFFF6A00)
 private val CLASH_OUTLINE = Color(0xFFFF4A00)
 private val CLASH_SPARK_COLORS = listOf(
-    Color(0xFFFFE066), // vàng kim
-    Color(0xFFFF9A3D), // cam
-    Color(0xFF9BF6FF)  // xanh băng (màu P1)
+    Color(0xFFFFE066),
+    Color(0xFFFF9A3D),
+    Color(0xFF9BF6FF)
 )
 
 private fun clashHash01(n: Int): Float {
@@ -263,7 +254,6 @@ private fun easeOutBack(x: Float): Float {
     return 1f + c3 * k * k * k + c1 * k * k
 }
 
-/** Độ lùi của unit sau va chạm: bật ra nhanh rồi dịch lại một phần. [ts] = giây sau hit-stop. */
 private fun clashRecoil(ts: Float): Float {
     val kick = easeOutCubic(ts / 0.14f)
     val s = ((ts - 0.14f) / 0.6f).coerceIn(0f, 1f)
@@ -337,33 +327,6 @@ private fun buildDuelCatFilterIndex(group: CatGroup): DuelCatFilterIndex {
     )
 }
 
-private fun loadWipMemeBitmap(context: Context): ImageBitmap? {
-    val folders = listOf("battle/", "battle/cat_solos/", "meme/", "images/", "")
-    val names = listOf(
-        "meme_wip",
-        "wip_meme",
-        "under_construction",
-        "dang_xay_dung",
-        "meme_building",
-        "meme"
-    )
-    val exts = listOf(".png", ".jpg", ".jpeg", ".webp")
-    for (folder in folders) {
-        for (name in names) {
-            for (ext in exts) {
-                try {
-                    context.assets.open("$folder$name$ext").use { ins ->
-                        val bmp = BitmapFactory.decodeStream(ins)
-                        if (bmp != null) return bmp.asImageBitmap()
-                    }
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
-    return null
-}
-
 @Composable
 fun CatSolosDuelSelectScreen(
     catGroups: List<CatGroup>,
@@ -372,6 +335,7 @@ fun CatSolosDuelSelectScreen(
     wikiIconLoader: WikiIconLoader?,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
+    onStartBattle: (p1Cat: CatGroup, p1FormIdx: Int, p2Cat: CatGroup, p2FormIdx: Int) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
     lobbyMedia: LobbyMediaManager? = null
@@ -380,7 +344,6 @@ fun CatSolosDuelSelectScreen(
     val scope = rememberCoroutineScope()
     val activeMedia = remember(lobbyMedia) { lobbyMedia ?: LobbyMediaManager.getOrCreate(context) }
 
-    // Bật nhạc nền riêng của màn hình Pick 1v1 và đồng bộ trạng thái mute
     LaunchedEffect(Unit) {
         activeMedia.isMuted = isMuted
         withContext(Dispatchers.IO) {
@@ -394,11 +357,6 @@ fun CatSolosDuelSelectScreen(
 
     var phase by remember { mutableStateOf(DuelSelectPhase.SELECTING) }
     var activeSlot by remember { mutableStateOf(SelectSlot.P1) }
-
-    BackHandler(enabled = phase == DuelSelectPhase.MEME_WIP) {
-        activeMedia.playButtonClick()
-        phase = DuelSelectPhase.SELECTING
-    }
 
     val defaultP1 = remember(catGroups) {
         catGroups.firstOrNull { it.id == 0 } ?: catGroups.firstOrNull()
@@ -423,13 +381,6 @@ fun CatSolosDuelSelectScreen(
     val clashChargeProgress = remember { Animatable(0f) }
     val clashBurstProgress = remember { Animatable(0f) }
     val shakeIntensity = remember { Animatable(0f) }
-
-    var memeBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(Unit) {
-        memeBitmap = withContext(Dispatchers.IO) {
-            loadWipMemeBitmap(context)
-        }
-    }
 
     var p1Bundle by remember { mutableStateOf<UnitAnimBundle?>(null) }
     LaunchedEffect(p1Cat?.id, p1FormIdx, animLoader) {
@@ -543,9 +494,12 @@ fun CatSolosDuelSelectScreen(
         }.sortedBy { it.id }
     }
 
-    // Trigger chuỗi va chạm + SFX va chạm + rung màn hình -> bung ảnh meme toàn màn hình
+    // Va chạm + SFX + rung màn hình -> đóng/mở cửa fusuma sang sân đấu Bg000 & Warp
     fun triggerClashSequence() {
-        if (phase != DuelSelectPhase.SELECTING || p1Cat == null || p2Cat == null) return
+        val cat1 = p1Cat ?: return
+        val cat2 = p2Cat ?: return
+        if (phase != DuelSelectPhase.SELECTING) return
+
         scope.launch {
             p1IsWalkingIn = false
             p2IsWalkingIn = false
@@ -554,23 +508,19 @@ fun CatSolosDuelSelectScreen(
             clashBurstProgress.snapTo(0f)
             shakeIntensity.snapTo(0f)
 
-            // 1. Hai bên lao thẳng vào tâm va chạm từ vị trí hiện tại
             clashChargeProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
             )
 
-            // 2. Phát Sound Effect va chạm đúng khoảnh khắc đụng nhau
             activeMedia.playClashSfx()
 
-            // 3. Bùng nổ effect tuyến tính theo thời gian thật (hit-stop nằm trong phần vẽ)
             launch {
                 clashBurstProgress.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(durationMillis = CLASH_BURST_MS, easing = LinearEasing)
                 )
             }
-            // Rung màn hình bắt đầu ngay sau hit-stop
             launch {
                 delay(CLASH_HITSTOP_MS.toLong())
                 shakeIntensity.snapTo(1f)
@@ -581,7 +531,12 @@ fun CatSolosDuelSelectScreen(
             }
 
             delay(CLASH_BURST_MS.toLong())
-            phase = DuelSelectPhase.MEME_WIP
+            onStartBattle(
+                cat1,
+                p1FormIdx.coerceIn(0, cat1.forms.lastIndex.coerceAtLeast(0)),
+                cat2,
+                p2FormIdx.coerceIn(0, cat2.forms.lastIndex.coerceAtLeast(0))
+            )
         }
     }
 
@@ -600,7 +555,6 @@ fun CatSolosDuelSelectScreen(
     }
 
     val density = LocalDensity.current
-    // Chuẩn hóa pha rung theo animClockFrames (30fps) để 60Hz và 120Hz rung đồng đều như nhau
     val shakeAmp = shakeIntensity.value * shakeIntensity.value
     val shakeAmpPx = with(density) { 22.dp.toPx() } * shakeAmp
     val shakePhase = animClockFrames * 2.1f
@@ -647,254 +601,238 @@ fun CatSolosDuelSelectScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (phase != DuelSelectPhase.MEME_WIP) {
-            val p1Form = p1Cat?.forms?.getOrNull(p1FormIdx) ?: p1Cat?.forms?.firstOrNull()
-            val p2Form = p2Cat?.forms?.getOrNull(p2FormIdx) ?: p2Cat?.forms?.firstOrNull()
+        val p1Form = p1Cat?.forms?.getOrNull(p1FormIdx) ?: p1Cat?.forms?.firstOrNull()
+        val p2Form = p2Cat?.forms?.getOrNull(p2FormIdx) ?: p2Cat?.forms?.firstOrNull()
 
-            Box(
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                DuelSelectTopBar(
+                    isMuted = isMuted,
+                    onToggleMute = {
+                        val nextMuted = !isMuted
+                        activeMedia.isMuted = nextMuted
+                        if (!nextMuted) activeMedia.playButtonClick()
+                        onToggleMute()
+                    },
+                    onBack = {
+                        activeMedia.playButtonClick()
+                        onBack()
+                    },
+                    onHome = {
+                        activeMedia.playButtonClick()
+                        onHome()
+                    }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DuelSelectTopBar(
-                        isMuted = isMuted,
-                        onToggleMute = {
-                            val nextMuted = !isMuted
-                            activeMedia.isMuted = nextMuted
-                            if (!nextMuted) activeMedia.playButtonClick()
-                            onToggleMute()
-                        },
-                        onBack = {
+                    FighterNamePlate(
+                        slotSymbol = "1P",
+                        unitName = p1Form?.name ?: "---",
+                        accentColor = P1_COLOR,
+                        darkBg = P1_DARK,
+                        isActiveSlot = activeSlot == SelectSlot.P1,
+                        isLocked = p1Locked,
+                        alignRight = false,
+                        onClick = {
                             activeMedia.playButtonClick()
-                            onBack()
+                            activeSlot = SelectSlot.P1
                         },
-                        onHome = {
-                            activeMedia.playButtonClick()
-                            onHome()
-                        }
+                        modifier = Modifier.widthIn(max = 260.dp)
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FighterNamePlate(
-                            slotSymbol = "1P",
-                            unitName = p1Form?.name ?: "---",
-                            accentColor = P1_COLOR,
-                            darkBg = P1_DARK,
-                            isActiveSlot = activeSlot == SelectSlot.P1,
-                            isLocked = p1Locked,
-                            alignRight = false,
-                            onClick = {
-                                activeMedia.playButtonClick()
-                                activeSlot = SelectSlot.P1
-                            },
-                            modifier = Modifier.widthIn(max = 260.dp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SolosDuelOutlinedText(
+                            text = "CHARACTER SELECT",
+                            fontSize = 9.5.sp,
+                            fillColor = Color(0xFFFFE082),
+                            strokeWidthDp = 2.2.dp,
+                            letterSpacing = 1.sp
                         )
-
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            SolosDuelOutlinedText(
-                                text = "CHARACTER SELECT",
-                                fontSize = 9.5.sp,
-                                fillColor = Color(0xFFFFE082),
-                                strokeWidthDp = 2.2.dp,
-                                letterSpacing = 1.sp
-                            )
-                            SolosDuelOutlinedText(
-                                text = "VS",
-                                fontSize = 23.sp,
-                                fillColor = Color.White,
-                                outlineColor = Color(0xFFB71C1C),
-                                strokeWidthDp = 3.8.dp,
-                                letterSpacing = 1.5.sp
-                            )
-                        }
-
-                        FighterNamePlate(
-                            slotSymbol = "2P",
-                            unitName = p2Form?.name ?: "---",
-                            accentColor = P2_COLOR,
-                            darkBg = P2_DARK,
-                            isActiveSlot = activeSlot == SelectSlot.P2,
-                            isLocked = p2Locked,
-                            alignRight = true,
-                            onClick = {
-                                activeMedia.playButtonClick()
-                                activeSlot = SelectSlot.P2
-                            },
-                            modifier = Modifier.widthIn(max = 260.dp)
+                        SolosDuelOutlinedText(
+                            text = "VS",
+                            fontSize = 23.sp,
+                            fillColor = Color.White,
+                            outlineColor = Color(0xFFB71C1C),
+                            strokeWidthDp = 3.8.dp,
+                            letterSpacing = 1.5.sp
                         )
                     }
-                }
 
-                // Dải nút tròn / vuông arcade trải dọc mép trái (1P)
-                ArcadeVerticalControlRail(
-                    slotSymbol = "1P",
-                    accentColor = P1_COLOR,
-                    formCount = (p1Cat?.forms?.size ?: 1).coerceAtLeast(1),
-                    selectedFormIdx = p1FormIdx,
-                    isSlotActive = activeSlot == SelectSlot.P1,
-                    isLocked = p1Locked,
-                    onSelectSlot = {
-                        activeMedia.playButtonClick()
-                        activeSlot = SelectSlot.P1
-                    },
-                    onSelectForm = { idx ->
-                        activeMedia.playButtonClick()
-                        activeSlot = SelectSlot.P1
-                        p1FormIdx = idx
-                        p1Locked = false
-                    },
-                    onToggleLock = {
-                        activeMedia.playButtonClick()
-                        activeSlot = SelectSlot.P1
-                        p1Locked = !p1Locked
-                        if (p1Locked && !p2Locked) {
+                    FighterNamePlate(
+                        slotSymbol = "2P",
+                        unitName = p2Form?.name ?: "---",
+                        accentColor = P2_COLOR,
+                        darkBg = P2_DARK,
+                        isActiveSlot = activeSlot == SelectSlot.P2,
+                        isLocked = p2Locked,
+                        alignRight = true,
+                        onClick = {
+                            activeMedia.playButtonClick()
                             activeSlot = SelectSlot.P2
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(top = 44.dp)
-                )
-
-                // Dải nút tròn / vuông arcade trải dọc mép phải (2P)
-                ArcadeVerticalControlRail(
-                    slotSymbol = "2P",
-                    accentColor = P2_COLOR,
-                    formCount = (p2Cat?.forms?.size ?: 1).coerceAtLeast(1),
-                    selectedFormIdx = p2FormIdx,
-                    isSlotActive = activeSlot == SelectSlot.P2,
-                    isLocked = p2Locked,
-                    onSelectSlot = {
-                        activeMedia.playButtonClick()
-                        activeSlot = SelectSlot.P2
-                    },
-                    onSelectForm = { idx ->
-                        activeMedia.playButtonClick()
-                        activeSlot = SelectSlot.P2
-                        p2FormIdx = idx
-                        p2Locked = false
-                    },
-                    onToggleLock = {
-                        activeMedia.playButtonClick()
-                        activeSlot = SelectSlot.P2
-                        p2Locked = !p2Locked
-                        if (p2Locked && !p1Locked) {
-                            activeSlot = SelectSlot.P1
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(top = 44.dp)
-                )
-
-                if (phase == DuelSelectPhase.SELECTING) {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        val bothReady = p1Cat != null && p2Cat != null
-                        if (bothReady) {
-                            val bothLocked = p1Locked && p2Locked
-                            ArcadeStatStartButton(
-                                label = "Stat",
-                                isSuperHot = bothLocked,
-                                onClick = {
-                                    activeMedia.playButtonClick()
-                                    p1Locked = true
-                                    p2Locked = true
-                                    triggerClashSequence()
-                                },
-                                modifier = Modifier
-                                    .width(146.dp)
-                                    .height(36.dp)
-                            )
-                        }
-
-                        CompactTwoRowCatRosterBox(
-                            filteredCats = filteredCats,
-                            selectedRarity = selectedRarity,
-                            searchVisible = searchVisible,
-                            searchQuery = searchQuery,
-                            activeFilterCount = activeFilterCount,
-                            activeSlot = activeSlot,
-                            p1CatId = p1Cat?.id,
-                            p2CatId = p2Cat?.id,
-                            iconLoader = iconLoader,
-                            onSelectRarity = {
-                                activeMedia.playButtonClick()
-                                selectedRarity = it
-                            },
-                            onToggleSearch = {
-                                activeMedia.playButtonClick()
-                                searchVisible = !searchVisible
-                            },
-                            onSearchQueryChange = { searchQuery = it },
-                            onClearSearch = {
-                                activeMedia.playButtonClick()
-                                searchQuery = ""
-                            },
-                            onOpenFilterDialog = {
-                                activeMedia.playButtonClick()
-                                filterDialogOpen = true
-                            },
-                            onResetFilter = {
-                                activeMedia.playButtonClick()
-                                searchQuery = ""
-                                selectedTraits = emptySet()
-                                selectedAbilities = emptySet()
-                                selectedRarity = DuelRarityTab.ALL
-                            },
-                            onPickCat = { group ->
-                                activeMedia.playButtonClick()
-                                val qLower = searchQuery.trim().lowercase(Locale.US)
-                                val matchedForm = if (qLower.isNotEmpty()) {
-                                    group.forms.indexOfFirst {
-                                        it.name.lowercase(Locale.US).contains(qLower)
-                                    }.coerceAtLeast(0)
-                                } else 0
-
-                                if (activeSlot == SelectSlot.P1) {
-                                    p1Cat = group
-                                    p1FormIdx = matchedForm
-                                    p1Locked = false
-                                } else {
-                                    p2Cat = group
-                                    p2FormIdx = matchedForm
-                                    p2Locked = false
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth(0.45f)
-                                .height(if (searchVisible || searchQuery.isNotBlank()) 172.dp else 140.dp)
-                        )
-                    }
+                        },
+                        modifier = Modifier.widthIn(max = 260.dp)
+                    )
                 }
             }
-        }
 
-        if (phase == DuelSelectPhase.MEME_WIP) {
-            FullScreenInstantMemeOverlay(
-                memeBitmap = memeBitmap,
-                onDismissToPick = {
+            ArcadeVerticalControlRail(
+                slotSymbol = "1P",
+                accentColor = P1_COLOR,
+                formCount = (p1Cat?.forms?.size ?: 1).coerceAtLeast(1),
+                selectedFormIdx = p1FormIdx,
+                isSlotActive = activeSlot == SelectSlot.P1,
+                isLocked = p1Locked,
+                onSelectSlot = {
                     activeMedia.playButtonClick()
+                    activeSlot = SelectSlot.P1
+                },
+                onSelectForm = { idx ->
+                    activeMedia.playButtonClick()
+                    activeSlot = SelectSlot.P1
+                    p1FormIdx = idx
                     p1Locked = false
-                    p2Locked = false
-                    phase = DuelSelectPhase.SELECTING
-                }
+                },
+                onToggleLock = {
+                    activeMedia.playButtonClick()
+                    activeSlot = SelectSlot.P1
+                    p1Locked = !p1Locked
+                    if (p1Locked && !p2Locked) {
+                        activeSlot = SelectSlot.P2
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(top = 44.dp)
             )
+
+            ArcadeVerticalControlRail(
+                slotSymbol = "2P",
+                accentColor = P2_COLOR,
+                formCount = (p2Cat?.forms?.size ?: 1).coerceAtLeast(1),
+                selectedFormIdx = p2FormIdx,
+                isSlotActive = activeSlot == SelectSlot.P2,
+                isLocked = p2Locked,
+                onSelectSlot = {
+                    activeMedia.playButtonClick()
+                    activeSlot = SelectSlot.P2
+                },
+                onSelectForm = { idx ->
+                    activeMedia.playButtonClick()
+                    activeSlot = SelectSlot.P2
+                    p2FormIdx = idx
+                    p2Locked = false
+                },
+                onToggleLock = {
+                    activeMedia.playButtonClick()
+                    activeSlot = SelectSlot.P2
+                    p2Locked = !p2Locked
+                    if (p2Locked && !p1Locked) {
+                        activeSlot = SelectSlot.P1
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = 44.dp)
+            )
+
+            if (phase == DuelSelectPhase.SELECTING) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    val bothReady = p1Cat != null && p2Cat != null
+                    if (bothReady) {
+                        val bothLocked = p1Locked && p2Locked
+                        ArcadeStatStartButton(
+                            label = "Stat",
+                            isSuperHot = bothLocked,
+                            onClick = {
+                                activeMedia.playButtonClick()
+                                p1Locked = true
+                                p2Locked = true
+                                triggerClashSequence()
+                            },
+                            modifier = Modifier
+                                .width(146.dp)
+                                .height(36.dp)
+                        )
+                    }
+
+                    CompactTwoRowCatRosterBox(
+                        filteredCats = filteredCats,
+                        selectedRarity = selectedRarity,
+                        searchVisible = searchVisible,
+                        searchQuery = searchQuery,
+                        activeFilterCount = activeFilterCount,
+                        activeSlot = activeSlot,
+                        p1CatId = p1Cat?.id,
+                        p2CatId = p2Cat?.id,
+                        iconLoader = iconLoader,
+                        onSelectRarity = {
+                            activeMedia.playButtonClick()
+                            selectedRarity = it
+                        },
+                        onToggleSearch = {
+                            activeMedia.playButtonClick()
+                            searchVisible = !searchVisible
+                        },
+                        onSearchQueryChange = { searchQuery = it },
+                        onClearSearch = {
+                            activeMedia.playButtonClick()
+                            searchQuery = ""
+                        },
+                        onOpenFilterDialog = {
+                            activeMedia.playButtonClick()
+                            filterDialogOpen = true
+                        },
+                        onResetFilter = {
+                            activeMedia.playButtonClick()
+                            searchQuery = ""
+                            selectedTraits = emptySet()
+                            selectedAbilities = emptySet()
+                            selectedRarity = DuelRarityTab.ALL
+                        },
+                        onPickCat = { group ->
+                            activeMedia.playButtonClick()
+                            val qLower = searchQuery.trim().lowercase(Locale.US)
+                            val matchedForm = if (qLower.isNotEmpty()) {
+                                group.forms.indexOfFirst {
+                                    it.name.lowercase(Locale.US).contains(qLower)
+                                }.coerceAtLeast(0)
+                            } else 0
+
+                            if (activeSlot == SelectSlot.P1) {
+                                p1Cat = group
+                                p1FormIdx = matchedForm
+                                p1Locked = false
+                            } else {
+                                p2Cat = group
+                                p2FormIdx = matchedForm
+                                p2Locked = false
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth(0.45f)
+                            .height(if (searchVisible || searchQuery.isNotBlank()) 172.dp else 140.dp)
+                    )
+                }
+            }
         }
     }
 
@@ -1070,15 +1008,12 @@ private fun DuelStageArenaCanvas(
         val p1ClashX = centerX - w * 0.05f
         val p2ClashX = centerX + w * 0.05f
 
-        // Thời gian (giây) kể từ lúc va chạm. clashSec gồm cả hit-stop; postSec thì không
-        // (bằng 0 trong lúc khựng hình nên unit đứng yên đúng khoảnh khắc đó).
         val burstSeconds = CLASH_BURST_MS / 1000f
         val hitStopSeconds = CLASH_HITSTOP_MS / 1000f
         val clashSec = if (phase == DuelSelectPhase.CLASHING) clashBurst * burstSeconds else 0f
         val postSec = (clashSec - hitStopSeconds).coerceAtLeast(0f)
         val recoilPx = w * 0.055f * clashRecoil(postSec)
 
-        // Tính điểm xuất phát thực tế của từng mèo để dù bấm Stat giữa lúc đang đi bộ ra cũng lao tới mượt mà
         val p1BaseX = p1StartOffX + (p1StandX - p1StartOffX) * p1SlideProgress
         val p2BaseX = p2StartOffX + (p2StandX - p2StartOffX) * p2SlideProgress
 
@@ -1092,15 +1027,12 @@ private fun DuelStageArenaCanvas(
         }
         val impactY = groundY - h * 0.22f
 
-        // Chu kỳ vung đòn 1 lần duy nhất: lấy đà khi lao vào (0.0 -> 0.25), khựng đúng điểm chạm lúc hit-stop,
-        // vung hết đòn trong 0.48s sau va chạm rồi trở về dáng IDLE khi bật lùi.
         val preImpactProgress = ((clashCharge - 0.72f) / 0.28f).coerceIn(0f, 1f) * 0.25f
         val attackCycle = preImpactProgress + (postSec / 0.48f) * 0.75f
         val isSingleAttackActive = phase == DuelSelectPhase.CLASHING &&
             clashCharge >= 0.72f &&
             attackCycle < 1.0f
 
-        // Hit-flash: unit trắng lóa trong ~0.14s đầu
         val hitFlash = (1f - clashSec / 0.14f).coerceIn(0f, 1f)
         paint.colorFilter = if (clashSec > 0f && hitFlash > 0.01f) {
             PorterDuffColorFilter(
@@ -1122,7 +1054,6 @@ private fun DuelStageArenaCanvas(
             isActive = activeSlot == SelectSlot.P2 || p2Locked
         )
 
-        // Lớp effect nằm SAU lưng unit: ánh sáng nền + sóng xung kích sát mặt đất
         if (phase == DuelSelectPhase.CLASHING && clashSec > 0f) {
             drawClashImpactBack(centerX, impactY, groundY, clashSec)
         }
@@ -1213,22 +1144,12 @@ private fun DuelStageArenaCanvas(
             }
         }
 
-        // Lớp effect nằm TRƯỚC mặt unit: flash, sao comic, tia, sóng xung kích, tia lửa, tàn lửa
         if (phase == DuelSelectPhase.CLASHING && clashSec > 0f) {
             drawClashImpactFront(centerX, impactY, groundY, clashSec)
         }
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-//  CLASH IMPACT EFFECT
-//  sec = giây kể từ lúc va chạm (đã gồm hit-stop). Mọi thứ là hàm thuần của sec,
-//  không giữ state nên không cần thêm biến nào trong Composable.
-//  Dùng BlendMode.Plus (cộng sáng) cho mọi thứ phát sáng -> rực chứ không bị "xám đục"
-//  như phủ trắng alpha lên nền tối.
-// ═══════════════════════════════════════════════════════════════════════
-
-/** Phần nằm SAU lưng unit: ánh sáng nền hai màu P1/P2 + sóng xung kích sát mặt đất. */
 private fun DrawScope.drawClashImpactBack(
     centerX: Float,
     impactY: Float,
@@ -1238,7 +1159,6 @@ private fun DrawScope.drawClashImpactBack(
     val w = size.width
     val ts = (sec - CLASH_HITSTOP_MS / 1000f).coerceAtLeast(0f)
 
-    // 1. Ánh sáng nền: nửa trái xanh (P1), nửa phải đỏ (P2). Cộng lại ở giữa ra trắng-hồng nóng.
     val glow = (1f - sec / 0.55f).coerceIn(0f, 1f)
     if (glow > 0f) {
         val a = glow * glow
@@ -1266,7 +1186,6 @@ private fun DrawScope.drawClashImpactBack(
         )
     }
 
-    // 2. Sóng xung kích dẹt trên mặt đất (elip, xanh -> trắng -> đỏ), hai lớp lệch nhịp
     val cy = groundY + 4.dp.toPx()
     for (k in 0..1) {
         val life = 0.55f + k * 0.10f
@@ -1290,7 +1209,6 @@ private fun DrawScope.drawClashImpactBack(
     }
 }
 
-/** Phần nằm TRƯỚC mặt unit: lõi sáng, sao comic, tia nhọn, sóng tròn, tia lửa, tàn lửa. */
 private fun DrawScope.drawClashImpactFront(
     centerX: Float,
     impactY: Float,
@@ -1303,7 +1221,6 @@ private fun DrawScope.drawClashImpactFront(
     val ts = (sec - hitStop).coerceAtLeast(0f)
     val c = Offset(centerX, impactY)
 
-    // 1. Chớp sáng toàn màn: radial (tâm sáng, rìa tối) + CỘNG sáng
     val screenA = (1f - sec / 0.12f).coerceIn(0f, 1f)
     if (screenA > 0f) {
         drawRect(
@@ -1320,7 +1237,6 @@ private fun DrawScope.drawClashImpactFront(
         )
     }
 
-    // 2. Lõi sáng trắng-nóng: bung to rất nhanh (~0.1s), phai dần trong ~0.4s.
     val coreA = (1f - sec / 0.40f).coerceIn(0f, 1f)
     if (coreA > 0f) {
         val r = 120.dp.toPx() * (0.45f + 0.85f * easeOutCubic(sec / 0.10f) + 0.25f * (ts / 0.4f).coerceIn(0f, 1f))
@@ -1342,7 +1258,6 @@ private fun DrawScope.drawClashImpactFront(
         )
     }
 
-    // 3. Sao "POW" kiểu comic (hợp phong cách Battle Cats): nảy ra có overshoot, giữ ngắn rồi tắt.
     val starLife = 0.34f
     if (sec < starLife) {
         val p = sec / starLife
@@ -1376,7 +1291,6 @@ private fun DrawScope.drawClashImpactFront(
         )
     }
 
-    // 4. Tia nhọn (tam giác thon) toả ra, dài ngắn lệch nhau, xen trắng/vàng
     val rayLife = 0.50f
     if (sec < rayLife) {
         val p = sec / rayLife
@@ -1404,7 +1318,6 @@ private fun DrawScope.drawClashImpactFront(
         }
     }
 
-    // 5. Sóng xung kích tròn: dày -> mỏng khi nở; 3 lớp (quầng, thân gradient xanh-trắng-đỏ, lõi trắng)
     for (k in 0..1) {
         val life = 0.50f - k * 0.08f
         val p = (ts - k * 0.06f) / life
@@ -1431,7 +1344,6 @@ private fun DrawScope.drawClashImpactFront(
         )
     }
 
-    // 6. Tia lửa: vật lý giải tích (có lực cản + trọng lực + nảy nhẹ khi chạm đất), vẽ thành vệt sáng.
     if (ts > 0f) {
         val g = h * 1.9f
         val drag = 3.0f
@@ -1473,7 +1385,6 @@ private fun DrawScope.drawClashImpactFront(
             )
         }
 
-        // 7. Tàn lửa: chấm sáng to hơn, bay chậm lên rồi rơi nhẹ, nhấp nháy
         val emberCount = 16
         for (i in 0 until emberCount) {
             val h1 = clashHash01(i * 17 + 401)
@@ -2203,66 +2114,6 @@ private fun CompactRosterCell(
                     .padding(horizontal = 3.dp)
             ) {
                 Text("2P", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Black)
-            }
-        }
-    }
-}
-
-@Composable
-private fun FullScreenInstantMemeOverlay(
-    memeBitmap: ImageBitmap?,
-    onDismissToPick: () -> Unit
-) {
-    val tapInteraction = remember { MutableInteractionSource() }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .clickable(
-                interactionSource = tapInteraction,
-                indication = null,
-                onClick = onDismissToPick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (memeBitmap != null) {
-            Image(
-                bitmap = memeBitmap,
-                contentDescription = "Đang trong quá trình xây dựng",
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFFFFD600), Color(0xFFFF9100))
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(24.dp)
-                ) {
-                    SolosDuelOutlinedText(
-                        text = "ĐANG TRONG QUÁ TRÌNH XÂY DỰNG...",
-                        fontSize = 24.sp,
-                        fillColor = Color.White,
-                        strokeWidthDp = 4.dp
-                    )
-                    Text(
-                        text = "Đặt ảnh vào app/src/main/assets/battle/meme_wip.png\n(Chạm bất kỳ chỗ nào để quay lại chọn mèo)",
-                        color = ARCADE_INK,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Black,
-                        textAlign = TextAlign.Center
-                    )
-                }
             }
         }
     }
