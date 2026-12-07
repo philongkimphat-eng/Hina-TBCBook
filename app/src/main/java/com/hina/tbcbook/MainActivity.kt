@@ -41,7 +41,12 @@ import com.hina.tbcbook.ui.components.rememberBattleDoorController
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.lobby.MainLobbyScreen
 import com.hina.tbcbook.ui.lobby.SplashIntroScreen
+import com.hina.tbcbook.ui.story.BahamutStoryChapter
 import com.hina.tbcbook.ui.story.StoryModeScreen
+import com.hina.tbcbook.ui.story.StoryScriptRegistry
+import com.hina.tbcbook.ui.story.StoryStageNode
+import com.hina.tbcbook.ui.story.StoryVnScreen
+import com.hina.tbcbook.ui.story.StoryVnScript
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -53,7 +58,8 @@ private enum class AppStage {
     CAT_ARMY_LIST,
     CAT_DETAIL,
     CAT_SOLOS,
-    STORY_MODE
+    STORY_MODE,
+    STORY_VN
 }
 
 private enum class ActiveAudioZone {
@@ -206,6 +212,9 @@ private fun HinaTbcBookRoot(
     var activeCatList by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
     var selectedCatIndex by remember { mutableIntStateOf(0) }
 
+    var activeVnScript by remember { mutableStateOf<StoryVnScript?>(null) }
+    var returnToChapterSelect by remember { mutableStateOf(false) }
+
     val toggleMute: () -> Unit = {
         val next = !isMuted
         isMuted = next
@@ -260,7 +269,7 @@ private fun HinaTbcBookRoot(
             return@LaunchedEffect
         }
         when (stage) {
-            AppStage.LOBBY, AppStage.CAT_SOLOS, AppStage.STORY_MODE -> {
+            AppStage.LOBBY, AppStage.CAT_SOLOS, AppStage.STORY_MODE, AppStage.STORY_VN -> {
                 onAudioZoneChanged(ActiveAudioZone.LOBBY)
             }
             AppStage.CAT_ARMY_LIST, AppStage.CAT_DETAIL -> {
@@ -388,6 +397,7 @@ private fun HinaTbcBookRoot(
                     },
                     onOpenStoryMode = {
                         doorController.navigate {
+                            returnToChapterSelect = false
                             lobbyVisitTrigger++
                             stage = AppStage.STORY_MODE
                         }
@@ -422,21 +432,63 @@ private fun HinaTbcBookRoot(
             AppStage.STORY_MODE -> {
                 StoryModeScreen(
                     doorController = doorController,
+                    startInChapterSelect = returnToChapterSelect,
                     isMuted = isMuted,
                     onToggleMute = toggleMute,
+                    onLaunchStage = { chapter: BahamutStoryChapter, stageNode: StoryStageNode ->
+                        val script = StoryScriptRegistry.getScriptForStage(
+                            chapterCode = chapter.codeLabel,
+                            chapterTitle = chapter.title,
+                            stageCode = stageNode.code,
+                            stageTitle = stageNode.name,
+                            isTutorial = stageNode.isTutorial
+                        )
+                        doorController.navigate {
+                            activeVnScript = script
+                            returnToChapterSelect = true
+                            stage = AppStage.STORY_VN
+                        }
+                    },
                     onBack = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            returnToChapterSelect = false
                             lobbyVisitTrigger++
                             stage = AppStage.LOBBY
                         }
                     },
                     onHome = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            returnToChapterSelect = false
                             lobbyVisitTrigger++
                             stage = AppStage.LOBBY
                         }
                     }
                 )
+            }
+
+            AppStage.STORY_VN -> {
+                val script = activeVnScript
+                if (script == null) {
+                    stage = AppStage.STORY_MODE
+                } else {
+                    StoryVnScreen(
+                        script = script,
+                        catGroups = catGroups,
+                        animLoader = animLoader,
+                        onFinishVn = { _ ->
+                            doorController.navigate {
+                                returnToChapterSelect = true
+                                stage = AppStage.STORY_MODE
+                            }
+                        },
+                        onExitToChapterList = {
+                            doorController.navigate {
+                                returnToChapterSelect = true
+                                stage = AppStage.STORY_MODE
+                            }
+                        }
+                    )
+                }
             }
 
             AppStage.CAT_ARMY_LIST -> {
