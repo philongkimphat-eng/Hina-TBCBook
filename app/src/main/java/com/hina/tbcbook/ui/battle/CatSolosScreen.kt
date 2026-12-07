@@ -71,6 +71,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 
+private data class DuelMatchupState(
+    val p1Cat: CatGroup,
+    val p1FormIdx: Int,
+    val p2Cat: CatGroup,
+    val p2FormIdx: Int
+)
+
 private enum class CatSolosMode(
     val title: String,
     val subtitle: String,
@@ -176,6 +183,28 @@ fun CatSolosScreen(
     onHome: () -> Unit
 ) {
     var inDuelSelect by remember { mutableStateOf(false) }
+    var activeMatchup by remember { mutableStateOf<DuelMatchupState?>(null) }
+
+    val matchup = activeMatchup
+    if (matchup != null) {
+        CatSolosDuelArenaScreen(
+            p1Cat = matchup.p1Cat,
+            p1FormIdx = matchup.p1FormIdx,
+            p2Cat = matchup.p2Cat,
+            p2FormIdx = matchup.p2FormIdx,
+            animLoader = animLoader,
+            isDoorTransitioning = doorController.isTransitioning,
+            isMuted = isMuted,
+            onToggleMute = onToggleMute,
+            onBackToPick = {
+                doorController.navigate {
+                    activeMatchup = null
+                }
+            },
+            onHome = onHome
+        )
+        return
+    }
 
     if (inDuelSelect) {
         CatSolosDuelSelectScreen(
@@ -185,6 +214,16 @@ fun CatSolosScreen(
             wikiIconLoader = wikiIconLoader,
             isMuted = isMuted,
             onToggleMute = onToggleMute,
+            onStartBattle = { p1Cat, p1FormIdx, p2Cat, p2FormIdx ->
+                doorController.navigate {
+                    activeMatchup = DuelMatchupState(
+                        p1Cat = p1Cat,
+                        p1FormIdx = p1FormIdx,
+                        p2Cat = p2Cat,
+                        p2FormIdx = p2FormIdx
+                    )
+                }
+            },
             onBack = {
                 doorController.navigate {
                     inDuelSelect = false
