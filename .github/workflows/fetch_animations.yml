@@ -50,7 +50,6 @@ jobs:
           import zipfile
           import tbcml
 
-          # Gom 124.000 dong progress bar 1KB thanh cac moc 25MB de tranh tran log GitHub
           class QuietProgressStream:
               def __init__(self, orig):
                   self.orig = orig
@@ -87,6 +86,7 @@ jobs:
                   self.orig.flush()
 
           sys.stdout = QuietProgressStream(sys.stdout)
+          sys.stderr = QuietProgressStream(sys.stderr)
 
           def find_symbol(name):
               for mod in (tbcml, getattr(tbcml, "core", None)):
@@ -162,32 +162,18 @@ jobs:
               print("Loading GamePacks...", flush=True)
               game_packs = GamePacks.from_apk(apk)
 
-              effect_re = re.compile(r"^(warp|wave|wave_e|reppa|reppa_e|barrier|shield|curse|soul)(\d{2})?\.(png|imgcut|mamodel|maanim)$")
-              os.makedirs("out_effects", exist_ok=True)
-              zip_path = "out_effects/battle_effects.zip"
-              saved = {}
-
-              lookup_fn = getattr(game_packs, "find_file", None) or getattr(game_packs, "get_file", None)
-              if callable(lookup_fn):
-                  for prefix in ("warp", "wave", "wave_e", "reppa", "reppa_e", "barrier", "shield", "curse", "soul"):
-                      candidates = [f"{prefix}.png", f"{prefix}.imgcut", f"{prefix}.mamodel"] + [f"{prefix}{i:02d}.maanim" for i in range(4)]
-                      for fname in candidates:
-                          out_path = f"{prefix}/{fname}"
-                          if out_path not in saved:
-                              try:
-                                  raw = to_raw_bytes(lookup_fn(fname))
-                                  if raw:
-                                      saved[out_path] = raw
-                              except Exception:
-                                  pass
-
+              # Gom toan bo PackFile ben trong GamePacks
               pack_objs = []
               for k, v in vars(game_packs).items():
                   if isinstance(v, dict) and v:
                       pack_objs.extend(v.values())
                   elif isinstance(v, (list, tuple)) and v:
                       pack_objs.extend(v)
+                  elif v is not None and (hasattr(v, "get_files") or hasattr(v, "get_file") or hasattr(v, "__dict__")):
+                      pack_objs.append(v)
 
+              # Thu thap tat ca file (fn -> (pack, fobj))
+              catalog = {}
               for pack in pack_objs:
                   entries = []
                   if hasattr(pack, "get_files") and callable(pack.get_files):
@@ -209,13 +195,53 @@ jobs:
                       except Exception:
                           pass
 
+                  if not entries and hasattr(pack, "__dict__"):
+                      for pk, pv in vars(pack).items():
+                          if isinstance(pv, dict) and pv:
+                              first_k = next(iter(pv.keys()))
+                              if isinstance(first_k, str):
+                                  entries = list(pv.items())
+                                  break
+
                   for fn, fobj in entries:
-                      m = effect_re.match(fn)
-                      if not m:
-                          continue
-                      out_path = f"{m.group(1)}/{fn}"
-                      if out_path in saved:
-                          continue
+                      if fn not in catalog:
+                          catalog[fn] = (pack, fobj)
+
+              print(f"Total indexed files in GamePacks: {len(catalog)}", flush=True)
+
+              unit_re = re.compile(r"^\d{3}_([fcsu]|e)", re.IGNORECASE)
+              anim_ext_re = re.compile(r"\.(png|imgcut|mamodel|maanim)$", re.IGNORECASE)
+              keyword_re = re.compile(r"(warp|wave|reppa|barrier|shield|curse|soul)", re.IGNORECASE)
+
+              # Tim tat ca goc ten (stem) cua các bo anim khong phai Cat/Enemy
+              effect_stems = set()
+              for fn in catalog.keys():
+                  if unit_re.match(fn) or not anim_ext_re.search(fn):
+                      continue
+                  lower = fn.lower()
+                  if lower.endswith(".mamodel"):
+                      effect_stems.add(lower[:-8])
+                  elif lower.endswith(".maanim"):
+                      stem = re.sub(r"\d{2}\.maanim$", "", lower)
+                      if stem == lower:
+                          stem = lower[:-7]
+                      effect_stems.add(stem)
+                  elif keyword_re.search(lower):
+                      stem = re.sub(r"(\d{2})?\.(png|imgcut|mamodel|maanim)$", "", lower)
+                      effect_stems.add(stem)
+
+              print("Detected non-unit animation stems:", sorted(effect_stems), flush=True)
+
+              os.makedirs("out_effects", exist_ok=True)
+              zip_path = "out_effects/battle_effects.zip"
+              saved = {}
+
+              for fn, (pack, fobj) in catalog.items():
+                  if unit_re.match(fn) or not anim_ext_re.search(fn):
+                      continue
+                  lower = fn.lower()
+                  stem = re.sub(r"(\d{2})?\.(png|imgcut|mamodel|maanim)$", "", lower)
+                  if stem in effect_stems or keyword_re.search(lower):
                       if fobj is None and hasattr(pack, "get_file"):
                           try:
                               fobj = pack.get_file(fn)
@@ -223,7 +249,8 @@ jobs:
                               fobj = None
                       raw = to_raw_bytes(fobj)
                       if raw:
-                          saved[out_path] = raw
+                          folder = stem if stem else "misc"
+                          saved[f"{folder}/{fn}"] = raw
 
               if not saved:
                   raise SystemExit("Khong tim thay file effect nao trong GamePacks!")
@@ -238,7 +265,7 @@ jobs:
                   print("  +", s, flush=True)
 
           except Exception:
-              traceback.print_exc()
+              traceback.print_exc(file=sys.__stderr__)
               raise
           EOF
 
