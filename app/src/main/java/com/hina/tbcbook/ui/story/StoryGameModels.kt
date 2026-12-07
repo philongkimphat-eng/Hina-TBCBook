@@ -398,7 +398,7 @@ object StoryUnitStatsResolver {
         val stageDigits = session.stageCode.filter { it.isDigit() }
         val stageOrdinal = stageDigits.takeLast(1).toIntOrNull() ?: 1
 
-        val (bossId, bossMagPct, mobIds, spawnInterval) = when {
+        val blueprint = when {
             session.isTutorial || stageOrdinal <= 1 -> {
                 // Màn 1 / Tutorial: Boss Hippoe (#003) (x4.5 HP để xứng tầm đối đầu với Bahamut Form 2) + Doge/Snache
                 StageBlueprint(
@@ -438,19 +438,19 @@ object StoryUnitStatsResolver {
             }
         }
 
-        val rawBoss = resolveEnemyStats(enemyUnits, bossId)
+        val rawBoss = resolveEnemyStats(enemyUnits, blueprint.bossId)
         val tunedBoss = rawBoss.copy(
-            maxHp = (rawBoss.maxHp * bossHpMult).toInt().coerceAtLeast(1500),
+            maxHp = (rawBoss.maxHp * blueprint.bossHpMult).toInt().coerceAtLeast(1500),
             hits = rawBoss.hits.map { h ->
-                h.copy(baseDamage = (h.baseDamage * bossAtkMult).toInt().coerceAtLeast(10))
+                h.copy(baseDamage = (h.baseDamage * blueprint.bossAtkMult).toInt().coerceAtLeast(10))
             }
         )
 
-        val mobs = mobIds.map { id -> resolveEnemyStats(enemyUnits, id) }
+        val mobs = blueprint.mobIds.map { id -> resolveEnemyStats(enemyUnits, id) }
         return StoryStageRoster(
             bossStats = tunedBoss,
             mobPool = mobs,
-            mobSpawnIntervalSec = spawnInterval
+            mobSpawnIntervalSec = blueprint.spawnIntervalSec
         )
     }
 
