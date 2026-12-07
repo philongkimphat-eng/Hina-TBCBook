@@ -54,10 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hina.tbcbook.core.anim.AnimPackLoader
 import com.hina.tbcbook.core.anim.AnimType
-import com.hina.tbcbook.core.anim.BattleEffectLoader
 import com.hina.tbcbook.core.anim.UnitAnimBundle
 import com.hina.tbcbook.core.anim.UnitAnimRenderer
-import com.hina.tbcbook.core.anim.WarpEffectPack
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.ui.common.TbcPalette
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
@@ -102,11 +100,6 @@ private fun loadBg000Bitmap(context: Context): Bitmap? {
     return null
 }
 
-/**
- * Tính tỉ lệ hiển thị chuẩn theo hệ tọa độ gốc The Battle Cats (camera cao 512 world units).
- * Giữ nguyên chênh lệch kích thước thật giữa các unit (Basic Cat nhỏ, Balrog/Bahamut cao lớn),
- * chỉ thu nhỏ nhẹ nếu gặp unit siêu khổng lồ (như Nekoluga) vượt quá trần khung hình.
- */
 private fun computeCanonicalBattleUnitScale(
     bodyWidth: Float,
     bodyHeight: Float,
@@ -154,14 +147,12 @@ fun CatSolosDuelArenaScreen(
     }
 
     var bg000Bitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var warpPack by remember { mutableStateOf<WarpEffectPack?>(null) }
     var p1Bundle by remember { mutableStateOf<UnitAnimBundle?>(null) }
     var p2Bundle by remember { mutableStateOf<UnitAnimBundle?>(null) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             bg000Bitmap = loadBg000Bitmap(context)
-            warpPack = BattleEffectLoader.loadWarpEffectPack(context)
         }
     }
 
@@ -187,32 +178,14 @@ fun CatSolosDuelArenaScreen(
         }
     }
 
-    var warpReplayNonce by remember { mutableIntStateOf(0) }
-    var warpElapsedFrames by remember(warpReplayNonce) { mutableFloatStateOf(0f) }
     var idleClockFrames by remember { mutableFloatStateOf(0f) }
-
-    var doorsCleared by remember(warpReplayNonce) { mutableStateOf(!isDoorTransitioning) }
-    LaunchedEffect(isDoorTransitioning, warpReplayNonce) {
-        if (!isDoorTransitioning) {
-            doorsCleared = true
-        } else {
-            while (isDoorTransitioning) {
-                delay(16L)
-            }
-            doorsCleared = true
-        }
-    }
-
-    LaunchedEffect(doorsCleared, warpReplayNonce) {
+    LaunchedEffect(Unit) {
         var lastNanos = 0L
         while (true) {
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
                     val deltaFrames = ((now - lastNanos) / 1_000_000_000f) * 30f
                     idleClockFrames += deltaFrames
-                    if (doorsCleared) {
-                        warpElapsedFrames += deltaFrames
-                    }
                 }
                 lastNanos = now
             }
@@ -244,10 +217,8 @@ fun CatSolosDuelArenaScreen(
         InfiniteBg000BattleCanvas(
             bgBitmap = bg000Bitmap,
             cameraOffsetX = cameraOffsetX,
-            warpPack = warpPack,
             p1Bundle = p1Bundle,
             p2Bundle = p2Bundle,
-            warpFrames = warpElapsedFrames,
             idleClockFrames = idleClockFrames,
             modifier = Modifier.fillMaxSize()
         )
@@ -280,15 +251,6 @@ fun CatSolosDuelArenaScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ArenaPillButton(
-                        label = "WARP LẠI",
-                        bgTop = Color(0xFF64B5F6),
-                        bgBot = Color(0xFF1565C0),
-                        onClick = {
-                            activeMedia.playButtonClick()
-                            warpReplayNonce++
-                        }
-                    )
                     if (abs(cameraOffsetX) > 6f) {
                         ArenaPillButton(
                             label = "TÂM SÂN",
@@ -387,23 +349,21 @@ fun CatSolosDuelArenaScreen(
 private fun InfiniteBg000BattleCanvas(
     bgBitmap: Bitmap?,
     cameraOffsetX: Float,
-    warpPack: WarpEffectPack?,
     p1Bundle: UnitAnimBundle?,
     p2Bundle: UnitAnimBundle?,
-    warpFrames: Float,
     idleClockFrames: Float,
     modifier: Modifier = Modifier
 ) {
     val bgPaint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
     val unitPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
-    val effectPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
     val srcRect = remember { Rect() }
     val dstRect = remember { RectF() }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val groundY = h * 0.82f
+        // Đường chân cỏ chuẩn trên Bg000 (nằm gọn trên lớp cỏ xanh, không tụt xuống phần đất răng cưa)
+        val groundY = h * 0.755f
         val canonicalWorldScale = (h / 512f) * 0.96f
 
         // 1. Vẽ nền Bg000 lặp vô tận theo trục ngang
@@ -443,17 +403,11 @@ private fun InfiniteBg000BattleCanvas(
             )
         }
 
-        // 2. Tọa độ đứng đối đầu của P1 và P2
+        // 2. Tọa độ đứng đối đầu cân đối trên sân cỏ
         val arenaCenterX = w * 0.50f + cameraOffsetX
-        val spawnOffset = min(w * 0.26f, 240.dp.toPx())
+        val spawnOffset = min(w * 0.19f, 175.dp.toPx())
         val p1X = arenaCenterX - spawnOffset
         val p2X = arenaCenterX + spawnOffset
-
-        val p1WarpFrame = warpFrames.coerceAtLeast(0f)
-        val p2WarpFrame = (warpFrames - 2f).coerceAtLeast(0f)
-
-        val p1CharaWarp = BattleEffectLoader.evaluateCharaWarp(warpPack?.charaExitAnim, p1WarpFrame)
-        val p2CharaWarp = BattleEffectLoader.evaluateCharaWarp(warpPack?.charaExitAnim, p2WarpFrame)
 
         val p1Metrics = p1Bundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
         val p2Metrics = p2Bundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
@@ -476,52 +430,39 @@ private fun InfiniteBg000BattleCanvas(
             )
         } else canonicalWorldScale
 
-        // 3. Bóng đổ tiếp đất tỉ lệ theo bề ngang thực tế của từng unit
-        if (p1CharaWarp.alpha > 0.01f) {
-            val heightFactor = (1f - (-p1CharaWarp.offsetY / 260f).coerceIn(0f, 1f))
-            val shadowRadiusX = ((p1Metrics?.bodyBounds?.width() ?: 70f) * p1Scale * 0.52f)
-                .coerceIn(24.dp.toPx(), 135.dp.toPx())
-            drawUnitGroundShadow(
-                cx = p1X,
-                cy = groundY + 3.dp.toPx(),
-                baseRadiusX = shadowRadiusX,
-                alpha = 0.42f * p1CharaWarp.alpha * (0.35f + 0.65f * heightFactor),
-                scale = 0.55f + 0.45f * heightFactor
-            )
-        }
-        if (p2CharaWarp.alpha > 0.01f) {
-            val heightFactor = (1f - (-p2CharaWarp.offsetY / 260f).coerceIn(0f, 1f))
-            val shadowRadiusX = ((p2Metrics?.bodyBounds?.width() ?: 70f) * p2Scale * 0.52f)
-                .coerceIn(24.dp.toPx(), 135.dp.toPx())
-            drawUnitGroundShadow(
-                cx = p2X,
-                cy = groundY + 3.dp.toPx(),
-                baseRadiusX = shadowRadiusX,
-                alpha = 0.42f * p2CharaWarp.alpha * (0.35f + 0.65f * heightFactor),
-                scale = 0.55f + 0.45f * heightFactor
-            )
-        }
+        // 3. Bóng đổ tiếp đất dưới chân 2 unit
+        val p1ShadowRx = ((p1Metrics?.bodyBounds?.width() ?: 70f) * p1Scale * 0.52f)
+            .coerceIn(22.dp.toPx(), 135.dp.toPx())
+        drawUnitGroundShadow(
+            cx = p1X,
+            cy = groundY + 2.dp.toPx(),
+            baseRadiusX = p1ShadowRx,
+            alpha = 0.42f
+        )
 
-        // 4. Vẽ P1 (bên trái, nhìn sang phải) theo đúng kích thước thật
-        if (p1Bundle != null && p1Metrics != null && p1CharaWarp.alpha > 0.01f) {
+        val p2ShadowRx = ((p2Metrics?.bodyBounds?.width() ?: 70f) * p2Scale * 0.52f)
+            .coerceIn(22.dp.toPx(), 135.dp.toPx())
+        drawUnitGroundShadow(
+            cx = p2X,
+            cy = groundY + 2.dp.toPx(),
+            baseRadiusX = p2ShadowRx,
+            alpha = 0.42f
+        )
+
+        // 4. Vẽ P1 (bên trái, nhìn sang phải)
+        if (p1Bundle != null && p1Metrics != null) {
             val anim = p1Bundle.animations[AnimType.IDLE]
                 ?: p1Bundle.animations[AnimType.WALK]
 
             val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
             val frame = idleClockFrames % total
 
-            val pivotX = p1X
-            val pivotY = groundY + p1CharaWarp.offsetY * p1Scale
-            val originX = pivotX + p1Metrics.anchorOffsetX * p1Scale
-            val originY = pivotY - p1Metrics.footOffsetY * p1Scale
+            val originX = p1X + p1Metrics.anchorOffsetX * p1Scale
+            val originY = groundY - p1Metrics.footOffsetY * p1Scale
 
-            unitPaint.alpha = (p1CharaWarp.alpha * 255f).toInt().coerceIn(0, 255)
             drawIntoCanvas { canvas ->
-                val native = canvas.nativeCanvas
-                native.save()
-                native.scale(p1CharaWarp.scaleX, p1CharaWarp.scaleY, pivotX, pivotY)
                 UnitAnimRenderer.drawUnitFrame(
-                    canvas = native,
+                    canvas = canvas.nativeCanvas,
                     bundle = p1Bundle,
                     anim = anim,
                     frame = frame,
@@ -531,31 +472,23 @@ private fun InfiniteBg000BattleCanvas(
                     flipHorizontal = true,
                     paint = unitPaint
                 )
-                native.restore()
             }
-            unitPaint.alpha = 255
         }
 
-        // 5. Vẽ P2 (bên phải, nhìn sang trái) theo đúng kích thước thật
-        if (p2Bundle != null && p2Metrics != null && p2CharaWarp.alpha > 0.01f) {
+        // 5. Vẽ P2 (bên phải, nhìn sang trái)
+        if (p2Bundle != null && p2Metrics != null) {
             val anim = p2Bundle.animations[AnimType.IDLE]
                 ?: p2Bundle.animations[AnimType.WALK]
 
             val total = (anim?.totalFrames ?: 1).coerceAtLeast(1)
             val frame = (idleClockFrames + 7f) % total
 
-            val pivotX = p2X
-            val pivotY = groundY + p2CharaWarp.offsetY * p2Scale
-            val originX = pivotX - p2Metrics.anchorOffsetX * p2Scale
-            val originY = pivotY - p2Metrics.footOffsetY * p2Scale
+            val originX = p2X - p2Metrics.anchorOffsetX * p2Scale
+            val originY = groundY - p2Metrics.footOffsetY * p2Scale
 
-            unitPaint.alpha = (p2CharaWarp.alpha * 255f).toInt().coerceIn(0, 255)
             drawIntoCanvas { canvas ->
-                val native = canvas.nativeCanvas
-                native.save()
-                native.scale(p2CharaWarp.scaleX, p2CharaWarp.scaleY, pivotX, pivotY)
                 UnitAnimRenderer.drawUnitFrame(
-                    canvas = native,
+                    canvas = canvas.nativeCanvas,
                     bundle = p2Bundle,
                     anim = anim,
                     frame = frame,
@@ -565,47 +498,6 @@ private fun InfiniteBg000BattleCanvas(
                     flipHorizontal = false,
                     paint = unitPaint
                 )
-                native.restore()
-            }
-            unitPaint.alpha = 255
-        }
-
-        // 6. Vẽ hiệu ứng cổng dịch chuyển skill_warp_exit chuẩn PONOS đồng bộ theo p1Scale / p2Scale
-        val wp = warpPack
-        val exitAnim = wp?.warpExitAnim
-        if (wp != null && exitAnim != null) {
-            val maxWarpFrames = exitAnim.totalFrames.coerceAtLeast(30).toFloat()
-
-            if (p1WarpFrame in 0f..maxWarpFrames) {
-                drawIntoCanvas { canvas ->
-                    UnitAnimRenderer.drawUnitFrame(
-                        canvas = canvas.nativeCanvas,
-                        bundle = wp.warpBundle,
-                        anim = exitAnim,
-                        frame = p1WarpFrame,
-                        originX = p1X,
-                        originY = groundY,
-                        renderScale = p1Scale,
-                        flipHorizontal = false,
-                        paint = effectPaint
-                    )
-                }
-            }
-
-            if (p2WarpFrame in 0f..maxWarpFrames) {
-                drawIntoCanvas { canvas ->
-                    UnitAnimRenderer.drawUnitFrame(
-                        canvas = canvas.nativeCanvas,
-                        bundle = wp.warpBundle,
-                        anim = exitAnim,
-                        frame = p2WarpFrame,
-                        originX = p2X,
-                        originY = groundY,
-                        renderScale = p2Scale,
-                        flipHorizontal = true,
-                        paint = effectPaint
-                    )
-                }
             }
         }
     }
@@ -615,11 +507,10 @@ private fun DrawScope.drawUnitGroundShadow(
     cx: Float,
     cy: Float,
     baseRadiusX: Float,
-    alpha: Float,
-    scale: Float
+    alpha: Float
 ) {
-    val rx = baseRadiusX * scale
-    val ry = (baseRadiusX * 0.20f) * scale
+    val rx = baseRadiusX
+    val ry = baseRadiusX * 0.20f
     drawOval(
         brush = Brush.radialGradient(
             colors = listOf(
