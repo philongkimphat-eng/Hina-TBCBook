@@ -42,6 +42,8 @@ import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.lobby.MainLobbyScreen
 import com.hina.tbcbook.ui.lobby.SplashIntroScreen
 import com.hina.tbcbook.ui.story.BahamutStoryChapter
+import com.hina.tbcbook.ui.story.StoryBattleSession
+import com.hina.tbcbook.ui.story.StoryGameScreen
 import com.hina.tbcbook.ui.story.StoryModeScreen
 import com.hina.tbcbook.ui.story.StoryScriptRegistry
 import com.hina.tbcbook.ui.story.StoryStageNode
@@ -59,7 +61,8 @@ private enum class AppStage {
     CAT_DETAIL,
     CAT_SOLOS,
     STORY_MODE,
-    STORY_VN
+    STORY_VN,
+    STORY_GAME
 }
 
 private enum class ActiveAudioZone {
@@ -213,6 +216,7 @@ private fun HinaTbcBookRoot(
     var selectedCatIndex by remember { mutableIntStateOf(0) }
 
     var activeVnScript by remember { mutableStateOf<StoryVnScript?>(null) }
+    var activeGameSession by remember { mutableStateOf<StoryBattleSession?>(null) }
     var returnToChapterSelect by remember { mutableStateOf(false) }
 
     val toggleMute: () -> Unit = {
@@ -278,7 +282,11 @@ private fun HinaTbcBookRoot(
                     runCatching { lobbyMedia.startCatArmyBgm() }
                 }
             }
-            AppStage.STORY_MODE, AppStage.STORY_VN, AppStage.SPLASH, AppStage.ANIM_DOWNLOAD -> {
+            AppStage.STORY_MODE,
+            AppStage.STORY_VN,
+            AppStage.STORY_GAME,
+            AppStage.SPLASH,
+            AppStage.ANIM_DOWNLOAD -> {
                 onAudioZoneChanged(ActiveAudioZone.NONE)
                 runCatching { lobbyMedia.stopBgm() }
             }
@@ -477,12 +485,41 @@ private fun HinaTbcBookRoot(
                         animLoader = animLoader,
                         isMuted = isMuted,
                         onFinishVn = { _ ->
+                            val session = StoryBattleSession(
+                                chapterCode = script.chapterCode,
+                                chapterTitle = script.chapterTitle,
+                                stageCode = script.stageCode,
+                                stageTitle = script.stageTitle,
+                                isTutorial = script.isTutorialOnly
+                            )
+                            doorController.navigate {
+                                activeGameSession = session
+                                returnToChapterSelect = true
+                                stage = AppStage.STORY_GAME
+                            }
+                        },
+                        onExitToChapterList = {
                             doorController.navigate {
                                 returnToChapterSelect = true
                                 stage = AppStage.STORY_MODE
                             }
-                        },
-                        onExitToChapterList = {
+                        }
+                    )
+                }
+            }
+
+            AppStage.STORY_GAME -> {
+                val session = activeGameSession
+                if (session == null) {
+                    stage = AppStage.STORY_MODE
+                } else {
+                    StoryGameScreen(
+                        session = session,
+                        catGroups = catGroups,
+                        animLoader = animLoader,
+                        isMuted = isMuted,
+                        onToggleMute = toggleMute,
+                        onExitToStoryMode = {
                             doorController.navigate {
                                 returnToChapterSelect = true
                                 stage = AppStage.STORY_MODE
