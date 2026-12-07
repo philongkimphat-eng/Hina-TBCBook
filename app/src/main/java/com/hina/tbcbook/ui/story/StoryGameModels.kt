@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.media.AudioAttributes
+import android.media.SoundPool
+import android.os.SystemClock
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.hina.tbcbook.core.anim.AnimPackLoader
@@ -16,6 +19,7 @@ import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.EnemyUnit
 import java.util.Locale
 import kotlin.math.min
+import kotlin.random.Random
 
 data class StoryBattleSession(
     val chapterCode: String,
@@ -29,7 +33,8 @@ enum class UnitCombatState {
     WALK,
     IDLE,
     ATTACK,
-    KNOCKBACK
+    KNOCKBACK,
+    DYING
 }
 
 data class StoryUnitStats(
@@ -86,7 +91,8 @@ data class ActiveEnemyUnit(
     val tbaTimerFrames: Float = 0f,
     val firedHitIndices: Set<Int> = emptySet(),
     val knockbackTimerFrames: Float = 0f,
-    val hitFlashFrames: Float = 0f
+    val hitFlashFrames: Float = 0f,
+    val dyingElapsedSec: Float = 0f
 )
 
 data class StoryStageRoster(
@@ -104,6 +110,92 @@ data class FloatingCombatText(
     val ageSec: Float = 0f,
     val durationSec: Float = 0.72f
 )
+
+/**
+ * Bộ phát ngẫu nhiên 2 âm thanh va chạm đòn đánh (sfx/hit_01.* và sfx/hit_02.*).
+ */
+class StoryCombatSfxPlayer(context: Context) {
+
+    @Volatile
+    var isMuted: Boolean = false
+
+    private val soundPool: SoundPool
+    private val hitSoundIds = mutableListOf<Int>()
+    private var lastPlayUptimeMs: Long = 0L
+
+    init {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_GAME)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        soundPool = SoundPool.Builder()
+            .setMaxStreams(6)
+            .setAudioAttributes(attrs)
+            .build()
+
+        val candidates = listOf(
+            "sfx/hit_01.ogg",
+            "sfx/hit_01.mp3",
+            "sfx/hit_01.wav",
+            "battle/sfx/hit_01.ogg",
+            "battle/sfx/hit_01.mp3",
+            "battle/sfx/hit_01.wav",
+            "sfx/hit_02.ogg",
+            "sfx/hit_02.mp3",
+            "sfx/hit_02.wav",
+            "battle/sfx/hit_02.ogg",
+            "battle/sfx/hit_02.mp3",
+            "battle/sfx/hit_02.wav"
+        )
+
+        val loadedPaths = HashSet<String>()
+        for (path in candidates) {
+            if (loadedPaths.contains(path)) continue
+            val loadedId = runCatching {
+                context.assets.openFd(path).use { afd ->
+                    soundPool.load(afd, 1)
+                }
+            }.getOrDefault(0)
+            if (loadedId > 0) {
+                hitSoundIds.add(loadedId)
+                loadedPaths.add(path)
+            }
+        }
+
+        // Fallback quét mọi file bắt đầu bằng "hit_" trong assets/sfx hoặc assets/battle/sfx
+        if (hitSoundIds.isEmpty()) {
+            for (dir in listOf("sfx", "battle/sfx")) {
+                val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
+                for (fn in files.sorted()) {
+                    if (fn.startsWith("hit_", ignoreCase = true)) {
+                        val full = "$dir/$fn"
+                        val id = runCatching {
+                            context.assets.openFd(full).use { afd -> soundPool.load(afd, 1) }
+                        }.getOrDefault(0)
+                        if (id > 0) hitSoundIds.add(id)
+                    }
+                }
+            }
+        }
+    }
+
+    fun playRandomHitSfx() {
+        if (isMuted || hitSoundIds.isEmpty()) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPlayUptimeMs < 45L) return
+        lastPlayUptimeMs = now
+
+        val chosenId = hitSoundIds[Random.nextInt(hitSoundIds.size)]
+        val pitch = 0.95f + Random.nextFloat() * 0.10f
+        soundPool.play(chosenId, 0.92f, 0.92f, 1, 0, pitch)
+    }
+
+    fun release() {
+        runCatching { soundPool.release() }
+        hitSoundIds.clear()
+    }
+}
 
 object StoryUnitStatsResolver {
 
@@ -131,7 +223,7 @@ object StoryUnitStatsResolver {
             attackRange = 450,
             knockbacks = 3,
             tbaFrames = 220,
-            attackTypeMask = 2, // Area Attack
+            attackTypeMask = 2,
             cooldownSeconds = 0f
         ),
         // 5 Normal Cat đầu tiên (Form 1 - Level 1 base)
@@ -188,7 +280,7 @@ object StoryUnitStatsResolver {
             attackRange = 350,
             knockbacks = 3,
             tbaFrames = 77,
-            attackTypeMask = 2, // Area Attack
+            attackTypeMask = 2,
             cooldownSeconds = 15f
         ),
         (4 to 0) to StoryUnitStats(
@@ -202,7 +294,7 @@ object StoryUnitStatsResolver {
             attackRange = 140,
             knockbacks = 3,
             tbaFrames = 13,
-            attackTypeMask = 2, // Area Attack
+            attackTypeMask = 2,
             cooldownSeconds = 10f
         )
     )
@@ -214,7 +306,7 @@ object StoryUnitStatsResolver {
             isEnemy = true,
             displayName = "Doge",
             maxHp = 90,
-            moveSpeed = 5,
+            moveSpeed = 4,
             hits = listOf(AttackHit(baseDamage = 8, hitFrame = 8)),
             attackRange = 110,
             knockbacks = 3,
@@ -227,7 +319,7 @@ object StoryUnitStatsResolver {
             isEnemy = true,
             displayName = "Snache",
             maxHp = 100,
-            moveSpeed = 8,
+            moveSpeed = 6,
             hits = listOf(AttackHit(baseDamage = 15, hitFrame = 8)),
             attackRange = 110,
             knockbacks = 3,
@@ -240,7 +332,7 @@ object StoryUnitStatsResolver {
             isEnemy = true,
             displayName = "Those Guys",
             maxHp = 140,
-            moveSpeed = 7,
+            moveSpeed = 5,
             hits = listOf(AttackHit(baseDamage = 20, hitFrame = 8)),
             attackRange = 120,
             knockbacks = 3,
@@ -253,12 +345,12 @@ object StoryUnitStatsResolver {
             isEnemy = true,
             displayName = "Hippoe",
             maxHp = 1000,
-            moveSpeed = 3,
+            moveSpeed = 1,
             hits = listOf(AttackHit(baseDamage = 100, hitFrame = 25)),
             attackRange = 180,
             knockbacks = 1,
             tbaFrames = 75,
-            attackTypeMask = 2 // Area Attack
+            attackTypeMask = 2
         ),
         4 to StoryUnitStats(
             unitId = 4,
@@ -266,7 +358,7 @@ object StoryUnitStatsResolver {
             isEnemy = true,
             displayName = "Pigge",
             maxHp = 1800,
-            moveSpeed = 4,
+            moveSpeed = 2,
             hits = listOf(AttackHit(baseDamage = 120, hitFrame = 20)),
             attackRange = 160,
             knockbacks = 2,
@@ -279,7 +371,7 @@ object StoryUnitStatsResolver {
             isEnemy = true,
             displayName = "Le'boin",
             maxHp = 4000,
-            moveSpeed = 3,
+            moveSpeed = 2,
             hits = listOf(AttackHit(baseDamage = 240, hitFrame = 35)),
             attackRange = 400,
             knockbacks = 2,
@@ -292,7 +384,7 @@ object StoryUnitStatsResolver {
             isEnemy = true,
             displayName = "Kang Roo",
             maxHp = 3500,
-            moveSpeed = 11,
+            moveSpeed = 8,
             hits = listOf(AttackHit(baseDamage = 140, hitFrame = 10)),
             attackRange = 160,
             knockbacks = 3,
@@ -305,7 +397,7 @@ object StoryUnitStatsResolver {
             isEnemy = true,
             displayName = "Teacher Bun Bun",
             maxHp = 9999,
-            moveSpeed = 12,
+            moveSpeed = 9,
             hits = listOf(AttackHit(baseDamage = 420, hitFrame = 18)),
             attackRange = 200,
             knockbacks = 5,
@@ -388,9 +480,6 @@ object StoryUnitStatsResolver {
         )
     }
 
-    /**
-     * Xây dựng đội hình Boss + Quái nhỏ cho từng màn chơi dựa trên dữ liệu enemy.tsv.
-     */
     fun resolveStageRoster(
         session: StoryBattleSession,
         enemyUnits: List<EnemyUnit>
@@ -400,13 +489,13 @@ object StoryUnitStatsResolver {
 
         val blueprint = when {
             session.isTutorial || stageOrdinal <= 1 -> {
-                // Màn 1 / Tutorial: Boss Hippoe (#003) (x4.5 HP để xứng tầm đối đầu với Bahamut Form 2) + Doge/Snache
                 StageBlueprint(
-                    bossId = 3,
+                    bossId = 3, // Hippoe (#003)
                     bossHpMult = 4.5f,
                     bossAtkMult = 1.6f,
+                    bossSpeedOverride = 1, // Giảm speed Hippoe thật chậm để đi từ map rộng sang
                     mobIds = listOf(0, 1),
-                    spawnIntervalSec = 4.8f
+                    spawnIntervalSec = 5.6f
                 )
             }
             stageOrdinal == 2 -> {
@@ -414,8 +503,9 @@ object StoryUnitStatsResolver {
                     bossId = 4, // Pigge (#004)
                     bossHpMult = 3.5f,
                     bossAtkMult = 1.6f,
+                    bossSpeedOverride = 2,
                     mobIds = listOf(0, 1, 2),
-                    spawnIntervalSec = 4.4f
+                    spawnIntervalSec = 5.0f
                 )
             }
             stageOrdinal == 3 -> {
@@ -423,8 +513,9 @@ object StoryUnitStatsResolver {
                     bossId = 5, // Le'boin (#005)
                     bossHpMult = 2.4f,
                     bossAtkMult = 1.4f,
+                    bossSpeedOverride = 2,
                     mobIds = listOf(1, 2),
-                    spawnIntervalSec = 4.2f
+                    spawnIntervalSec = 4.8f
                 )
             }
             else -> {
@@ -432,8 +523,9 @@ object StoryUnitStatsResolver {
                     bossId = 18, // Teacher Bun Bun (#018)
                     bossHpMult = 1.2f,
                     bossAtkMult = 1.0f,
+                    bossSpeedOverride = null,
                     mobIds = listOf(0, 1, 2),
-                    spawnIntervalSec = 4.0f
+                    spawnIntervalSec = 4.5f
                 )
             }
         }
@@ -441,6 +533,7 @@ object StoryUnitStatsResolver {
         val rawBoss = resolveEnemyStats(enemyUnits, blueprint.bossId)
         val tunedBoss = rawBoss.copy(
             maxHp = (rawBoss.maxHp * blueprint.bossHpMult).toInt().coerceAtLeast(1500),
+            moveSpeed = blueprint.bossSpeedOverride ?: rawBoss.moveSpeed,
             hits = rawBoss.hits.map { h ->
                 h.copy(baseDamage = (h.baseDamage * blueprint.bossAtkMult).toInt().coerceAtLeast(10))
             }
@@ -458,6 +551,7 @@ object StoryUnitStatsResolver {
         val bossId: Int,
         val bossHpMult: Float,
         val bossAtkMult: Float,
+        val bossSpeedOverride: Int?,
         val mobIds: List<Int>,
         val spawnIntervalSec: Float
     )
@@ -473,7 +567,7 @@ object StoryUnitStatsResolver {
                 isEnemy = true,
                 displayName = String.format(Locale.US, "Enemy #%03d", enemyId),
                 maxHp = 200,
-                moveSpeed = 6,
+                moveSpeed = 5,
                 hits = listOf(AttackHit(baseDamage = 20, hitFrame = 10)),
                 attackRange = 130,
                 knockbacks = 3,
@@ -488,13 +582,19 @@ object StoryUnitStatsResolver {
         val validHits = unit.hits.filter { it.baseDamage > 0 }
             .ifEmpty { fallback.hits }
 
+        val resolvedSpeed = if (enemyId == 3) {
+            1
+        } else {
+            unit.speed.takeIf { it > 0 } ?: fallback.moveSpeed
+        }
+
         return StoryUnitStats(
             unitId = enemyId,
             formIndex = 0,
             isEnemy = true,
             displayName = cleanName,
             maxHp = unit.baseHp.takeIf { it > 0 } ?: fallback.maxHp,
-            moveSpeed = unit.speed.takeIf { it > 0 } ?: fallback.moveSpeed,
+            moveSpeed = resolvedSpeed,
             hits = validHits,
             attackRange = unit.range.takeIf { it > 0 } ?: fallback.attackRange,
             knockbacks = unit.knockbacks.coerceAtLeast(1),
@@ -503,9 +603,6 @@ object StoryUnitStatsResolver {
         )
     }
 
-    /**
-     * Nạp icon Cat nguyên bản (đã có viền sẵn trong tài nguyên game).
-     */
     fun loadUnitIconBitmap(
         context: Context,
         iconLoader: IconPackLoader?,
@@ -547,16 +644,13 @@ object StoryUnitStatsResolver {
                 animLoader.loadCatAnim(catId, formIndex) ?: animLoader.loadCatAnim(catId, 0)
             }.getOrNull()
             if (bundle != null) {
-                return renderBundlePortrait(bundle)
+                return renderBundlePortrait(bundle, flipHorizontal = false)
             }
         }
 
         return null
     }
 
-    /**
-     * Nạp chân dung / icon của Boss từ gói Enemy animation hoặc assets.
-     */
     fun loadEnemyIconBitmap(
         context: Context,
         animLoader: AnimPackLoader?,
@@ -579,13 +673,16 @@ object StoryUnitStatsResolver {
         if (animLoader != null) {
             val bundle = runCatching { animLoader.loadEnemyAnim(enemyId) }.getOrNull()
             if (bundle != null) {
-                return renderBundlePortrait(bundle)
+                return renderBundlePortrait(bundle, flipHorizontal = true)
             }
         }
         return null
     }
 
-    private fun renderBundlePortrait(bundle: com.hina.tbcbook.core.anim.UnitAnimBundle): ImageBitmap {
+    private fun renderBundlePortrait(
+        bundle: com.hina.tbcbook.core.anim.UnitAnimBundle,
+        flipHorizontal: Boolean
+    ): ImageBitmap {
         val idleAnim = bundle.animations[AnimType.IDLE]
             ?: bundle.animations[AnimType.WALK]
             ?: bundle.animations.values.firstOrNull()
@@ -601,7 +698,11 @@ object StoryUnitStatsResolver {
 
         val scale = min((outW * 0.82f) / bw, (outH * 0.82f) / bh)
         val centerX = outW * 0.5f
-        val originX = centerX - metrics.anchorOffsetX * scale
+        val originX = if (flipHorizontal) {
+            centerX + metrics.anchorOffsetX * scale
+        } else {
+            centerX - metrics.anchorOffsetX * scale
+        }
         val originY = outH * 0.88f - metrics.bodyBounds.bottom * scale
 
         UnitAnimRenderer.drawUnitFrame(
@@ -612,7 +713,7 @@ object StoryUnitStatsResolver {
             originX = originX,
             originY = originY,
             renderScale = scale,
-            flipHorizontal = false,
+            flipHorizontal = flipHorizontal,
             paint = paint
         )
         return bmp.asImageBitmap()
