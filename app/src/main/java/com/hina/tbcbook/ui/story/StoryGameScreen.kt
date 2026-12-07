@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -122,38 +124,37 @@ fun StoryGameScreen(
     }
 
     // Nạp animation Form 1 của 5 Normal Cat đầu tiên
-    var normalCatBundles by remember(animLoader) {
-        mutableStateOf>(emptyMap())
-    }
+    val normalCatBundles = remember { mutableStateMapOf<Int, UnitAnimBundle>() }
     LaunchedEffect(animLoader) {
+        normalCatBundles.clear()
         if (animLoader == null) return@LaunchedEffect
-        normalCatBundles = withContext(Dispatchers.IO) {
-            val loaded = mutableMapOf<Int, UnitAnimBundle>()
+        val loaded = withContext(Dispatchers.IO) {
+            val map = mutableMapOf<Int, UnitAnimBundle>()
             for (catId in 0..4) {
                 val bundle = animLoader.loadCatAnim(catId, 0)
-                if (bundle != null) loaded[catId] = bundle
+                if (bundle != null) map[catId] = bundle
             }
-            loaded
+            map
         }
+        normalCatBundles.putAll(loaded)
     }
 
     // Nạp Icon của Bahamut Form 2 và 5 Normal Cat Form 1
     var bahamutForm2Icon by remember(iconLoader, animLoader, bahamutStats.catId) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    var normalCatIcons by remember(iconLoader, animLoader) {
-        mutableStateOf>(emptyMap())
-    }
+    val normalCatIcons = remember { mutableStateMapOf<Int, ImageBitmap>() }
     LaunchedEffect(iconLoader, animLoader, bahamutStats.catId) {
-        withContext(Dispatchers.IO) {
-            val bIcon = StoryUnitStatsResolver.loadUnitIconBitmap(
+        normalCatIcons.clear()
+        val (bIcon, nIcons) = withContext(Dispatchers.IO) {
+            val b = StoryUnitStatsResolver.loadUnitIconBitmap(
                 context = context,
                 iconLoader = iconLoader,
                 animLoader = animLoader,
                 catId = bahamutStats.catId,
                 formIndex = bahamutStats.formIndex
             )
-            val nIcons = mutableMapOf<Int, ImageBitmap>()
+            val map = mutableMapOf<Int, ImageBitmap>()
             for (catId in 0..4) {
                 val ic = StoryUnitStatsResolver.loadUnitIconBitmap(
                     context = context,
@@ -162,13 +163,12 @@ fun StoryGameScreen(
                     catId = catId,
                     formIndex = 0
                 )
-                if (ic != null) nIcons[catId] = ic
+                if (ic != null) map[catId] = ic
             }
-            withContext(Dispatchers.Main) {
-                bahamutForm2Icon = bIcon
-                normalCatIcons = nIcons
-            }
+            b to map
         }
+        bahamutForm2Icon = bIcon
+        normalCatIcons.putAll(nIcons)
     }
 
     // Danh sách mèo đồng minh đã được gọi ra sân
@@ -186,7 +186,6 @@ fun StoryGameScreen(
         isRightPressed -> 1
         else -> 0
     }
-    // Dùng rememberUpdatedState để vòng lặp vật lý withFrameNanos luôn đọc đúng hướng nhấn mới nhất
     val currentMoveDirState by rememberUpdatedState(activeMoveDir)
 
     // Vị trí & vận tốc trong không gian 2D (1 speed TBC = 15 units/giây @ 30fps)
@@ -308,7 +307,7 @@ fun StoryGameScreen(
     val bahamutMetrics = remember(bahamutBundle?.key) {
         bahamutBundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
     }
-    val normalCatMetricsMap = remember(normalCatBundles) {
+    val normalCatMetricsMap = remember(normalCatBundles.size) {
         normalCatBundles.mapValues { (_, b) -> UnitAnimRenderer.measureCanonicalMetrics(b) }
     }
 
@@ -324,7 +323,7 @@ fun StoryGameScreen(
             .fillMaxSize()
             .background(Color(0xFF4CA8E0))
     ) {
-        // 1. Sân khấu 2D: Nền cơ bản + Bahamut Form 2 + Các Normal Cat được gọi ra (không vẽ thêm bóng oval)
+        // 1. Sân khấu 2D: Nền cơ bản + Bahamut Form 2 + Các Normal Cat được gọi ra
         Canvas(modifier = Modifier.fillMaxSize()) {
             viewportWidthPx = size.width
             viewportHeightPx = size.height
