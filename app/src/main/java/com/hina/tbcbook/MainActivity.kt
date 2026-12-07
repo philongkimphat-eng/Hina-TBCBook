@@ -517,6 +517,7 @@ private fun HinaTbcBookRoot(
                         session = session,
                         catGroups = catGroups,
                         animLoader = animLoader,
+                        iconLoader = iconLoader,
                         isMuted = isMuted,
                         onToggleMute = toggleMute,
                         onExitToStoryMode = {
