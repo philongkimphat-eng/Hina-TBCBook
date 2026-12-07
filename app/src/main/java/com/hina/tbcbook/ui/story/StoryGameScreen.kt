@@ -76,20 +76,22 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val WORLD_WIDTH_UNITS = 1900f
-private const val WORLD_SPAWN_LEFT_X = 28f
-private const val WORLD_MIN_X = 95f
-private const val WORLD_MAX_X = WORLD_WIDTH_UNITS - 110f
-private const val BOSS_SPAWN_RIGHT_X = 1480f
-private const val MOB_SPAWN_RIGHT_X = 1560f
-private const val BOSS_BODY_BLOCK_GAP = 72f
+// Mở rộng bản đồ gấp 3 lần hiện tại (1900 -> 5700)
+private const val WORLD_WIDTH_UNITS = 5700f
+private const val WORLD_SPAWN_LEFT_X = 36f
+private const val WORLD_MIN_X = 110f
+private const val WORLD_MAX_X = WORLD_WIDTH_UNITS - 120f
+private const val BOSS_SPAWN_RIGHT_X = 4600f
+private const val MOB_SPAWN_RIGHT_X = 4900f
+private const val BOSS_BODY_BLOCK_GAP = 76f
 private const val TBC_VIEW_HEIGHT_UNITS = 540f
 private const val KNOCKBACK_DURATION_FRAMES = 12f
 private const val KNOCKBACK_SPEED_UNITS_PER_SEC = 340f
+private const val ENEMY_DYING_DURATION_SEC = 2.0f
 
 private enum class BattleOutcome {
     ONGOING,
@@ -112,12 +114,16 @@ fun StoryGameScreen(
     val density = LocalDensity.current
 
     val storyAudio = remember { StoryAudioManager(context) }
+    val combatSfx = remember { StoryCombatSfxPlayer(context) }
+
     LaunchedEffect(isMuted) {
         storyAudio.isMuted = isMuted
+        combatSfx.isMuted = isMuted
     }
     DisposableEffect(Unit) {
         onDispose {
             storyAudio.release()
+            combatSfx.release()
         }
     }
 
@@ -158,7 +164,7 @@ fun StoryGameScreen(
 
     LaunchedEffect(battleAttemptSeed) {
         showBossIntroBanner = true
-        delay(2200L)
+        delay(2400L)
         showBossIntroBanner = false
     }
 
@@ -172,8 +178,8 @@ fun StoryGameScreen(
     var playerState by remember(battleAttemptSeed) {
         mutableStateOf(UnitCombatState.IDLE)
     }
-    var playerWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(420f) }
-    var cameraWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(110f) }
+    var playerWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(460f) }
+    var cameraWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(120f) }
     var velocityX by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
     var facingRight by remember(battleAttemptSeed) { mutableStateOf(true) }
     var currentAnimFrame by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
@@ -191,7 +197,7 @@ fun StoryGameScreen(
     val floatingTexts = remember(battleAttemptSeed) { mutableStateListOf<FloatingCombatText>() }
     var nextInstanceId by remember(battleAttemptSeed) { mutableLongStateOf(10L) }
 
-    // Khởi tạo Boss ở tận cùng bên phải ngay khi bắt đầu trận
+    // Khởi tạo Boss ở tận cùng bên phải bản đồ rộng ngay khi bắt đầu trận
     LaunchedEffect(battleAttemptSeed, stageRoster.bossStats) {
         activeEnemies.clear()
         val boss = stageRoster.bossStats
@@ -340,7 +346,7 @@ fun StoryGameScreen(
     // Vòng lặp mô phỏng trận chiến chuẩn The Battle Cats (30 FPS logic)
     LaunchedEffect(battleAttemptSeed, bahamutStats, stageRoster) {
         var lastNanos = 0L
-        var mobSpawnTimerSec = 1.8f // Quái nhỏ đầu tiên xuất hiện sau ~1.8s
+        var mobSpawnTimerSec = 2.6f
         var mobCycleIndex = 0
         val playerCruiseSpeed = bahamutStats.moveSpeed * 15f
 
@@ -354,13 +360,14 @@ fun StoryGameScreen(
                     colorArgb = colorArgb
                 )
             )
-            if (floatingTexts.size > 24) {
+            if (floatingTexts.size > 28) {
                 floatingTexts.removeAt(0)
             }
         }
 
         fun applyDamageToPlayer(dmg: Int) {
             if (dmg <= 0 || playerHp <= 0 || playerState == UnitCombatState.KNOCKBACK) return
+            combatSfx.playRandomHitSfx()
             val nextHp = (playerHp - dmg).coerceAtLeast(0)
             playerHp = nextHp
             playerHitFlashFrames = 5f
@@ -373,7 +380,6 @@ fun StoryGameScreen(
                 return
             }
 
-            // Kiểm tra ngưỡng Knockback theo công thức chuẩn TBC
             val totalKbs = bahamutStats.knockbacks.coerceAtLeast(1)
             val thresholdHp = ((playerRemainingKbs - 1).toFloat() / totalKbs.toFloat()) * bahamutStats.maxHp
             if (playerRemainingKbs > 1 && nextHp <= thresholdHp) {
@@ -391,6 +397,7 @@ fun StoryGameScreen(
             val ally = summonedUnits[index]
             if (ally.currentHp <= 0 || ally.state == UnitCombatState.KNOCKBACK) return
 
+            combatSfx.playRandomHitSfx()
             val nextHp = (ally.currentHp - dmg).coerceAtLeast(0)
             spawnFloating("-$dmg", ally.worldX, -76f, android.graphics.Color.rgb(255, 110, 90))
 
@@ -422,8 +429,11 @@ fun StoryGameScreen(
         fun applyDamageToEnemy(index: Int, dmg: Int) {
             if (index !in activeEnemies.indices || dmg <= 0) return
             val enemy = activeEnemies[index]
-            if (enemy.currentHp <= 0 || enemy.state == UnitCombatState.KNOCKBACK) return
+            if (enemy.currentHp <= 0 || enemy.state == UnitCombatState.KNOCKBACK || enemy.state == UnitCombatState.DYING) {
+                return
+            }
 
+            combatSfx.playRandomHitSfx()
             val nextHp = (enemy.currentHp - dmg).coerceAtLeast(0)
             val textColor = if (enemy.isBoss) {
                 android.graphics.Color.rgb(255, 215, 64)
@@ -433,18 +443,16 @@ fun StoryGameScreen(
             spawnFloating("-$dmg", enemy.worldX, if (enemy.isBoss) -128f else -78f, textColor)
 
             if (nextHp <= 0) {
-                if (enemy.isBoss) {
-                    activeEnemies[index] = enemy.copy(
-                        currentHp = 0,
-                        state = UnitCombatState.KNOCKBACK,
-                        animFrame = 0f,
-                        knockbackTimerFrames = KNOCKBACK_DURATION_FRAMES * 2f,
-                        hitFlashFrames = 8f
-                    )
-                    outcome = BattleOutcome.VICTORY
-                } else {
-                    activeEnemies.removeAt(index)
-                }
+                // Quái chết chuyển sang trạng thái lăn lông lốc nguyên vẹn trên đất trong 2 giây rồi bốc hơi
+                activeEnemies[index] = enemy.copy(
+                    currentHp = 0,
+                    state = UnitCombatState.DYING,
+                    animFrame = 0f,
+                    firedHitIndices = emptySet(),
+                    knockbackTimerFrames = 0f,
+                    hitFlashFrames = 4f,
+                    dyingElapsedSec = 0f
+                )
                 return
             }
 
@@ -527,15 +535,17 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // Tìm tọa độ Boss hiện tại (nếu còn sống) để chặn Bahamut không đi xuyên qua Boss
-                    val aliveBoss = activeEnemies.firstOrNull { it.isBoss && it.currentHp > 0 }
+                    // Tìm tọa độ Boss còn sống để chặn Bahamut không đi xuyên qua Boss
+                    val aliveBoss = activeEnemies.firstOrNull {
+                        it.isBoss && it.currentHp > 0 && it.state != UnitCombatState.DYING
+                    }
                     val maxAllowedPlayerX = if (aliveBoss != null) {
                         (aliveBoss.worldX - BOSS_BODY_BLOCK_GAP).coerceIn(WORLD_MIN_X, WORLD_MAX_X)
                     } else {
                         WORLD_MAX_X
                     }
 
-                    // 3. Cập nhật Bahamut Form 2 (Điều khiển + Tự đánh trong tầm + Knockback)
+                    // 3. Cập nhật Bahamut Form 2
                     if (playerHitFlashFrames > 0f) {
                         playerHitFlashFrames = (playerHitFlashFrames - dtFrames).coerceAtLeast(0f)
                     }
@@ -567,7 +577,6 @@ fun StoryGameScreen(
                         }
 
                         moveDir != 0 -> {
-                            // Người chơi đang chủ động di chuyển trái/phải -> ưu tiên di chuyển (ngắt gồng đòn)
                             val targetVel = moveDir * playerCruiseSpeed
                             val blend = (22f * dt).coerceIn(0f, 1f)
                             velocityX += (targetVel - velocityX) * blend
@@ -584,17 +593,18 @@ fun StoryGameScreen(
                         }
 
                         else -> {
-                            // Đứng yên: giảm dần quán tính & tự động tấn công nếu có địch trong tầm 450
                             velocityX = 0f
                             val enemiesInRange = activeEnemies.indices.filter { idx ->
                                 val e = activeEnemies[idx]
-                                e.currentHp > 0 && isTargetInAttackRange(
-                                    attackerX = playerWorldX,
-                                    targetX = e.worldX,
-                                    facingRight = true, // Kiểm tra theo cả 2 hướng xung quanh Bahamut
-                                    stats = bahamutStats,
-                                    bidirectional = true
-                                )
+                                e.currentHp > 0 &&
+                                    e.state != UnitCombatState.DYING &&
+                                    isTargetInAttackRange(
+                                        attackerX = playerWorldX,
+                                        targetX = e.worldX,
+                                        facingRight = true,
+                                        stats = bahamutStats,
+                                        bidirectional = true
+                                    )
                             }
 
                             if (playerState == UnitCombatState.ATTACK) {
@@ -602,20 +612,21 @@ fun StoryGameScreen(
                                 val totalAtkFrames = (atkAnim?.totalFrames ?: 145).coerceAtLeast(1)
                                 currentAnimFrame += dtFrames
 
-                                // Kiểm tra từng hitFrame trong chuỗi đòn của Bahamut
                                 bahamutStats.hits.forEachIndexed { hitIdx, hit ->
                                     if (hitIdx !in playerFiredHits && currentAnimFrame >= hit.hitFrame) {
                                         playerFiredHits = playerFiredHits + hitIdx
-                                        storyAudio.playStoryTapSfx()
+                                        val aliveTargets = activeEnemies.indices.filter {
+                                            activeEnemies[it].currentHp > 0 &&
+                                                activeEnemies[it].state != UnitCombatState.DYING
+                                        }
                                         val targets = findTargetsForHit(
                                             attackerX = playerWorldX,
                                             facingRight = facingRight,
                                             stats = bahamutStats,
                                             hit = hit,
-                                            candidateIndices = activeEnemies.indices.filter { activeEnemies[it].currentHp > 0 },
+                                            candidateIndices = aliveTargets,
                                             targetXProvider = { idx -> activeEnemies[idx].worldX }
                                         )
-                                        // Duyệt ngược để xóa quái nhỏ an toàn nếu chết
                                         for (tIdx in targets.sortedDescending()) {
                                             applyDamageToEnemy(tIdx, hit.baseDamage)
                                         }
@@ -629,7 +640,6 @@ fun StoryGameScreen(
                                     playerTbaTimerFrames = bahamutStats.tbaFrames.toFloat()
                                 }
                             } else if (enemiesInRange.isNotEmpty()) {
-                                // Tự quay mặt về phía kẻ địch gần nhất trong tầm
                                 val nearestIdx = enemiesInRange.minByOrNull { idx ->
                                     abs(activeEnemies[idx].worldX - playerWorldX)
                                 }
@@ -658,7 +668,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 4. Cập nhật các Normal Cat đồng minh (tiến sang phải -> dừng vào tầm đánh -> đánh -> KB)
+                    // 4. Cập nhật các Normal Cat đồng minh
                     if (summonedUnits.isNotEmpty()) {
                         for (i in summonedUnits.indices.reversed()) {
                             var unit = summonedUnits[i]
@@ -696,12 +706,14 @@ fun StoryGameScreen(
                             }
 
                             val hasEnemyInRange = activeEnemies.any { e ->
-                                e.currentHp > 0 && isTargetInAttackRange(
-                                    attackerX = unit.worldX,
-                                    targetX = e.worldX,
-                                    facingRight = true,
-                                    stats = unit.stats
-                                )
+                                e.currentHp > 0 &&
+                                    e.state != UnitCombatState.DYING &&
+                                    isTargetInAttackRange(
+                                        attackerX = unit.worldX,
+                                        targetX = e.worldX,
+                                        facingRight = true,
+                                        stats = unit.stats
+                                    )
                             }
 
                             if (unit.state == UnitCombatState.ATTACK) {
@@ -714,12 +726,16 @@ fun StoryGameScreen(
                                 unit.stats.hits.forEachIndexed { hitIdx, hit ->
                                     if (hitIdx !in fired && nextFrame >= hit.hitFrame) {
                                         fired = fired + hitIdx
+                                        val aliveTargets = activeEnemies.indices.filter {
+                                            activeEnemies[it].currentHp > 0 &&
+                                                activeEnemies[it].state != UnitCombatState.DYING
+                                        }
                                         val targets = findTargetsForHit(
                                             attackerX = unit.worldX,
                                             facingRight = true,
                                             stats = unit.stats,
                                             hit = hit,
-                                            candidateIndices = activeEnemies.indices.filter { activeEnemies[it].currentHp > 0 },
+                                            candidateIndices = aliveTargets,
                                             targetXProvider = { idx -> activeEnemies[idx].worldX }
                                         )
                                         for (tIdx in targets.sortedDescending()) {
@@ -770,7 +786,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 5. Cập nhật Boss & Quái nhỏ (tiến từ phải sang trái -> dừng khi gặp Bahamut/Cat trong tầm -> tấn công)
+                    // 5. Cập nhật Boss & Quái nhỏ (tiến sang trái -> đánh -> KB -> DYING lăn lông lốc 2s rồi bốc hơi)
                     if (activeEnemies.isNotEmpty()) {
                         for (i in activeEnemies.indices.reversed()) {
                             if (i !in activeEnemies.indices) continue
@@ -779,17 +795,34 @@ fun StoryGameScreen(
                             val nextTba = (enemy.tbaTimerFrames - dtFrames).coerceAtLeast(0f)
                             enemy = enemy.copy(hitFlashFrames = nextFlash, tbaTimerFrames = nextTba)
 
+                            // Xử lý quái chết: lăn lông lốc trên mặt đất 2.0 giây rồi bốc hơi
+                            if (enemy.state == UnitCombatState.DYING) {
+                                val nextDyingSec = enemy.dyingElapsedSec + dt
+                                if (nextDyingSec >= ENEMY_DYING_DURATION_SEC) {
+                                    val wasBoss = enemy.isBoss
+                                    activeEnemies.removeAt(i)
+                                    if (wasBoss && outcome == BattleOutcome.ONGOING) {
+                                        outcome = BattleOutcome.VICTORY
+                                    }
+                                } else {
+                                    // Lăn trượt về bên phải theo quán tính giảm dần trong 1.35s đầu
+                                    val slideProgress = (nextDyingSec / 1.35f).coerceIn(0f, 1f)
+                                    val slideSpeed = 230f * (1f - slideProgress).pow(1.4f)
+                                    val nextX = (enemy.worldX + slideSpeed * dt)
+                                        .coerceAtMost(WORLD_WIDTH_UNITS + 200f)
+                                    activeEnemies[i] = enemy.copy(
+                                        worldX = nextX,
+                                        dyingElapsedSec = nextDyingSec
+                                    )
+                                }
+                                continue
+                            }
+
                             if (enemy.state == UnitCombatState.KNOCKBACK) {
                                 val nextX = (enemy.worldX + KNOCKBACK_SPEED_UNITS_PER_SEC * dt)
                                     .coerceAtMost(WORLD_WIDTH_UNITS + 240f)
                                 val nextKb = enemy.knockbackTimerFrames - dtFrames
-                                if (enemy.currentHp <= 0) {
-                                    // Boss bị hạ gục bay lùi ra khỏi sân
-                                    activeEnemies[i] = enemy.copy(
-                                        worldX = nextX,
-                                        animFrame = enemy.animFrame + dtFrames
-                                    )
-                                } else if (nextKb <= 0f) {
+                                if (nextKb <= 0f) {
                                     activeEnemies[i] = enemy.copy(
                                         worldX = nextX,
                                         state = UnitCombatState.WALK,
@@ -814,7 +847,6 @@ fun StoryGameScreen(
                                 continue
                             }
 
-                            // Kiểm tra mục tiêu phe ta (Bahamut hoặc Normal Cat) nằm trong tầm đánh bên trái của Enemy
                             val playerInRange = playerHp > 0 && isTargetInAttackRange(
                                 attackerX = enemy.worldX,
                                 targetX = playerWorldX,
@@ -841,7 +873,6 @@ fun StoryGameScreen(
                                 enemy.stats.hits.forEachIndexed { hitIdx, hit ->
                                     if (hitIdx !in fired && nextFrame >= hit.hitFrame) {
                                         fired = fired + hitIdx
-                                        // Gom toàn bộ mục tiêu phe ta (index -1 = Bahamut, >=0 = index trong summonedUnits)
                                         val candidateKeys = buildList {
                                             if (playerHp > 0) add(-1)
                                             summonedUnits.indices.forEach { idx ->
@@ -933,6 +964,13 @@ fun StoryGameScreen(
     }
 
     val unitPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    val dyingPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    val vaporSmokePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.WHITE
+        }
+    }
     val flashPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             colorFilter = ColorMatrixColorFilter(
@@ -986,7 +1024,7 @@ fun StoryGameScreen(
             .fillMaxSize()
             .background(Color(0xFF4CA8E0))
     ) {
-        // 1. Sân khấu 2D: Nền cơ bản + Bahamut Form 2 + Normal Cats + Boss & Quái nhỏ + Số sát thương
+        // 1. Sân khấu 2D: Nền cơ bản + Normal Cats + Bahamut Form 2 + Boss & Quái nhỏ + Số sát thương
         Canvas(modifier = Modifier.fillMaxSize()) {
             viewportWidthPx = size.width
             viewportHeightPx = size.height
@@ -1125,12 +1163,68 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Boss & Quái nhỏ (mặc định hướng sang trái -> flipHorizontal = false)
+            // Vẽ Boss & Quái nhỏ (flipHorizontal = true để luôn quay mặt sang BÊN TRÁI khi đi sang trái)
             for (enemy in activeEnemies) {
                 val eBundle = enemyBundles[enemy.stats.unitId] ?: continue
                 val eMetrics = enemyMetricsMap[enemy.stats.unitId] ?: continue
                 val eScreenX = (enemy.worldX - cameraWorldX) * scale
-                if (eScreenX < -320f || eScreenX > size.width + 320f) continue
+                if (eScreenX < -360f || eScreenX > size.width + 360f) continue
+
+                val enemyScale = if (enemy.isBoss) spriteScale * 1.12f else spriteScale
+                val enemyFlipLeft = true
+
+                if (enemy.state == UnitCombatState.DYING) {
+                    // Giữ nguyên khung hình frame 0 của IDLE (tư thế nguyên vẹn không vỡ khớp) và lăn tròn trên đất 2 giây
+                    val poseAnim = eBundle.animations[AnimType.IDLE]
+                        ?: eBundle.animations[AnimType.WALK]
+                        ?: eBundle.animations.values.firstOrNull()
+
+                    val rollPhase = (enemy.dyingElapsedSec / 1.35f).coerceIn(0f, 1f)
+                    val bounceHeight = abs(sin(rollPhase * Math.PI * 2.0)).toFloat() * 26f * scale * (1f - rollPhase)
+                    val bodyHalfH = (eMetrics.bodyBounds.height() * 0.45f * enemyScale).coerceAtLeast(16f)
+                    val rollRotationDeg = rollPhase * 540f
+
+                    val vaporProgress = ((enemy.dyingElapsedSec - 1.40f) / 0.60f).coerceIn(0f, 1f)
+                    val alphaInt = ((1f - vaporProgress) * 255f).toInt().coerceIn(0, 255)
+                    dyingPaint.alpha = alphaInt
+
+                    val eOriginX = eScreenX + eMetrics.anchorOffsetX * enemyScale
+                    val eOriginY = gY - eMetrics.bodyBounds.bottom * enemyScale - bounceHeight
+                    val pivotCenterX = eScreenX
+                    val pivotCenterY = gY - bodyHalfH - bounceHeight
+
+                    drawIntoCanvas { composeCanvas ->
+                        val native = composeCanvas.nativeCanvas
+                        native.save()
+                        native.rotate(rollRotationDeg, pivotCenterX, pivotCenterY)
+                        UnitAnimRenderer.drawUnitFrame(
+                            canvas = native,
+                            bundle = eBundle,
+                            anim = poseAnim,
+                            frame = 0f,
+                            originX = eOriginX,
+                            originY = eOriginY,
+                            renderScale = enemyScale,
+                            flipHorizontal = enemyFlipLeft,
+                            paint = dyingPaint
+                        )
+                        native.restore()
+
+                        // Hiệu ứng khói trắng bốc hơi ở 0.6 giây cuối
+                        if (vaporProgress > 0.02f) {
+                            val smokeAlpha = (sin(vaporProgress * Math.PI).toFloat() * 210f)
+                                .toInt()
+                                .coerceIn(0, 220)
+                            vaporSmokePaint.alpha = smokeAlpha
+                            val riseY = vaporProgress * 44f * scale
+                            val puffR = (12f + vaporProgress * 14f) * scale
+                            native.drawCircle(pivotCenterX - 16f * scale, pivotCenterY - riseY, puffR * 0.85f, vaporSmokePaint)
+                            native.drawCircle(pivotCenterX + 14f * scale, pivotCenterY - riseY * 1.15f, puffR * 0.75f, vaporSmokePaint)
+                            native.drawCircle(pivotCenterX, pivotCenterY - riseY * 1.35f - 8f * scale, puffR, vaporSmokePaint)
+                        }
+                    }
+                    continue
+                }
 
                 val eAnim = resolveBundleAnimation(eBundle, enemy.state)
                 val totalF = (eAnim?.totalFrames ?: 1).coerceAtLeast(1)
@@ -1140,7 +1234,6 @@ fun StoryGameScreen(
                     enemy.animFrame % totalF
                 }
 
-                val enemyScale = if (enemy.isBoss) spriteScale * 1.12f else spriteScale
                 val kbJumpY = if (enemy.state == UnitCombatState.KNOCKBACK) {
                     val p = (1f - (enemy.knockbackTimerFrames / KNOCKBACK_DURATION_FRAMES)).coerceIn(0f, 1f)
                     sin(p * Math.PI).toFloat() * 38f * scale
@@ -1148,7 +1241,7 @@ fun StoryGameScreen(
                     0f
                 }
 
-                val eOriginX = eScreenX - eMetrics.anchorOffsetX * enemyScale
+                val eOriginX = eScreenX + eMetrics.anchorOffsetX * enemyScale
                 val eOriginY = gY - eMetrics.bodyBounds.bottom * enemyScale - kbJumpY
 
                 drawIntoCanvas { composeCanvas ->
@@ -1160,7 +1253,7 @@ fun StoryGameScreen(
                         originX = eOriginX,
                         originY = eOriginY,
                         renderScale = enemyScale,
-                        flipHorizontal = false,
+                        flipHorizontal = enemyFlipLeft,
                         paint = if (enemy.hitFlashFrames > 0f) flashPaint else unitPaint
                     )
                 }
@@ -1191,9 +1284,7 @@ fun StoryGameScreen(
             }
         }
 
-        // 2. HUD góc trên:
-        //    - Bên trái: Icon Bahamut Form 2 trần trụi không khung + Tên & Thanh máu nhãn HP
-        //    - Bên phải: Thanh máu Boss + Icon Boss trần trụi không khung + Nút âm thanh & Thoát
+        // 2. HUD góc trên
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -1418,7 +1509,7 @@ fun StoryGameScreen(
                     .padding(horizontal = 16.dp, vertical = 5.dp)
             ) {
                 TbcOutlinedText(
-                    text = "⚠ BOSS TIẾN ĐẾN: ${stageRoster.bossStats.displayName.uppercase(Locale.US)}",
+                    text = "⚠ BOSS ĐANG TIẾN ĐẾN TỪ PHÍA ĐÔNG: ${stageRoster.bossStats.displayName.uppercase(Locale.US)}",
                     fontSize = 12.sp,
                     fillColor = Color(0xFFFFD54F),
                     outlineColor = TbcPalette.Ink,
@@ -1494,7 +1585,7 @@ fun StoryGameScreen(
             }
         }
 
-        // 5. Bảng kết quả Chiến thắng / Thất bại khi hạ gục Boss hoặc bị Boss đánh bại
+        // 5. Bảng kết quả Chiến thắng / Thất bại
         AnimatedVisibility(
             visible = outcome != BattleOutcome.ONGOING,
             enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.86f),
@@ -1588,7 +1679,8 @@ private fun resolveBundleAnimation(
         bundle.animations[AnimType.WALK]
             ?: bundle.animations[AnimType.IDLE]
             ?: bundle.animations.values.firstOrNull()
-    UnitCombatState.IDLE ->
+    UnitCombatState.IDLE,
+    UnitCombatState.DYING ->
         bundle.animations[AnimType.IDLE]
             ?: bundle.animations[AnimType.WALK]
             ?: bundle.animations.values.firstOrNull()
