@@ -18,8 +18,7 @@ data class WarpEffectPack(
     val warpExitAnim: MaAnim?,
     val warpEntranceAnim: MaAnim?,
     val charaExitAnim: MaAnim?,
-    val charaEntranceAnim: MaAnim?,
-    val debugStatus: String = ""
+    val charaEntranceAnim: MaAnim?
 )
 
 data class CharaWarpPose(
@@ -29,9 +28,62 @@ data class CharaWarpPose(
     val alpha: Float
 )
 
+/**
+ * Đọc hiệu ứng chiến đấu từ thư mục giải nén app/src/main/assets/battle/effects/
+ * (tự quét đệ quy mọi thư mục con như effect2/, có fallback đọc từ file .zip trong assets).
+ */
 object BattleEffectLoader {
 
     private val DISCRETE_MODS = setOf(0, 1, 2, 3, 13, 14)
+
+    private val DEFAULT_WARP_IMGCUT = """
+        [imgcut]
+        0
+        skill_warp.png
+        42
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        0,0,1,1
+        1,1,136,22
+        1,24,136,22
+        40,46,54,16
+        25,108,18,10
+        45,108,18,10
+    """.trimIndent()
 
     @Volatile
     private var cachedWarpPack: WarpEffectPack? = null
@@ -39,132 +91,109 @@ object BattleEffectLoader {
     fun loadWarpEffectPack(context: Context): WarpEffectPack? {
         cachedWarpPack?.let { return it }
 
-        val entries = readWarpEntriesFromAllAssetZips(context)
+        val indexedPaths = indexAssetsRecursively(context, "battle/effects") +
+            indexAssetsRecursively(context, "effects")
+        val zipEntries = if (indexedPaths.isEmpty()) readWarpEntriesFromAllAssetZips(context) else emptyMap()
 
-        fun readFileBytes(folder: String, fileName: String): ByteArray? {
-            val key = fileName.lowercase(Locale.US)
-            entries[key]?.let { return it }
-
-            val looseRoots = listOf(
-                "battle/effects/$fileName",
-                "battle/effects/$folder/$fileName",
-                "battle/effects/battle_effects/$fileName",
-                "battle/effects/battle_effects/$folder/$fileName",
-                "battle/$fileName",
-                "effects/$fileName",
-                "effects/$folder/$fileName",
-                "$folder/$fileName",
-                fileName
-            )
-            for (path in looseRoots) {
+        fun readMatchedBytes(predicate: (String) -> Boolean): ByteArray? {
+            val assetMatch = indexedPaths.firstOrNull { path ->
+                val baseName = path.substringAfterLast('/').lowercase(Locale.US)
+                predicate(baseName)
+            }
+            if (assetMatch != null) {
                 val bytes = runCatching {
-                    context.assets.open(path).use { it.readBytes() }
+                    context.assets.open(assetMatch).use { it.readBytes() }
                 }.getOrNull()
                 if (bytes != null) return bytes
             }
+
+            val zipKey = zipEntries.keys.firstOrNull { predicate(it) }
+            if (zipKey != null) return zipEntries[zipKey]
             return null
         }
 
-        fun readWarpSpriteBytes(): ByteArray? {
-            val spriteCandidates = listOf(
-                "skill_warp.png",
-                "skill_warp_00.png",
-                "warp.png",
-                "img015.png"
-            )
-            for (name in spriteCandidates) {
-                readFileBytes("skill_warp", name)?.let { return it }
-            }
-            val zipPngKey = entries.keys.firstOrNull { it.endsWith(".png") && it.contains("warp") }
-            if (zipPngKey != null) return entries[zipPngKey]
+        fun readMatchedText(predicate: (String) -> Boolean): String? =
+            readMatchedBytes(predicate)?.toString(Charsets.UTF_8)
 
-            val scanDirs = listOf("battle/effects", "battle/effects/skill_warp", "battle", "effects", "")
-            for (dir in scanDirs) {
-                val files = runCatching { context.assets.list(dir) }.getOrNull() ?: continue
-                val match = files.firstOrNull {
-                    it.endsWith(".png", ignoreCase = true) &&
-                        (it.contains("warp", ignoreCase = true) || it.equals("img015.png", ignoreCase = true))
-                } ?: continue
-                val fullPath = if (dir.isEmpty()) match else "$dir/$match"
-                val bytes = runCatching { context.assets.open(fullPath).use { it.readBytes() } }.getOrNull()
-                if (bytes != null) return bytes
-            }
-            return null
-        }
+        val pngBytes = readMatchedBytes { name ->
+            name == "skill_warp.png" || name == "skill_warp_00.png" || name == "img015.png"
+        } ?: readMatchedBytes { name ->
+            name.endsWith(".png") && name.contains("warp")
+        } ?: return null
 
-        fun readFileTextBySuffix(folder: String, preferredName: String, suffix: String, mustContain: String? = null): String? {
-            readFileBytes(folder, preferredName)?.let { return it.toString(Charsets.UTF_8) }
-
-            val zipKey = entries.keys.firstOrNull { k ->
-                k.endsWith(suffix) && (mustContain == null || k.contains(mustContain))
-            }
-            if (zipKey != null) {
-                return entries[zipKey]?.toString(Charsets.UTF_8)
-            }
-
-            val scanDirs = listOf("battle/effects", "battle/effects/$folder", "battle", "effects", "")
-            for (dir in scanDirs) {
-                val files = runCatching { context.assets.list(dir) }.getOrNull() ?: continue
-                val match = files.firstOrNull { name ->
-                    val low = name.lowercase(Locale.US)
-                    low.contains("warp") && low.endsWith(suffix) && (mustContain == null || low.contains(mustContain))
-                } ?: continue
-                val fullPath = if (dir.isEmpty()) match else "$dir/$match"
-                val text = runCatching {
-                    context.assets.open(fullPath).use { it.readBytes().toString(Charsets.UTF_8) }
-                }.getOrNull()
-                if (text != null) return text
-            }
-            return null
-        }
-
-        val pngBytes = readWarpSpriteBytes() ?: return null
         val rawBmp = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size) ?: return null
 
-        val cutText = readFileTextBySuffix("skill_warp", "skill_warp.imgcut", ".imgcut")
-        val modelText = readFileTextBySuffix("skill_warp", "skill_warp.mamodel", ".mamodel")
+        val cutText = readMatchedText { name ->
+            name == "skill_warp.imgcut" || name == "skill_warp_00.imgcut" || name == "img015.imgcut"
+        } ?: readMatchedText { name ->
+            name.endsWith(".imgcut") && name.contains("warp")
+        } ?: DEFAULT_WARP_IMGCUT
 
-        val bmp = if (cutText != null) adjustBitmapScaleForImgCut(rawBmp, cutText) else rawBmp
-        val imgCut = cutText?.let { runCatching { AnimParser.parseImgCut(it) }.getOrNull() }
-        val model = modelText?.let { runCatching { AnimParser.parseMaModel(it) }.getOrNull() }
+        val modelText = readMatchedText { name ->
+            name == "skill_warp.mamodel" || name == "skill_warp_00.mamodel" || name == "img015.mamodel"
+        } ?: readMatchedText { name ->
+            name.endsWith(".mamodel") && name.contains("warp") && !name.contains("chara")
+        } ?: return null
 
-        val warpExitAnim = readFileTextBySuffix("skill_warp_exit", "skill_warp_exit.maanim", ".maanim", "exit")
-            ?.let { runCatching { AnimParser.parseMaAnim(it) }.getOrNull() }
-        val warpEntranceAnim = readFileTextBySuffix("skill_warp_entrance", "skill_warp_entrance.maanim", ".maanim", "entrance")
-            ?.let { runCatching { AnimParser.parseMaAnim(it) }.getOrNull() }
-        val charaExitAnim = readFileTextBySuffix("skill_warp_chara_exit", "skill_warp_chara_exit.maanim", ".maanim", "chara_exit")
-            ?.let { runCatching { AnimParser.parseMaAnim(it) }.getOrNull() }
-        val charaEntranceAnim = readFileTextBySuffix("skill_warp_chara_entrance", "skill_warp_chara_entrance.maanim", ".maanim", "chara_entrance")
-            ?.let { runCatching { AnimParser.parseMaAnim(it) }.getOrNull() }
+        val bmp = adjustBitmapScaleForImgCut(rawBmp, cutText)
+        val imgCut = runCatching { AnimParser.parseImgCut(cutText) }.getOrNull() ?: return null
+        val model = runCatching { AnimParser.parseMaModel(modelText) }.getOrNull() ?: return null
 
-        val status = buildString {
-            append("PNG(${bmp.width}x${bmp.height})")
-            append(if (imgCut != null) " +Cut" else " -NoCut")
-            append(if (model != null) " +Model" else " -NoModel")
-            append(if (warpExitAnim != null) " +ExitAnim" else " -NoExitAnim")
-        }
+        val warpExitAnim = readMatchedText { name ->
+            name == "skill_warp_exit.maanim" ||
+                (name.endsWith(".maanim") && name.contains("warp") && name.contains("exit") && !name.contains("chara"))
+        }?.let { runCatching { AnimParser.parseMaAnim(it) }.getOrNull() }
 
-        val dummyCut = imgCut ?: AnimParser.parseImgCut("[imgcut]\n0\nskill_warp.png\n1\n0,0,${bmp.width / 2},${bmp.height / 4}\n")
-        val dummyModel = model ?: AnimParser.parseMaModel("[mamodel]\n0\n1\n-1,-1,0,0,0,0,0,0,1000,1000,0,1000,0,0\n1000,30,100\n")
+        val warpEntranceAnim = readMatchedText { name ->
+            name == "skill_warp_entrance.maanim" ||
+                (name.endsWith(".maanim") && name.contains("warp") && name.contains("entrance") && !name.contains("chara"))
+        }?.let { runCatching { AnimParser.parseMaAnim(it) }.getOrNull() }
+
+        val charaExitAnim = readMatchedText { name ->
+            name == "skill_warp_chara_exit.maanim" ||
+                (name.endsWith(".maanim") && name.contains("warp") && name.contains("chara") && name.contains("exit"))
+        }?.let { runCatching { AnimParser.parseMaAnim(it) }.getOrNull() }
+
+        val charaEntranceAnim = readMatchedText { name ->
+            name == "skill_warp_chara_entrance.maanim" ||
+                (name.endsWith(".maanim") && name.contains("warp") && name.contains("chara") && name.contains("entrance"))
+        }?.let { runCatching { AnimParser.parseMaAnim(it) }.getOrNull() }
 
         val warpBundle = UnitAnimBundle(
             key = "effect/skill_warp",
             spriteSheet = bmp,
-            imgCut = dummyCut,
-            model = dummyModel,
+            imgCut = imgCut,
+            model = model,
             animations = emptyMap()
         )
 
         val pack = WarpEffectPack(
             warpBundle = warpBundle,
-            warpExitAnim = if (imgCut != null && model != null) warpExitAnim else null,
-            warpEntranceAnim = if (imgCut != null && model != null) warpEntranceAnim else null,
+            warpExitAnim = warpExitAnim,
+            warpEntranceAnim = warpEntranceAnim,
             charaExitAnim = charaExitAnim,
-            charaEntranceAnim = charaEntranceAnim,
-            debugStatus = status
+            charaEntranceAnim = charaEntranceAnim
         )
         cachedWarpPack = pack
         return pack
+    }
+
+    private fun indexAssetsRecursively(context: Context, rootDir: String): List<String> {
+        val out = ArrayList<String>()
+        fun walk(dir: String) {
+            val children = runCatching { context.assets.list(dir) }.getOrNull() ?: return
+            for (child in children) {
+                val full = if (dir.isEmpty()) child else "$dir/$child"
+                val sub = runCatching { context.assets.list(full) }.getOrNull()
+                if (!sub.isNullOrEmpty()) {
+                    walk(full)
+                } else {
+                    out.add(full)
+                }
+            }
+        }
+        walk(rootDir)
+        return out
     }
 
     private fun adjustBitmapScaleForImgCut(bmp: Bitmap, cutText: String): Bitmap {
@@ -191,11 +220,11 @@ object BattleEffectLoader {
 
     fun evaluateCharaWarp(charaExitAnim: MaAnim?, frame: Float): CharaWarpPose {
         if (charaExitAnim == null) {
-            if (frame < 7f) return CharaWarpPose(offsetY = -320f, scaleX = 0.3f, scaleY = 0.3f, alpha = 0f)
+            if (frame < 7f) return CharaWarpPose(offsetY = -260f, scaleX = 0.3f, scaleY = 0.3f, alpha = 0f)
             val t = ((frame - 7f) / 13f).coerceIn(0f, 1f)
             val ease = 1f - (1f - t) * (1f - t)
             return CharaWarpPose(
-                offsetY = -320f * (1f - ease),
+                offsetY = -260f * (1f - ease),
                 scaleX = 0.3f + 0.7f * ease,
                 scaleY = 0.3f + 0.7f * ease,
                 alpha = 1f
@@ -232,31 +261,15 @@ object BattleEffectLoader {
         )
     }
 
-    private fun findAllZipAssetPaths(context: Context): List<String> {
-        val candidates = LinkedHashSet<String>().apply {
-            add("battle_effects.zip")
-            add("battle-effects.zip")
-            add("battle/effects/battle_effects.zip")
-            add("battle/effects/battle-effects.zip")
-            add("battle/battle_effects.zip")
-            add("effects/battle_effects.zip")
-        }
-
-        val scanDirs = listOf("", "battle", "battle/effects", "effects", "anim", "anims")
-        for (dir in scanDirs) {
-            val names = runCatching { context.assets.list(dir) }.getOrNull() ?: continue
-            for (name in names) {
-                if (name.endsWith(".zip", ignoreCase = true)) {
-                    candidates.add(if (dir.isEmpty()) name else "$dir/$name")
-                }
-            }
-        }
-        return candidates.toList()
-    }
-
     private fun readWarpEntriesFromAllAssetZips(context: Context): Map<String, ByteArray> {
         val result = HashMap<String, ByteArray>()
-        for (zipAssetPath in findAllZipAssetPaths(context)) {
+        val candidates = listOf(
+            "battle-effects.zip",
+            "battle_effects.zip",
+            "battle/effects/battle-effects.zip",
+            "battle/effects/battle_effects.zip"
+        )
+        for (zipAssetPath in candidates) {
             runCatching {
                 context.assets.open(zipAssetPath).use { rawIn ->
                     ZipInputStream(BufferedInputStream(rawIn, 64 * 1024)).use { zis ->
@@ -267,7 +280,7 @@ object BattleEffectLoader {
                                     .substringAfterLast('/')
                                     .substringAfterLast('\\')
                                     .lowercase(Locale.US)
-                                if (baseName.contains("warp")) {
+                                if (baseName.contains("warp") || baseName.startsWith("img015")) {
                                     result[baseName] = zis.readBytes()
                                 }
                             }
