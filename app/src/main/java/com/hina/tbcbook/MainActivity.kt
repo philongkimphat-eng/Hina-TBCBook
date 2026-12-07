@@ -32,6 +32,7 @@ import com.hina.tbcbook.core.parser.ComboTsvParser
 import com.hina.tbcbook.core.parser.TbcTsvParser
 import com.hina.tbcbook.core.stats.CatCombo
 import com.hina.tbcbook.core.stats.CatGroup
+import com.hina.tbcbook.core.stats.EnemyUnit
 import com.hina.tbcbook.ui.AnimDownloadScreen
 import com.hina.tbcbook.ui.battle.CatSolosScreen
 import com.hina.tbcbook.ui.catarmy.CatArmyListScreen
@@ -73,6 +74,7 @@ private enum class ActiveAudioZone {
 
 private data class LoadedAppCore(
     val catGroups: List<CatGroup>,
+    val enemyUnits: List<EnemyUnit>,
     val catCombos: List<CatCombo>,
     val animLoader: AnimPackLoader?,
     val iconLoader: IconPackLoader?,
@@ -202,6 +204,7 @@ private fun HinaTbcBookRoot(
     var isCoreLoading by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(lobbyMedia.isMuted) }
     var catGroups by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
+    var enemyUnits by remember { mutableStateOf<List<EnemyUnit>>(emptyList()) }
     var catCombos by remember { mutableStateOf<List<CatCombo>>(emptyList()) }
     var animLoader by remember { mutableStateOf<AnimPackLoader?>(null) }
     var iconLoader by remember { mutableStateOf<IconPackLoader?>(null) }
@@ -239,6 +242,13 @@ private fun HinaTbcBookRoot(
                 )
             }.getOrDefault(emptyList())
 
+            val enemies = runCatching {
+                TbcTsvParser.parseEnemyDatabase(
+                    enemyTsv = readAsset("data/enemy.tsv"),
+                    tenemyTsv = readAsset("data/tenemy.tsv")
+                )
+            }.getOrDefault(emptyList())
+
             val combos = runCatching {
                 ComboTsvParser.parseCombos(
                     combosTsv = readAsset("data/combos.tsv"),
@@ -248,6 +258,7 @@ private fun HinaTbcBookRoot(
 
             LoadedAppCore(
                 catGroups = cats,
+                enemyUnits = enemies,
                 catCombos = combos,
                 animLoader = runCatching { AnimPackLoader(context) }.getOrNull(),
                 iconLoader = runCatching { IconPackLoader(context) }.getOrNull(),
@@ -257,6 +268,7 @@ private fun HinaTbcBookRoot(
             )
         }
         catGroups = loaded.catGroups
+        enemyUnits = loaded.enemyUnits
         catCombos = loaded.catCombos
         animLoader = loaded.animLoader
         iconLoader = loaded.iconLoader
@@ -516,6 +528,7 @@ private fun HinaTbcBookRoot(
                     StoryGameScreen(
                         session = session,
                         catGroups = catGroups,
+                        enemyUnits = enemyUnits,
                         animLoader = animLoader,
                         iconLoader = iconLoader,
                         isMuted = isMuted,
