@@ -27,10 +27,6 @@ data class CharaWarpPose(
     val alpha: Float
 )
 
-/**
- * Đọc trực tiếp hiệu ứng chiến đấu từ battle_effects.zip trong assets
- * (hỗ trợ assets/battle_effects.zip, assets/battle/effects/battle_effects.zip hoặc thư mục giải nén rời).
- */
 object BattleEffectLoader {
 
     private val DISCRETE_MODS = setOf(0, 1, 2, 3, 13, 14)
@@ -41,18 +37,22 @@ object BattleEffectLoader {
     fun loadWarpEffectPack(context: Context): WarpEffectPack? {
         cachedWarpPack?.let { return it }
 
-        val entries = readPrefixedEntriesFromAssetsZip(context, "skill_warp")
+        val entries = readWarpEntriesFromAssetsZip(context)
 
         fun readFileBytes(folder: String, fileName: String): ByteArray? {
             val key = fileName.lowercase(Locale.US)
             entries[key]?.let { return it }
 
             val looseRoots = listOf(
+                "battle/effects/$fileName",
                 "battle/effects/$folder/$fileName",
+                "battle/effects/battle_effects/$fileName",
                 "battle/effects/battle_effects/$folder/$fileName",
-                "battle_effects/$folder/$fileName",
+                "battle/$fileName",
+                "effects/$fileName",
                 "effects/$folder/$fileName",
-                "$folder/$fileName"
+                "$folder/$fileName",
+                fileName
             )
             for (path in looseRoots) {
                 val bytes = runCatching {
@@ -63,10 +63,33 @@ object BattleEffectLoader {
             return null
         }
 
+        fun readWarpSpriteBytes(): ByteArray? {
+            val spriteCandidates = listOf("skill_warp.png", "skill_warp_00.png", "warp.png")
+            for (name in spriteCandidates) {
+                readFileBytes("skill_warp", name)?.let { return it }
+            }
+            // Tìm bất kỳ tệp .png nào chứa chữ "warp" trong zip
+            val zipPngKey = entries.keys.firstOrNull { it.endsWith(".png") && it.contains("warp") }
+            if (zipPngKey != null) return entries[zipPngKey]
+
+            // Quét thêm ảnh *warp*.png đặt rời trong assets
+            val scanDirs = listOf("battle/effects", "battle/effects/skill_warp", "battle", "effects", "")
+            for (dir in scanDirs) {
+                val files = runCatching { context.assets.list(dir) }.getOrNull() ?: continue
+                val match = files.firstOrNull {
+                    it.endsWith(".png", ignoreCase = true) && it.contains("warp", ignoreCase = true)
+                } ?: continue
+                val fullPath = if (dir.isEmpty()) match else "$dir/$match"
+                val bytes = runCatching { context.assets.open(fullPath).use { it.readBytes() } }.getOrNull()
+                if (bytes != null) return bytes
+            }
+            return null
+        }
+
         fun readFileText(folder: String, fileName: String): String? =
             readFileBytes(folder, fileName)?.toString(Charsets.UTF_8)
 
-        val pngBytes = readFileBytes("skill_warp", "skill_warp.png") ?: return null
+        val pngBytes = readWarpSpriteBytes() ?: return null
         val cutText = readFileText("skill_warp", "skill_warp.imgcut") ?: return null
         val modelText = readFileText("skill_warp", "skill_warp.mamodel") ?: return null
 
@@ -102,10 +125,6 @@ object BattleEffectLoader {
         return pack
     }
 
-    /**
-     * Tính tọa độ rơi, co giãn (squash & stretch) và độ hiện rõ của unit theo skill_warp_chara_exit.maanim
-     * (partId = 1: modId 5 = Y, modId 9 = scaleX, modId 10 = scaleY, modId 12 = opacity).
-     */
     fun evaluateCharaWarp(charaExitAnim: MaAnim?, frame: Float): CharaWarpPose {
         if (charaExitAnim == null) {
             if (frame < 7f) return CharaWarpPose(offsetY = -320f, scaleX = 0.3f, scaleY = 0.3f, alpha = 0f)
@@ -156,9 +175,7 @@ object BattleEffectLoader {
             add("battle/effects/battle_effects.zip")
             add("battle/effects/battle-effects.zip")
             add("battle/battle_effects.zip")
-            add("battle/battle-effects.zip")
             add("effects/battle_effects.zip")
-            add("effects/battle-effects.zip")
         }
 
         val scanDirs = listOf("", "battle", "battle/effects", "effects")
@@ -175,7 +192,7 @@ object BattleEffectLoader {
         return candidates.toList()
     }
 
-    private fun readPrefixedEntriesFromAssetsZip(context: Context, prefixLower: String): Map<String, ByteArray> {
+    private fun readWarpEntriesFromAssetsZip(context: Context): Map<String, ByteArray> {
         val result = HashMap<String, ByteArray>()
         for (zipAssetPath in findEffectZipAssetPaths(context)) {
             val opened = runCatching {
@@ -188,7 +205,7 @@ object BattleEffectLoader {
                                     .substringAfterLast('/')
                                     .substringAfterLast('\\')
                                     .lowercase(Locale.US)
-                                if (baseName.startsWith(prefixLower)) {
+                                if (baseName.contains("warp")) {
                                     result[baseName] = zis.readBytes()
                                 }
                             }
