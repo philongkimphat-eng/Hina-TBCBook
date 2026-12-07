@@ -28,6 +28,8 @@ class StoryAudioManager(private val context: Context) {
     private var soundPool: SoundPool? = null
     private var storyTapSoundId: Int = 0
     private var isTapSoundReady: Boolean = false
+    private var storySummonSoundId: Int = 0
+    private var isSummonSoundReady: Boolean = false
     private var voicePlayer: MediaPlayer? = null
 
     var isMuted: Boolean = false
@@ -48,19 +50,19 @@ class StoryAudioManager(private val context: Context) {
                 .build()
 
             val pool = SoundPool.Builder()
-                .setMaxStreams(4)
+                .setMaxStreams(6)
                 .setAudioAttributes(attrs)
                 .build()
 
             pool.setOnLoadCompleteListener { _, sampleId, status ->
-                if (status == 0 && sampleId == storyTapSoundId) {
-                    isTapSoundReady = true
+                if (status == 0) {
+                    if (sampleId == storyTapSoundId) isTapSoundReady = true
+                    if (sampleId == storySummonSoundId) isSummonSoundReady = true
                 }
             }
             soundPool = pool
 
-            val candidates = LinkedHashSet<String>()
-            // 1. Quét tự động mọi file âm thanh trong các thư mục story/sfx
+            val discoveredFiles = mutableListOf<String>()
             for (dir in STORY_SFX_DIRS) {
                 runCatching {
                     context.assets.list(dir)
@@ -68,38 +70,71 @@ class StoryAudioManager(private val context: Context) {
                             name.substringAfterLast('.', "").lowercase(Locale.US) in AUDIO_EXTS
                         }
                         ?.sorted()
-                        ?.forEach { candidates.add("$dir/$it") }
+                        ?.forEach { discoveredFiles.add("$dir/$it") }
                 }
             }
-            // 2. Các tên file phổ biến nếu đặt trong sfx/ hoặc story/
-            val extraPaths = listOf(
+
+            // 1. Nạp SFX bấm nút chung của Story
+            val tapCandidates = LinkedHashSet<String>()
+            discoveredFiles.filterNot { path ->
+                val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
+                base.contains("summon") || base.contains("deploy") || base.contains("spawn")
+            }.forEach { tapCandidates.add(it) }
+
+            val extraTapPaths = listOf(
                 "sfx/story_click", "sfx/story_tap", "sfx/vn_click", "sfx/dialogue_click",
                 "story/click", "story/tap", "battle/story/click", "battle/story/tap"
             )
-            for (base in extraPaths) {
-                for (ext in AUDIO_EXTS) candidates.add("$base.$ext")
+            for (base in extraTapPaths) {
+                for (ext in AUDIO_EXTS) tapCandidates.add("$base.$ext")
             }
 
-            for (assetPath in candidates) {
-                val directId = runCatching {
-                    context.assets.openFd(assetPath).use { afd -> pool.load(afd, 1) }
-                }.getOrDefault(0)
-                if (directId != 0) {
-                    storyTapSoundId = directId
+            var loadedTapPath: String? = null
+            for (assetPath in tapCandidates) {
+                val id = loadAssetIntoPool(pool, assetPath, "story_tap_sfx")
+                if (id != 0) {
+                    storyTapSoundId = id
+                    loadedTapPath = assetPath
                     break
                 }
+            }
 
-                val ext = assetPath.substringAfterLast('.', "ogg")
-                val cached = ensureCachedAudio(assetPath, "story_tap_sfx.$ext")
-                if (cached != null) {
-                    val fileId = runCatching { pool.load(cached.absolutePath, 1) }.getOrDefault(0)
-                    if (fileId != 0) {
-                        storyTapSoundId = fileId
-                        break
-                    }
+            // 2. Nạp SFX triệu hồi mèo (ưu tiên file summon/deploy/spawn hoặc file SFX khác trong story/sfx)
+            val summonCandidates = LinkedHashSet<String>()
+            discoveredFiles.filter { path ->
+                val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
+                base.contains("summon") || base.contains("deploy") || base.contains("spawn") || base.contains("cat")
+            }.forEach { summonCandidates.add(it) }
+
+            discoveredFiles.filter { it != loadedTapPath }.forEach { summonCandidates.add(it) }
+
+            val extraSummonPaths = listOf(
+                "sfx/story_summon", "sfx/cat_summon", "sfx/deploy", "sfx/spawn",
+                "story/summon", "battle/story/summon"
+            )
+            for (base in extraSummonPaths) {
+                for (ext in AUDIO_EXTS) summonCandidates.add("$base.$ext")
+            }
+
+            for (assetPath in summonCandidates) {
+                val id = loadAssetIntoPool(pool, assetPath, "story_summon_sfx")
+                if (id != 0) {
+                    storySummonSoundId = id
+                    break
                 }
             }
         }
+    }
+
+    private fun loadAssetIntoPool(pool: SoundPool, assetPath: String, cachePrefix: String): Int {
+        val directId = runCatching {
+            context.assets.openFd(assetPath).use { afd -> pool.load(afd, 1) }
+        }.getOrDefault(0)
+        if (directId != 0) return directId
+
+        val ext = assetPath.substringAfterLast('.', "ogg")
+        val cached = ensureCachedAudio(assetPath, "$cachePrefix.$ext") ?: return 0
+        return runCatching { pool.load(cached.absolutePath, 1) }.getOrDefault(0)
     }
 
     fun playStoryTapSfx() {
@@ -110,9 +145,16 @@ class StoryAudioManager(private val context: Context) {
         }
     }
 
-    /**
-     * Phát file voice tiếng Nhật tương ứng với voiceKey (vd: "tut_01_1", "01", "voice_1"...)
-     */
+    fun playSummonSfx() {
+        if (isMuted) return
+        val pool = soundPool ?: return
+        if (storySummonSoundId != 0 && isSummonSoundReady) {
+            runCatching { pool.play(storySummonSoundId, 0.95f, 0.95f, 1, 0, 1.0f) }
+        } else if (storyTapSoundId != 0 && isTapSoundReady) {
+            runCatching { pool.play(storyTapSoundId, 0.9f, 0.9f, 1, 0, 1.0f) }
+        }
+    }
+
     fun playVoice(voiceKey: String?) {
         stopVoice()
         if (isMuted || voiceKey.isNullOrBlank()) return
@@ -158,6 +200,8 @@ class StoryAudioManager(private val context: Context) {
         soundPool = null
         storyTapSoundId = 0
         isTapSoundReady = false
+        storySummonSoundId = 0
+        isSummonSoundReady = false
     }
 
     private fun resolveVoiceAssetPath(voiceKey: String): String? {
@@ -168,7 +212,6 @@ class StoryAudioManager(private val context: Context) {
             val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
             if (files.isEmpty()) continue
 
-            // Khớp chính xác tên file (không phân biệt đuôi)
             val exact = files.firstOrNull { fn ->
                 val ext = fn.substringAfterLast('.', "").lowercase(Locale.US)
                 val base = fn.substringBeforeLast('.').lowercase(Locale.US)
@@ -176,7 +219,6 @@ class StoryAudioManager(private val context: Context) {
             }
             if (exact != null) return "$dir/$exact"
 
-            // Khớp theo hậu tố số nếu user đặt tên kiểu 01.mp3, voice_01.ogg, tut_1.wav...
             if (digitsOnly.isNotEmpty()) {
                 val byNumber = files.firstOrNull { fn ->
                     val ext = fn.substringAfterLast('.', "").lowercase(Locale.US)
