@@ -11,7 +11,9 @@ import com.hina.tbcbook.core.anim.AnimPackLoader
 import com.hina.tbcbook.core.anim.AnimType
 import com.hina.tbcbook.core.anim.UnitAnimRenderer
 import com.hina.tbcbook.core.assets.IconPackLoader
+import com.hina.tbcbook.core.stats.AttackHit
 import com.hina.tbcbook.core.stats.CatGroup
+import com.hina.tbcbook.core.stats.EnemyUnit
 import java.util.Locale
 import kotlin.math.min
 
@@ -23,26 +25,84 @@ data class StoryBattleSession(
     val isTutorial: Boolean
 )
 
+enum class UnitCombatState {
+    WALK,
+    IDLE,
+    ATTACK,
+    KNOCKBACK
+}
+
 data class StoryUnitStats(
-    val catId: Int,
+    val unitId: Int,
     val formIndex: Int,
+    val isEnemy: Boolean,
     val displayName: String,
     val maxHp: Int,
     val moveSpeed: Int,
-    val attackDamage: Int,
+    val hits: List<AttackHit>,
     val attackRange: Int,
     val knockbacks: Int,
     val tbaFrames: Int,
+    val attackTypeMask: Int = 1,
     val cooldownSeconds: Float = 5f
-)
+) {
+    val primaryDamage: Int
+        get() = hits.sumOf { it.baseDamage }.coerceAtLeast(1)
+
+    val isAreaAttack: Boolean
+        get() = (attackTypeMask and 2) != 0
+
+    val isLongDistance: Boolean
+        get() = (attackTypeMask and 4) != 0
+
+    val isOmniStrike: Boolean
+        get() = (attackTypeMask and 8) != 0
+}
 
 data class SummonedStoryUnit(
     val instanceId: Long,
     val stats: StoryUnitStats,
     val worldX: Float,
     val currentHp: Int,
+    val remainingKbs: Int,
+    val state: UnitCombatState = UnitCombatState.WALK,
     val animFrame: Float = 0f,
+    val tbaTimerFrames: Float = 0f,
+    val firedHitIndices: Set<Int> = emptySet(),
+    val knockbackTimerFrames: Float = 0f,
+    val hitFlashFrames: Float = 0f,
     val facingRight: Boolean = true
+)
+
+data class ActiveEnemyUnit(
+    val instanceId: Long,
+    val stats: StoryUnitStats,
+    val isBoss: Boolean,
+    val worldX: Float,
+    val currentHp: Int,
+    val remainingKbs: Int,
+    val state: UnitCombatState = UnitCombatState.WALK,
+    val animFrame: Float = 0f,
+    val tbaTimerFrames: Float = 0f,
+    val firedHitIndices: Set<Int> = emptySet(),
+    val knockbackTimerFrames: Float = 0f,
+    val hitFlashFrames: Float = 0f
+)
+
+data class StoryStageRoster(
+    val bossStats: StoryUnitStats,
+    val mobPool: List<StoryUnitStats>,
+    val mobSpawnIntervalSec: Float
+)
+
+data class FloatingCombatText(
+    val id: Long,
+    val text: String,
+    val worldX: Float,
+    val offsetY: Float,
+    val colorArgb: Int,
+    val ageSec: Float = 0f,
+    val durationSec: Float = 0.72f
 )
 
 object StoryUnitStatsResolver {
@@ -58,111 +118,219 @@ object StoryUnitStatsResolver {
         4 to 10f   // Cow Cat: 10s
     )
 
-    private val FALLBACK_STATS_BY_ID_AND_FORM: Map<Pair<Int, Int>, StoryUnitStats> = mapOf(
+    private val FALLBACK_CAT_STATS: Map<Pair<Int, Int>, StoryUnitStats> = mapOf(
         // Bahamut Form 2 (Crazed Bahamut Cat - Level 1 base)
         (25 to 1) to StoryUnitStats(
-            catId = 25,
+            unitId = 25,
             formIndex = 1,
+            isEnemy = false,
             displayName = "Crazed Bahamut Cat",
             maxHp = 3200,
             moveSpeed = 6,
-            attackDamage = 5000,
+            hits = listOf(AttackHit(baseDamage = 5000, hitFrame = 121)),
             attackRange = 450,
             knockbacks = 3,
             tbaFrames = 220,
+            attackTypeMask = 2, // Area Attack
             cooldownSeconds = 0f
         ),
         // 5 Normal Cat đầu tiên (Form 1 - Level 1 base)
         (0 to 0) to StoryUnitStats(
-            catId = 0,
+            unitId = 0,
             formIndex = 0,
+            isEnemy = false,
             displayName = "Cat",
             maxHp = 100,
             moveSpeed = 10,
-            attackDamage = 8,
+            hits = listOf(AttackHit(baseDamage = 8, hitFrame = 8)),
             attackRange = 140,
             knockbacks = 3,
             tbaFrames = 37,
+            attackTypeMask = 1,
             cooldownSeconds = 5f
         ),
         (1 to 0) to StoryUnitStats(
-            catId = 1,
+            unitId = 1,
             formIndex = 0,
+            isEnemy = false,
             displayName = "Tank Cat",
             maxHp = 400,
             moveSpeed = 8,
-            attackDamage = 2,
+            hits = listOf(AttackHit(baseDamage = 2, hitFrame = 8)),
             attackRange = 110,
             knockbacks = 1,
             tbaFrames = 67,
+            attackTypeMask = 1,
             cooldownSeconds = 5f
         ),
         (2 to 0) to StoryUnitStats(
-            catId = 2,
+            unitId = 2,
             formIndex = 0,
+            isEnemy = false,
             displayName = "Axe Cat",
             maxHp = 200,
             moveSpeed = 12,
-            attackDamage = 25,
+            hits = listOf(AttackHit(baseDamage = 25, hitFrame = 8)),
             attackRange = 130,
             knockbacks = 3,
             tbaFrames = 37,
+            attackTypeMask = 1,
             cooldownSeconds = 9f
         ),
         (3 to 0) to StoryUnitStats(
-            catId = 3,
+            unitId = 3,
             formIndex = 0,
+            isEnemy = false,
             displayName = "Gross Cat",
             maxHp = 400,
             moveSpeed = 10,
-            attackDamage = 50,
+            hits = listOf(AttackHit(baseDamage = 50, hitFrame = 13)),
             attackRange = 350,
             knockbacks = 3,
             tbaFrames = 77,
+            attackTypeMask = 2, // Area Attack
             cooldownSeconds = 15f
         ),
         (4 to 0) to StoryUnitStats(
-            catId = 4,
+            unitId = 4,
             formIndex = 0,
+            isEnemy = false,
             displayName = "Cow Cat",
             maxHp = 500,
             moveSpeed = 30,
-            attackDamage = 15,
+            hits = listOf(AttackHit(baseDamage = 15, hitFrame = 5)),
             attackRange = 140,
             knockbacks = 3,
             tbaFrames = 13,
+            attackTypeMask = 2, // Area Attack
             cooldownSeconds = 10f
         )
     )
 
-    fun resolveBahamutForm2Stats(
-        context: Context,
-        catGroups: List<CatGroup>
-    ): StoryUnitStats {
+    private val FALLBACK_ENEMY_STATS: Map<Int, StoryUnitStats> = mapOf(
+        0 to StoryUnitStats(
+            unitId = 0,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Doge",
+            maxHp = 90,
+            moveSpeed = 5,
+            hits = listOf(AttackHit(baseDamage = 8, hitFrame = 8)),
+            attackRange = 110,
+            knockbacks = 3,
+            tbaFrames = 47,
+            attackTypeMask = 1
+        ),
+        1 to StoryUnitStats(
+            unitId = 1,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Snache",
+            maxHp = 100,
+            moveSpeed = 8,
+            hits = listOf(AttackHit(baseDamage = 15, hitFrame = 8)),
+            attackRange = 110,
+            knockbacks = 3,
+            tbaFrames = 37,
+            attackTypeMask = 1
+        ),
+        2 to StoryUnitStats(
+            unitId = 2,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Those Guys",
+            maxHp = 140,
+            moveSpeed = 7,
+            hits = listOf(AttackHit(baseDamage = 20, hitFrame = 8)),
+            attackRange = 120,
+            knockbacks = 3,
+            tbaFrames = 45,
+            attackTypeMask = 1
+        ),
+        3 to StoryUnitStats(
+            unitId = 3,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Hippoe",
+            maxHp = 1000,
+            moveSpeed = 3,
+            hits = listOf(AttackHit(baseDamage = 100, hitFrame = 25)),
+            attackRange = 180,
+            knockbacks = 1,
+            tbaFrames = 75,
+            attackTypeMask = 2 // Area Attack
+        ),
+        4 to StoryUnitStats(
+            unitId = 4,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Pigge",
+            maxHp = 1800,
+            moveSpeed = 4,
+            hits = listOf(AttackHit(baseDamage = 120, hitFrame = 20)),
+            attackRange = 160,
+            knockbacks = 2,
+            tbaFrames = 65,
+            attackTypeMask = 2
+        ),
+        5 to StoryUnitStats(
+            unitId = 5,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Le'boin",
+            maxHp = 4000,
+            moveSpeed = 3,
+            hits = listOf(AttackHit(baseDamage = 240, hitFrame = 35)),
+            attackRange = 400,
+            knockbacks = 2,
+            tbaFrames = 95,
+            attackTypeMask = 2
+        ),
+        6 to StoryUnitStats(
+            unitId = 6,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Kang Roo",
+            maxHp = 3500,
+            moveSpeed = 11,
+            hits = listOf(AttackHit(baseDamage = 140, hitFrame = 10)),
+            attackRange = 160,
+            knockbacks = 3,
+            tbaFrames = 20,
+            attackTypeMask = 2
+        ),
+        18 to StoryUnitStats(
+            unitId = 18,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Teacher Bun Bun",
+            maxHp = 9999,
+            moveSpeed = 12,
+            hits = listOf(AttackHit(baseDamage = 420, hitFrame = 18)),
+            attackRange = 200,
+            knockbacks = 5,
+            tbaFrames = 24,
+            attackTypeMask = 2
+        )
+    )
+
+    fun resolveBahamutForm2Stats(catGroups: List<CatGroup>): StoryUnitStats {
         val bahamutId = catGroups.firstOrNull { it.id == BAHAMUT_CAT_ID }?.id
             ?: catGroups.firstOrNull { grp ->
                 grp.forms.any { f -> f.name.contains("Bahamut", ignoreCase = true) }
             }?.id
             ?: BAHAMUT_CAT_ID
 
-        return resolveUnitLevel1Stats(
-            context = context,
+        return resolveCatLevel1Stats(
             catGroups = catGroups,
             catId = bahamutId,
             formIndex = BAHAMUT_FORM_2_INDEX
         )
     }
 
-    /**
-     * Lấy 5 Normal Cat đầu tiên (ID 0..4, Form 1 -> formIndex = 0, chỉ số Level 1 & thời gian cooldown riêng)
-     */
-    fun resolveFirstFiveNormalCats(
-        context: Context,
-        catGroups: List<CatGroup>
-    ): List<StoryUnitStats> {
+    fun resolveFirstFiveNormalCats(catGroups: List<CatGroup>): List<StoryUnitStats> {
         return (0..4).map { catId ->
-            resolveUnitLevel1Stats(
-                context = context,
+            resolveCatLevel1Stats(
                 catGroups = catGroups,
                 catId = catId,
                 formIndex = 0
@@ -170,80 +338,173 @@ object StoryUnitStatsResolver {
         }
     }
 
-    fun resolveUnitLevel1Stats(
-        context: Context,
+    fun resolveCatLevel1Stats(
         catGroups: List<CatGroup>,
         catId: Int,
         formIndex: Int
     ): StoryUnitStats {
-        val fallback = FALLBACK_STATS_BY_ID_AND_FORM[catId to formIndex]
+        val fallback = FALLBACK_CAT_STATS[catId to formIndex]
             ?: StoryUnitStats(
-                catId = catId,
+                unitId = catId,
                 formIndex = formIndex,
+                isEnemy = false,
                 displayName = String.format(Locale.US, "Cat #%03d", catId),
                 maxHp = 100,
                 moveSpeed = 10,
-                attackDamage = 10,
+                hits = listOf(AttackHit(baseDamage = 10, hitFrame = 8)),
                 attackRange = 140,
                 knockbacks = 3,
                 tbaFrames = 40,
+                attackTypeMask = 1,
                 cooldownSeconds = COOLDOWN_BY_CAT_ID[catId] ?: 5f
             )
 
         val grp = catGroups.firstOrNull { it.id == catId }
         val form = grp?.forms?.getOrNull(formIndex) ?: grp?.forms?.firstOrNull()
-
-        val cleanName = form?.name
-            ?.let { StoryScriptRegistry.cleanUnitDisplayName(it) }
-            ?.takeIf { it.isNotBlank() }
-            ?: fallback.displayName
-
-        var hp = 0
-        var speed = 0
-        var atk = 0
-        var range = 0
-        var kb = 0
-        var tba = 0
-
-        if (form != null) {
-            hp = readIntField(form, "hp", "baseHp", "health", "maxHp")
-            speed = readIntField(form, "speed", "moveSpeed", "spd")
-            atk = readIntField(form, "atk", "attack", "damage", "baseAtk")
-            range = readIntField(form, "range", "attackRange", "rng")
-            kb = readIntField(form, "kb", "knockback", "knockbacks")
-            tba = readIntField(form, "tba", "attackFreq", "tbaFrames")
-        }
-
-        if (hp <= 0 || speed <= 0) {
-            val tsvParsed = parseFromCatStatTsv(context, catId, formIndex)
-            if (tsvParsed != null) {
-                if (hp <= 0) hp = tsvParsed.maxHp
-                if (speed <= 0) speed = tsvParsed.moveSpeed
-                if (atk <= 0) atk = tsvParsed.attackDamage
-                if (range <= 0) range = tsvParsed.attackRange
-                if (kb <= 0) kb = tsvParsed.knockbacks
-                if (tba <= 0) tba = tsvParsed.tbaFrames
-            }
-        }
-
         val resolvedCooldown = COOLDOWN_BY_CAT_ID[catId] ?: fallback.cooldownSeconds
 
+        if (form == null) return fallback
+
+        val cleanName = StoryScriptRegistry.cleanUnitDisplayName(form.name)
+            .takeIf { it.isNotBlank() }
+            ?: fallback.displayName
+
+        val validHits = form.hits.filter { it.baseDamage > 0 }
+            .ifEmpty { fallback.hits }
+
         return StoryUnitStats(
-            catId = catId,
+            unitId = catId,
             formIndex = formIndex,
+            isEnemy = false,
             displayName = cleanName,
-            maxHp = if (hp > 0) hp else fallback.maxHp,
-            moveSpeed = if (speed > 0) speed else fallback.moveSpeed,
-            attackDamage = if (atk > 0) atk else fallback.attackDamage,
-            attackRange = if (range > 0) range else fallback.attackRange,
-            knockbacks = if (kb > 0) kb else fallback.knockbacks,
-            tbaFrames = if (tba > 0) tba else fallback.tbaFrames,
+            maxHp = form.baseHp.takeIf { it > 0 } ?: fallback.maxHp,
+            moveSpeed = form.speed.takeIf { it > 0 } ?: fallback.moveSpeed,
+            hits = validHits,
+            attackRange = form.range.takeIf { it > 0 } ?: fallback.attackRange,
+            knockbacks = form.knockbacks.coerceAtLeast(1),
+            tbaFrames = form.tbaFrames.coerceAtLeast(0),
+            attackTypeMask = form.attackTypeMask,
             cooldownSeconds = resolvedCooldown
         )
     }
 
     /**
-     * Nạp icon unit nguyên bản (đã có viền sẵn trong tài nguyên game).
+     * Xây dựng đội hình Boss + Quái nhỏ cho từng màn chơi dựa trên dữ liệu enemy.tsv.
+     */
+    fun resolveStageRoster(
+        session: StoryBattleSession,
+        enemyUnits: List<EnemyUnit>
+    ): StoryStageRoster {
+        val stageDigits = session.stageCode.filter { it.isDigit() }
+        val stageOrdinal = stageDigits.takeLast(1).toIntOrNull() ?: 1
+
+        val (bossId, bossMagPct, mobIds, spawnInterval) = when {
+            session.isTutorial || stageOrdinal <= 1 -> {
+                // Màn 1 / Tutorial: Boss Hippoe (#003) (x4.5 HP để xứng tầm đối đầu với Bahamut Form 2) + Doge/Snache
+                StageBlueprint(
+                    bossId = 3,
+                    bossHpMult = 4.5f,
+                    bossAtkMult = 1.6f,
+                    mobIds = listOf(0, 1),
+                    spawnIntervalSec = 4.8f
+                )
+            }
+            stageOrdinal == 2 -> {
+                StageBlueprint(
+                    bossId = 4, // Pigge (#004)
+                    bossHpMult = 3.5f,
+                    bossAtkMult = 1.6f,
+                    mobIds = listOf(0, 1, 2),
+                    spawnIntervalSec = 4.4f
+                )
+            }
+            stageOrdinal == 3 -> {
+                StageBlueprint(
+                    bossId = 5, // Le'boin (#005)
+                    bossHpMult = 2.4f,
+                    bossAtkMult = 1.4f,
+                    mobIds = listOf(1, 2),
+                    spawnIntervalSec = 4.2f
+                )
+            }
+            else -> {
+                StageBlueprint(
+                    bossId = 18, // Teacher Bun Bun (#018)
+                    bossHpMult = 1.2f,
+                    bossAtkMult = 1.0f,
+                    mobIds = listOf(0, 1, 2),
+                    spawnIntervalSec = 4.0f
+                )
+            }
+        }
+
+        val rawBoss = resolveEnemyStats(enemyUnits, bossId)
+        val tunedBoss = rawBoss.copy(
+            maxHp = (rawBoss.maxHp * bossHpMult).toInt().coerceAtLeast(1500),
+            hits = rawBoss.hits.map { h ->
+                h.copy(baseDamage = (h.baseDamage * bossAtkMult).toInt().coerceAtLeast(10))
+            }
+        )
+
+        val mobs = mobIds.map { id -> resolveEnemyStats(enemyUnits, id) }
+        return StoryStageRoster(
+            bossStats = tunedBoss,
+            mobPool = mobs,
+            mobSpawnIntervalSec = spawnInterval
+        )
+    }
+
+    private data class StageBlueprint(
+        val bossId: Int,
+        val bossHpMult: Float,
+        val bossAtkMult: Float,
+        val mobIds: List<Int>,
+        val spawnIntervalSec: Float
+    )
+
+    fun resolveEnemyStats(
+        enemyUnits: List<EnemyUnit>,
+        enemyId: Int
+    ): StoryUnitStats {
+        val fallback = FALLBACK_ENEMY_STATS[enemyId]
+            ?: StoryUnitStats(
+                unitId = enemyId,
+                formIndex = 0,
+                isEnemy = true,
+                displayName = String.format(Locale.US, "Enemy #%03d", enemyId),
+                maxHp = 200,
+                moveSpeed = 6,
+                hits = listOf(AttackHit(baseDamage = 20, hitFrame = 10)),
+                attackRange = 130,
+                knockbacks = 3,
+                tbaFrames = 45,
+                attackTypeMask = 1
+            )
+
+        val unit = enemyUnits.firstOrNull { it.id == enemyId } ?: return fallback
+        val cleanName = StoryScriptRegistry.cleanUnitDisplayName(unit.name)
+            .takeIf { it.isNotBlank() }
+            ?: fallback.displayName
+        val validHits = unit.hits.filter { it.baseDamage > 0 }
+            .ifEmpty { fallback.hits }
+
+        return StoryUnitStats(
+            unitId = enemyId,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = cleanName,
+            maxHp = unit.baseHp.takeIf { it > 0 } ?: fallback.maxHp,
+            moveSpeed = unit.speed.takeIf { it > 0 } ?: fallback.moveSpeed,
+            hits = validHits,
+            attackRange = unit.range.takeIf { it > 0 } ?: fallback.attackRange,
+            knockbacks = unit.knockbacks.coerceAtLeast(1),
+            tbaFrames = unit.tbaFrames.coerceAtLeast(0),
+            attackTypeMask = unit.attackTypeMask
+        )
+    }
+
+    /**
+     * Nạp icon Cat nguyên bản (đã có viền sẵn trong tài nguyên game).
      */
     fun loadUnitIconBitmap(
         context: Context,
@@ -286,39 +547,75 @@ object StoryUnitStatsResolver {
                 animLoader.loadCatAnim(catId, formIndex) ?: animLoader.loadCatAnim(catId, 0)
             }.getOrNull()
             if (bundle != null) {
-                val idleAnim = bundle.animations[AnimType.IDLE]
-                    ?: bundle.animations.values.firstOrNull()
-                val metrics = UnitAnimRenderer.measureCanonicalMetrics(bundle)
-                val bw = metrics.bodyBounds.width().coerceAtLeast(24f)
-                val bh = metrics.bodyBounds.height().coerceAtLeast(24f)
-
-                val outW = 110
-                val outH = 85
-                val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bmp)
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-                val scale = min((outW * 0.82f) / bw, (outH * 0.82f) / bh)
-                val centerX = outW * 0.5f
-                val originX = centerX - metrics.anchorOffsetX * scale
-                val originY = outH * 0.88f - metrics.bodyBounds.bottom * scale
-
-                UnitAnimRenderer.drawUnitFrame(
-                    canvas = canvas,
-                    bundle = bundle,
-                    anim = idleAnim,
-                    frame = 0f,
-                    originX = originX,
-                    originY = originY,
-                    renderScale = scale,
-                    flipHorizontal = false,
-                    paint = paint
-                )
-                return bmp.asImageBitmap()
+                return renderBundlePortrait(bundle)
             }
         }
 
         return null
+    }
+
+    /**
+     * Nạp chân dung / icon của Boss từ gói Enemy animation hoặc assets.
+     */
+    fun loadEnemyIconBitmap(
+        context: Context,
+        animLoader: AnimPackLoader?,
+        enemyId: Int
+    ): ImageBitmap? {
+        val id3 = String.format(Locale.US, "%03d", enemyId)
+        val candidates = listOf(
+            "icons/edi_${id3}.png",
+            "icons/enemy_${id3}.png",
+            "icons/e_${id3}.png",
+            "icon/edi_${id3}.png"
+        )
+        for (path in candidates) {
+            val bmp = runCatching {
+                context.assets.open(path).use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+            if (bmp != null) return bmp.asImageBitmap()
+        }
+
+        if (animLoader != null) {
+            val bundle = runCatching { animLoader.loadEnemyAnim(enemyId) }.getOrNull()
+            if (bundle != null) {
+                return renderBundlePortrait(bundle)
+            }
+        }
+        return null
+    }
+
+    private fun renderBundlePortrait(bundle: com.hina.tbcbook.core.anim.UnitAnimBundle): ImageBitmap {
+        val idleAnim = bundle.animations[AnimType.IDLE]
+            ?: bundle.animations[AnimType.WALK]
+            ?: bundle.animations.values.firstOrNull()
+        val metrics = UnitAnimRenderer.measureCanonicalMetrics(bundle)
+        val bw = metrics.bodyBounds.width().coerceAtLeast(24f)
+        val bh = metrics.bodyBounds.height().coerceAtLeast(24f)
+
+        val outW = 110
+        val outH = 85
+        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        val scale = min((outW * 0.82f) / bw, (outH * 0.82f) / bh)
+        val centerX = outW * 0.5f
+        val originX = centerX - metrics.anchorOffsetX * scale
+        val originY = outH * 0.88f - metrics.bodyBounds.bottom * scale
+
+        UnitAnimRenderer.drawUnitFrame(
+            canvas = canvas,
+            bundle = bundle,
+            anim = idleAnim,
+            frame = 0f,
+            originX = originX,
+            originY = originY,
+            renderScale = scale,
+            flipHorizontal = false,
+            paint = paint
+        )
+        return bmp.asImageBitmap()
     }
 
     private fun invokeIconLoader(
@@ -341,95 +638,5 @@ object StoryUnitStatsResolver {
             if (res is Bitmap) return res.asImageBitmap()
         }
         return null
-    }
-
-    private fun readIntField(target: Any, vararg names: String): Int {
-        val cls = target.javaClass
-        for (name in names) {
-            val value = runCatching {
-                val field = cls.declaredFields.firstOrNull { it.name.equals(name, ignoreCase = true) }
-                    ?: return@runCatching 0
-                field.isAccessible = true
-                when (val raw = field.get(target)) {
-                    is Int -> raw
-                    is Long -> raw.toInt()
-                    is Float -> raw.toInt()
-                    is Double -> raw.toInt()
-                    is String -> raw.trim().toIntOrNull() ?: 0
-                    else -> 0
-                }
-            }.getOrDefault(0)
-            if (value > 0) return value
-        }
-        return 0
-    }
-
-    private fun parseFromCatStatTsv(
-        context: Context,
-        catId: Int,
-        formIndex: Int
-    ): StoryUnitStats? {
-        return runCatching {
-            val lines = context.assets.open("data/catstat.tsv")
-                .bufferedReader()
-                .use { it.readLines() }
-                .filter { it.isNotBlank() && !it.startsWith("#") }
-
-            val directLine = lines.firstOrNull { line ->
-                val cols = line.split('\t', ',')
-                cols.size >= 8 &&
-                    cols[0].trim().toIntOrNull() == catId &&
-                    cols[1].trim().toIntOrNull() == formIndex
-            }
-
-            if (directLine != null) {
-                val cols = directLine.split('\t', ',').map { it.trim() }
-                val hp = cols.getOrNull(2)?.toIntOrNull() ?: 0
-                val kb = cols.getOrNull(3)?.toIntOrNull() ?: 0
-                val spd = cols.getOrNull(4)?.toIntOrNull() ?: 0
-                val atk = cols.getOrNull(5)?.toIntOrNull() ?: 0
-                val tba = cols.getOrNull(6)?.toIntOrNull() ?: 0
-                val rng = cols.getOrNull(7)?.toIntOrNull() ?: 0
-                if (hp > 0 && spd > 0) {
-                    return@runCatching StoryUnitStats(
-                        catId = catId,
-                        formIndex = formIndex,
-                        displayName = "",
-                        maxHp = hp,
-                        knockbacks = kb.coerceAtLeast(1),
-                        moveSpeed = spd,
-                        attackDamage = atk.coerceAtLeast(1),
-                        tbaFrames = tba.coerceAtLeast(1),
-                        attackRange = rng.coerceAtLeast(1)
-                    )
-                }
-            }
-
-            val rowIndex = catId * 3 + formIndex
-            val positionalLine = lines.getOrNull(rowIndex) ?: return@runCatching null
-            val cols = positionalLine.split('\t', ',').map { it.trim() }
-            val hp = cols.getOrNull(0)?.toIntOrNull() ?: 0
-            val kb = cols.getOrNull(1)?.toIntOrNull() ?: 0
-            val spd = cols.getOrNull(2)?.toIntOrNull() ?: 0
-            val atk = cols.getOrNull(3)?.toIntOrNull() ?: 0
-            val tba = cols.getOrNull(4)?.toIntOrNull() ?: 0
-            val rng = cols.getOrNull(5)?.toIntOrNull() ?: 0
-
-            if (hp > 0 && spd > 0) {
-                StoryUnitStats(
-                    catId = catId,
-                    formIndex = formIndex,
-                    displayName = "",
-                    maxHp = hp,
-                    knockbacks = kb.coerceAtLeast(1),
-                    moveSpeed = spd,
-                    attackDamage = atk.coerceAtLeast(1),
-                    tbaFrames = tba.coerceAtLeast(1),
-                    attackRange = rng.coerceAtLeast(1)
-                )
-            } else {
-                null
-            }
-        }.getOrNull()
     }
 }
