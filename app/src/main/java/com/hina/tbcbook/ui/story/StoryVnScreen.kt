@@ -145,7 +145,7 @@ fun StoryVnScreen(
         }
     }
 
-    // Tên nhân vật hiển thị (ưu tiên speakerNameOverride như "???", nếu không thì lọc sạch "(Form 2)"...)
+    // Tên nhân vật hiển thị (ưu tiên speakerNameOverride như "???", nếu không thì lọc sạch hậu tố ngoặc)
     val speakerDisplayName = remember(
         activeStep.speakerCatId,
         activeStep.speakerFormIndex,
@@ -235,7 +235,7 @@ fun StoryVnScreen(
         }
     }
 
-    // Chạy chữ từng ký tự + phát Voice tiếng Nhật + kích hoạt motion của từng đoạn
+    // Chạy chữ từng ký tự + phát voice (nếu có file trong assets) + kích hoạt diễn xuất
     LaunchedEffect(stepIndex, safeSegIdx, username) {
         revealedCharsInCurrentSeg = 0
         triggerActorMotion(currentSeg.motionOnStart)
@@ -261,7 +261,7 @@ fun StoryVnScreen(
         }
     }
 
-    // Tự động tua nhanh khi bật nút TUA
+    // Tự động tua nhanh khi bật nút AUTO
     LaunchedEffect(isFastForward, stepIndex, safeSegIdx, isCurrentSegTyping, showNameInputDialog) {
         if (!isFastForward || showNameInputDialog || isFadingToBlack) return@LaunchedEffect
         if (!isCurrentSegTyping) {
@@ -360,7 +360,7 @@ fun StoryVnScreen(
                 onClick = { handleAdvanceTap() }
             )
     ) {
-        // 1. Sân khấu nhân vật cỡ lớn tự nhiên (nửa trên nổi rõ, phần chân chìm sau lớp gradient thoại bên dưới)
+        // 1. Sân khấu nhân vật cỡ lớn tự nhiên (nửa trên nổi rõ, phần chân chìm sau lớp phủ thoại bên dưới)
         VnCharacterStageLayer(
             bundle = actorBundle,
             side = activeStep.actorSide,
