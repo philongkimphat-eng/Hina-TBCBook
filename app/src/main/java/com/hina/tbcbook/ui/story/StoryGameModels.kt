@@ -115,7 +115,8 @@ data class FloatingCombatText(
 )
 
 /**
- * Quản lý toàn bộ hiệu ứng âm thanh ngắn (SFX) trong trận đấu và màn hình kết quả.
+ * Quản lý hiệu ứng âm thanh ngắn (SFX) trong trận đấu và màn hình kết quả.
+ * Tách riêng trong thư mục assets/battle/sfx/ để không xung đột với âm thanh nút bấm ngoài sảnh (assets/sfx/).
  */
 class StoryCombatSfxPlayer(private val context: Context) {
 
@@ -153,10 +154,10 @@ class StoryCombatSfxPlayer(private val context: Context) {
             if (id > 0) hitSoundIds.add(id)
         }
 
-        // 2. Các SFX sự kiện trong trận & màn hình WIN / LOST
+        // 2. Các SFX sự kiện trong trận & màn hình WIN / LOST (ưu tiên assets/battle/sfx/)
         enemyDieSoundId = loadFirstMatchingSfx(listOf("enemy_die", "mob_die", "enemy_death"))
         cdReadySoundId = loadFirstMatchingSfx(listOf("cd_ready", "cooldown_ready", "unit_ready"))
-        cdLockedSoundId = loadFirstMatchingSfx(listOf("cd_locked", "cooldown_locked", "unit_locked", "error_tap"))
+        cdLockedSoundId = loadFirstMatchingSfx(listOf("cd_locked", "cooldown_locked", "unit_locked"))
         unitBuySoundId = loadFirstMatchingSfx(listOf("unit_buy", "buy_unit", "summon_unit"))
         scoreWhooshSoundId = loadFirstMatchingSfx(listOf("score_whoosh", "whoosh", "slide_whoosh"))
         xpStampSoundId = loadFirstMatchingSfx(listOf("xp_stamp", "reward_stamp", "reward_get"))
@@ -164,12 +165,13 @@ class StoryCombatSfxPlayer(private val context: Context) {
     }
 
     private fun loadFirstMatchingSfx(baseNames: List<String>): Int {
-        val dirs = listOf("sfx", "battle/sfx", "audio", "")
+        // Ưu tiên battle/sfx trước để không đụng thư mục sfx của sảnh chính
+        val dirs = listOf("battle/sfx", "sfx")
         val exts = listOf("ogg", "mp3", "wav", "m4a")
-        for (base in baseNames) {
-            for (dir in dirs) {
+        for (dir in dirs) {
+            for (base in baseNames) {
                 for (ext in exts) {
-                    val path = if (dir.isEmpty()) "$base.$ext" else "$dir/$base.$ext"
+                    val path = "$dir/$base.$ext"
                     val loaded = runCatching {
                         context.assets.openFd(path).use { afd ->
                             soundPool.load(afd, 1)
@@ -196,7 +198,7 @@ class StoryCombatSfxPlayer(private val context: Context) {
     fun playEnemyDieSfx() {
         if (isMuted || enemyDieSoundId <= 0) return
         val pitch = 0.96f + Random.nextFloat() * 0.08f
-        soundPool.play(enemyDieSoundId, 0.92f, 0.92f, 2, 0, pitch)
+        soundPool.play(enemyDieSoundId, 0.94f, 0.94f, 2, 0, pitch)
     }
 
     fun playCooldownReadySfx() {
@@ -262,6 +264,10 @@ class StoryBattleMusicPlayer(private val context: Context) {
 
     private val bgmAssetPath: String? = findAssetPath(
         directCandidates = listOf(
+            "battle/bgm/battle_bgm.ogg",
+            "battle/bgm/battle_bgm.mp3",
+            "battle/bgm/battle_bgm.wav",
+            "battle/bgm/battle_bgm.m4a",
             "bgm/battle_bgm.ogg",
             "bgm/battle_bgm.mp3",
             "bgm/battle_bgm.wav",
@@ -269,45 +275,45 @@ class StoryBattleMusicPlayer(private val context: Context) {
             "bgm/stage_bgm.ogg",
             "bgm/stage_bgm.mp3",
             "bgm/battle.ogg",
-            "bgm/battle.mp3",
-            "audio/battle_bgm.ogg",
-            "audio/battle_bgm.mp3",
-            "music/battle_bgm.ogg",
-            "music/battle_bgm.mp3",
-            "sfx/battle_bgm.ogg",
-            "sfx/battle_bgm.mp3"
+            "bgm/battle.mp3"
         ),
-        scanDirs = listOf("bgm", "music", "audio", "battle/bgm"),
+        scanDirs = listOf("battle/bgm", "bgm"),
         includeKeywords = listOf("battle", "stage", "bgm", "theme"),
         excludeKeywords = listOf("win", "victory", "lose", "defeat", "lost", "hit_", "tap", "summon")
     )
 
     private val winAssetPath: String? = findAssetPath(
         directCandidates = listOf(
+            "battle/sfx/stage_win.ogg",
+            "battle/sfx/stage_win.mp3",
+            "battle/sfx/stage_win.wav",
+            "battle/sfx/stage_win.m4a",
+            "battle/bgm/stage_win.ogg",
+            "battle/bgm/stage_win.mp3",
             "sfx/stage_win.ogg",
             "sfx/stage_win.mp3",
-            "sfx/stage_win.wav",
-            "sfx/stage_win.m4a",
             "bgm/stage_win.ogg",
             "bgm/stage_win.mp3",
             "sfx/victory.ogg",
             "sfx/victory.mp3",
             "sfx/win.ogg",
-            "sfx/win.mp3",
-            "bgm/victory.ogg",
-            "bgm/win.ogg"
+            "sfx/win.mp3"
         ),
-        scanDirs = listOf("sfx", "bgm", "audio", "music", "battle/sfx"),
+        scanDirs = listOf("battle/sfx", "battle/bgm"),
         includeKeywords = listOf("stage_win", "victory", "win"),
         excludeKeywords = listOf("hit_", "tap", "summon")
     )
 
     private val loseAssetPath: String? = findAssetPath(
         directCandidates = listOf(
+            "battle/sfx/stage_lose.ogg",
+            "battle/sfx/stage_lose.mp3",
+            "battle/sfx/stage_lose.wav",
+            "battle/sfx/stage_lose.m4a",
+            "battle/bgm/stage_lose.ogg",
+            "battle/bgm/stage_lose.mp3",
             "sfx/stage_lose.ogg",
             "sfx/stage_lose.mp3",
-            "sfx/stage_lose.wav",
-            "sfx/stage_lose.m4a",
             "bgm/stage_lose.ogg",
             "bgm/stage_lose.mp3",
             "sfx/defeat.ogg",
@@ -315,11 +321,9 @@ class StoryBattleMusicPlayer(private val context: Context) {
             "sfx/lost.ogg",
             "sfx/lost.mp3",
             "sfx/lose.ogg",
-            "sfx/lose.mp3",
-            "bgm/defeat.ogg",
-            "bgm/lost.ogg"
+            "sfx/lose.mp3"
         ),
-        scanDirs = listOf("sfx", "bgm", "audio", "music", "battle/sfx"),
+        scanDirs = listOf("battle/sfx", "battle/bgm"),
         includeKeywords = listOf("stage_lose", "defeat", "lost", "lose"),
         excludeKeywords = listOf("hit_", "tap", "summon")
     )
@@ -443,7 +447,7 @@ class StoryBattleMusicPlayer(private val context: Context) {
         }
 
         if (excludeKeywords.contains("win")) {
-            for (dir in listOf("bgm", "music")) {
+            for (dir in listOf("battle/bgm", "bgm")) {
                 val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
                 val anyTrack = files
                     .filter { fn ->
@@ -486,7 +490,6 @@ object StoryUnitStatsResolver {
     )
 
     private val FALLBACK_CAT_STATS: Map<Pair<Int, Int>, StoryUnitStats> = mapOf(
-        // Bahamut Form 2 (Crazed Bahamut Cat - Level 1 base)
         (25 to 1) to StoryUnitStats(
             unitId = 25,
             formIndex = 1,
@@ -502,7 +505,6 @@ object StoryUnitStatsResolver {
             cooldownSeconds = 0f,
             summonCost = 0
         ),
-        // EVA 02 (Form 1 - Unit #414)
         (414 to 0) to StoryUnitStats(
             unitId = 414,
             formIndex = 0,
@@ -518,7 +520,6 @@ object StoryUnitStatsResolver {
             cooldownSeconds = 60f,
             summonCost = 3000
         ),
-        // 5 Normal Cat đầu tiên (Form 1 - Level 1 base)
         (0 to 0) to StoryUnitStats(
             unitId = 0,
             formIndex = 0,
@@ -863,7 +864,7 @@ object StoryUnitStatsResolver {
         val blueprint = when {
             session.isTutorial || stageOrdinal <= 1 -> {
                 StageBlueprint(
-                    bossId = 3, // Hippoe (#003): Buff 600% HP, 150% Damage
+                    bossId = 3,
                     bossHpMult = 6.0f,
                     bossAtkMult = 1.5f,
                     bossSpeedOverride = 1,
@@ -873,7 +874,7 @@ object StoryUnitStatsResolver {
             }
             stageOrdinal == 2 -> {
                 StageBlueprint(
-                    bossId = 4, // Pigge (#004)
+                    bossId = 4,
                     bossHpMult = 3.5f,
                     bossAtkMult = 1.6f,
                     bossSpeedOverride = 2,
@@ -883,7 +884,7 @@ object StoryUnitStatsResolver {
             }
             stageOrdinal == 3 -> {
                 StageBlueprint(
-                    bossId = 5, // Le'boin (#005)
+                    bossId = 5,
                     bossHpMult = 2.4f,
                     bossAtkMult = 1.4f,
                     bossSpeedOverride = 2,
@@ -893,7 +894,7 @@ object StoryUnitStatsResolver {
             }
             else -> {
                 StageBlueprint(
-                    bossId = 18, // Teacher Bun Bun (#018)
+                    bossId = 18,
                     bossHpMult = 1.2f,
                     bossAtkMult = 1.0f,
                     bossSpeedOverride = null,
