@@ -7,16 +7,8 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,15 +17,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -43,22 +30,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -72,17 +52,14 @@ import com.hina.tbcbook.core.parser.TbcTsvParser
 import com.hina.tbcbook.core.stats.AttackHit
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.EnemyUnit
-import com.hina.tbcbook.ui.common.TbcComicActionButton
 import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -101,13 +78,12 @@ private const val KNOCKBACK_SPEED_UNITS_PER_SEC = 340f
 private const val PLAYER_FATAL_LAUNCH_SPEED_PER_SEC = 1080f
 private const val ENEMY_DYING_DURATION_SEC = 2.0f
 
-// Cấu hình Cost & Thời gian trận đấu
 private const val MAX_WALLET_COST = 1500
 private const val COST_REGEN_PER_SEC = 50f
-private const val MATCH_TIME_LIMIT_SEC = 300f // 5 phút tối đa cho mỗi trận
+private const val MATCH_TIME_LIMIT_SEC = 300f
 
-// Hằng số Slow-motion & Zoom khi Boss chết
 private const val BOSS_DEATH_SLOWMO_FACTOR = 0.62f
+private const val SKILL_OVERLAY_SLOWMO_FACTOR = 0.50f
 private const val BOSS_DEATH_TARGET_ZOOM = 1.58f
 
 private enum class BattleOutcome {
@@ -151,12 +127,10 @@ fun StoryGameScreen(
         }
     }
 
-    // Lấy username mà người chơi đã đặt
     val resolvedPlayerName = remember(context, playerUsername) {
         StoryUnitStatsResolver.resolvePlayerDisplayName(context, playerUsername)
     }
 
-    // Fallback đọc enemy.tsv nếu caller chưa truyền vào
     var fallbackEnemies by remember { mutableStateOf<List<EnemyUnit>>(emptyList()) }
     LaunchedEffect(enemyUnits.isEmpty()) {
         if (enemyUnits.isEmpty()) {
@@ -171,27 +145,27 @@ fun StoryGameScreen(
     }
     val effectiveEnemies = enemyUnits.ifEmpty { fallbackEnemies }
 
-    // 1. Chỉ số gốc của Bahamut Form 2 (ID 25, Form 2)
     val bahamutStats = remember(catGroups) {
         StoryUnitStatsResolver.resolveBahamutForm2Stats(catGroups)
     }
-
-    // 2. Chỉ số Level 1 & Form 1 của 5 Normal Cat đầu tiên (ID 0..4)
     val normalCatSlots = remember(catGroups) {
         StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
     }
-
-    // 3. Đội hình Boss & Quái nhỏ của màn chơi
     val stageRoster = remember(session, effectiveEnemies) {
         StoryUnitStatsResolver.resolveStageRoster(session, effectiveEnemies)
     }
-
-    // 4. Thông tin & Icon phần thưởng EVA 02 (Form 1 - Unit #414)
     val eva02Stats = remember(catGroups) {
         StoryUnitStatsResolver.resolveEva02Form1Stats(catGroups)
     }
 
-    // Trạng thái trận đấu, tạm dừng & xác nhận thoát
+    // Nạp tài nguyên cuốn sách Skill (reward000.png + imgcut + mamodel + maanim)
+    var skillBookBundle by remember { mutableStateOf<SkillBookAssetBundle?>(null) }
+    LaunchedEffect(Unit) {
+        skillBookBundle = withContext(Dispatchers.IO) {
+            SkillBookAssetLoader.load(context)
+        }
+    }
+
     var battleAttemptSeed by remember { mutableIntStateOf(0) }
     var outcome by remember(battleAttemptSeed) { mutableStateOf(BattleOutcome.ONGOING) }
     var isPaused by remember(battleAttemptSeed) { mutableStateOf(false) }
@@ -199,7 +173,6 @@ fun StoryGameScreen(
     var showBossIntroBanner by remember(battleAttemptSeed) { mutableStateOf(true) }
     var isExitingWithBlackout by remember { mutableStateOf(false) }
 
-    // Bật nhạc nền (BGM) khi bắt đầu trận đấu
     LaunchedEffect(battleAttemptSeed) {
         battleMusic.startBattleBgm()
         showBossIntroBanner = true
@@ -207,18 +180,23 @@ fun StoryGameScreen(
         showBossIntroBanner = false
     }
 
-    // Đồng bộ tạm dừng BGM khi mở menu tạm dừng
     LaunchedEffect(isPaused, outcome) {
         if (outcome == BattleOutcome.ONGOING) {
             battleMusic.setBattleBgmPaused(isPaused)
         }
     }
 
-    // Cost túi tiền (Max 1500, +50/s) & Thời gian trận đấu (tối đa 5 phút = 300s)
     var currentWalletCostFloat by remember(battleAttemptSeed) { mutableFloatStateOf(150f) }
     var remainingMatchTimeSec by remember(battleAttemptSeed) { mutableFloatStateOf(MATCH_TIME_LIMIT_SEC) }
+    var elapsedVisualSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+
+    // Trạng thái Skill Book (2 thanh kéo đối nghịch, hiệu lực 30s, cooldown 166s)
+    var skillState by remember(battleAttemptSeed) { mutableStateOf(StorySkillRuntimeState()) }
 
     // Trạng thái chiến đấu của Bahamut Form 2
+    var playerEffectiveMaxHp by remember(battleAttemptSeed, bahamutStats.maxHp) {
+        mutableIntStateOf(bahamutStats.maxHp)
+    }
     var playerHp by remember(battleAttemptSeed, bahamutStats.maxHp) {
         mutableIntStateOf(bahamutStats.maxHp)
     }
@@ -241,16 +219,12 @@ fun StoryGameScreen(
     var playerKoReachedEdge by remember(battleAttemptSeed) { mutableStateOf(false) }
     var playerKoDarkenProgress by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
 
-    // Thời gian cooldown còn lại (giây) của từng slot mèo
     val cooldownRemainingMap = remember(battleAttemptSeed) { mutableStateMapOf<Int, Float>() }
-
-    // Danh sách mèo đồng minh & kẻ địch (Boss + quái nhỏ)
     val summonedUnits = remember(battleAttemptSeed) { mutableStateListOf<SummonedStoryUnit>() }
     val activeEnemies = remember(battleAttemptSeed) { mutableStateListOf<ActiveEnemyUnit>() }
     val floatingTexts = remember(battleAttemptSeed) { mutableStateListOf<FloatingCombatText>() }
     var nextInstanceId by remember(battleAttemptSeed) { mutableLongStateOf(10L) }
 
-    // Khởi tạo Boss ở tận cùng bên phải bản đồ rộng ngay khi bắt đầu trận
     LaunchedEffect(battleAttemptSeed, stageRoster.bossStats) {
         activeEnemies.clear()
         val boss = stageRoster.bossStats
@@ -267,7 +241,6 @@ fun StoryGameScreen(
         )
     }
 
-    // Nạp nền cơ bản
     var basicBgBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(Unit) {
         basicBgBitmap = withContext(Dispatchers.IO) {
@@ -275,7 +248,6 @@ fun StoryGameScreen(
         }
     }
 
-    // Nạp animation của Bahamut Form 2
     var bahamutBundle by remember(animLoader, bahamutStats.unitId, bahamutStats.formIndex) {
         mutableStateOf<UnitAnimBundle?>(null)
     }
@@ -288,7 +260,6 @@ fun StoryGameScreen(
         }
     }
 
-    // Nạp animation Form 1 của 5 Normal Cat đầu tiên
     val normalCatBundles = remember { mutableStateMapOf<Int, UnitAnimBundle>() }
     LaunchedEffect(animLoader) {
         normalCatBundles.clear()
@@ -304,7 +275,6 @@ fun StoryGameScreen(
         normalCatBundles.putAll(loaded)
     }
 
-    // Nạp animation của Boss & Quái nhỏ
     val enemyBundles = remember { mutableStateMapOf<Int, UnitAnimBundle>() }
     LaunchedEffect(animLoader, stageRoster) {
         enemyBundles.clear()
@@ -324,7 +294,6 @@ fun StoryGameScreen(
         enemyBundles.putAll(loaded)
     }
 
-    // Nạp Icon của Bahamut Form 2, 5 Normal Cat, Boss và EVA 02 Form 1 (#414)
     var bahamutForm2Icon by remember(iconLoader, animLoader, bahamutStats.unitId) {
         mutableStateOf<ImageBitmap?>(null)
     }
@@ -376,10 +345,9 @@ fun StoryGameScreen(
         normalCatIcons.putAll(nIcons)
     }
 
-    // Điều khiển di chuyển bằng cách chạm nửa màn hình Trái / Phải
     var touchMoveDirection by remember(battleAttemptSeed) { mutableIntStateOf(0) }
 
-    val activeMoveDir = if (outcome == BattleOutcome.ONGOING && !isPaused) {
+    val activeMoveDir = if (outcome == BattleOutcome.ONGOING && !isPaused && !skillState.isOverlayOpen) {
         touchMoveDirection
     } else {
         0
@@ -401,7 +369,7 @@ fun StoryGameScreen(
         label = "bahamutFacingSign"
     )
 
-    // Vòng lặp mô phỏng trận chiến (1 range = 1 pixel trên màn hình)
+    // Vòng lặp mô phỏng trận chiến
     LaunchedEffect(battleAttemptSeed, bahamutStats, stageRoster) {
         var lastNanos = 0L
         var mobSpawnTimerSec = 2.6f
@@ -443,13 +411,14 @@ fun StoryGameScreen(
                 playerFiredHits = emptySet()
                 playerKoReachedEdge = false
                 playerKoDarkenProgress = 0f
+                skillState = skillState.copy(isOverlayOpen = false, activeRemainingSec = 0f, activeBalance = 0f)
                 outcome = BattleOutcome.PLAYER_DYING_CINEMATIC
                 battleMusic.stopBattleBgm()
                 return
             }
 
             val totalKbs = bahamutStats.knockbacks.coerceAtLeast(1)
-            val thresholdHp = ((playerRemainingKbs - 1).toFloat() / totalKbs.toFloat()) * bahamutStats.maxHp
+            val thresholdHp = ((playerRemainingKbs - 1).toFloat() / totalKbs.toFloat()) * playerEffectiveMaxHp
             if (playerRemainingKbs > 1 && nextHp <= thresholdHp) {
                 playerRemainingKbs -= 1
                 playerState = UnitCombatState.KNOCKBACK
@@ -511,7 +480,6 @@ fun StoryGameScreen(
             spawnFloating("-$dmg", enemy.worldX, if (enemy.isBoss) -128f else -78f, textColor)
 
             if (nextHp <= 0) {
-                // Quái bắt đầu animation nảy & bốc hơi; âm thanh quái chết chỉ vang lên khi bốc hơi xong
                 activeEnemies[index] = enemy.copy(
                     currentHp = 0,
                     state = UnitCombatState.DYING,
@@ -524,6 +492,7 @@ fun StoryGameScreen(
                 if (enemy.isBoss && outcome == BattleOutcome.ONGOING) {
                     outcome = BattleOutcome.BOSS_DYING_CINEMATIC
                     touchMoveDirection = 0
+                    skillState = skillState.copy(isOverlayOpen = false)
                     battleMusic.stopBattleBgm()
                 }
                 return
@@ -556,8 +525,15 @@ fun StoryGameScreen(
             withFrameNanos { now ->
                 if (lastNanos != 0L && !isPausedState) {
                     val rawDt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    val isBossDyingSlowMo = outcome == BattleOutcome.BOSS_DYING_CINEMATIC
-                    val simDt = if (isBossDyingSlowMo) rawDt * BOSS_DEATH_SLOWMO_FACTOR else rawDt
+                    elapsedVisualSec += rawDt
+
+                    // Tốc độ trận đấu: chậm 0.5x khi mở bảng Skill, hoặc 0.62x khi Boss chết
+                    val speedFactor = when {
+                        outcome == BattleOutcome.BOSS_DYING_CINEMATIC -> BOSS_DEATH_SLOWMO_FACTOR
+                        skillState.isOverlayOpen -> SKILL_OVERLAY_SLOWMO_FACTOR
+                        else -> 1.0f
+                    }
+                    val simDt = rawDt * speedFactor
                     val dtFrames = simDt * 30f
                     val worldToPixelScale = if (viewportHeightPx > 0f) {
                         (viewportHeightPx / TBC_VIEW_HEIGHT_UNITS).coerceAtLeast(0.5f)
@@ -566,7 +542,6 @@ fun StoryGameScreen(
                     }
                     val bodyBlockGapWorld = BOSS_BODY_BLOCK_GAP_PX / worldToPixelScale
 
-                    // Cập nhật popup sát thương
                     if (floatingTexts.isNotEmpty()) {
                         for (i in floatingTexts.indices.reversed()) {
                             val ft = floatingTexts[i]
@@ -583,22 +558,87 @@ fun StoryGameScreen(
                     }
 
                     if (outcome == BattleOutcome.ONGOING) {
-                        val nextTime = (remainingMatchTimeSec - rawDt).coerceAtLeast(0f)
+                        // Cập nhật bộ đếm 10s mở bảng Skill, 30s hiệu lực Skill và 166s hồi chiêu Skill
+                        var curSkill = skillState
+                        var skillChanged = false
+
+                        if (curSkill.isOverlayOpen) {
+                            val nextWin = (curSkill.overlayRemainingSec - rawDt).coerceAtLeast(0f)
+                            curSkill = if (nextWin <= 0f) {
+                                curSkill.copy(isOverlayOpen = false, overlayRemainingSec = 0f, draftBalance = 0f)
+                            } else {
+                                curSkill.copy(overlayRemainingSec = nextWin)
+                            }
+                            skillChanged = true
+                        }
+
+                        if (curSkill.cooldownRemainingSec > 0f) {
+                            val nextCd = (curSkill.cooldownRemainingSec - simDt).coerceAtLeast(0f)
+                            curSkill = curSkill.copy(cooldownRemainingSec = nextCd)
+                            skillChanged = true
+                            if (nextCd <= 0f) {
+                                combatSfx.playCooldownReadySfx()
+                            }
+                        }
+
+                        if (curSkill.activeRemainingSec > 0f) {
+                            val nextActive = (curSkill.activeRemainingSec - simDt).coerceAtLeast(0f)
+                            // Nếu đang buff Damage (activeBalance > 0): trừ dần máu hiện tại xuống 50% (không hồi khi hết 30s)
+                            if (curSkill.activeBalance > 0f && curSkill.hpDrainPerSec > 0f && playerHp > 1) {
+                                val nextCarry = curSkill.hpDrainCarry + curSkill.hpDrainPerSec * simDt
+                                val drainInt = nextCarry.toInt()
+                                if (drainInt > 0) {
+                                    playerHp = (playerHp - drainInt).coerceAtLeast(1)
+                                    curSkill = curSkill.copy(hpDrainCarry = nextCarry - drainInt)
+                                } else {
+                                    curSkill = curSkill.copy(hpDrainCarry = nextCarry)
+                                }
+                            }
+
+                            if (nextActive <= 0f) {
+                                // Hết 30 giây: quay về chỉ số ban đầu (nếu trước đó buff HP 200% thì đưa MaxHP về gốc, KHÔNG heal khi buff Damage)
+                                if (curSkill.activeHpMultiplier > 1f) {
+                                    val mult = curSkill.activeHpMultiplier
+                                    playerEffectiveMaxHp = bahamutStats.maxHp
+                                    playerHp = (playerHp / mult).roundToInt().coerceIn(1, bahamutStats.maxHp)
+                                } else {
+                                    playerEffectiveMaxHp = bahamutStats.maxHp
+                                    playerHp = playerHp.coerceAtMost(bahamutStats.maxHp)
+                                }
+                                curSkill = curSkill.copy(
+                                    activeBalance = 0f,
+                                    activeRemainingSec = 0f,
+                                    hpDrainPerSec = 0f,
+                                    hpDrainCarry = 0f,
+                                    activeHpMultiplier = 1f
+                                )
+                            } else {
+                                curSkill = curSkill.copy(activeRemainingSec = nextActive)
+                            }
+                            skillChanged = true
+                        }
+
+                        if (skillChanged) {
+                            skillState = curSkill
+                        }
+
+                        // Đếm ngược thời gian trận 05:00 & hồi +50 cost/s
+                        val nextTime = (remainingMatchTimeSec - simDt).coerceAtLeast(0f)
                         remainingMatchTimeSec = nextTime
                         if (nextTime <= 0f) {
                             outcome = BattleOutcome.DEFEAT_TIMEOUT
                             battleMusic.playLoseMusic()
                         }
 
-                        currentWalletCostFloat = (currentWalletCostFloat + COST_REGEN_PER_SEC * rawDt)
+                        currentWalletCostFloat = (currentWalletCostFloat + COST_REGEN_PER_SEC * simDt)
                             .coerceIn(0f, MAX_WALLET_COST.toFloat())
 
-                        // Giảm cooldown của 5 slot Normal Cat & phát SFX khi hồi xong
+                        // Giảm cooldown của 5 slot Normal Cat
                         if (cooldownRemainingMap.isNotEmpty()) {
                             val keys = cooldownRemainingMap.keys.toList()
                             for (id in keys) {
                                 val rem = cooldownRemainingMap[id] ?: continue
-                                val next = rem - rawDt
+                                val next = rem - simDt
                                 if (next <= 0f) {
                                     cooldownRemainingMap.remove(id)
                                     combatSfx.playCooldownReadySfx()
@@ -610,7 +650,7 @@ fun StoryGameScreen(
 
                         // Triệu hồi định kỳ quái nhỏ từ mép phải
                         if (stageRoster.mobPool.isNotEmpty()) {
-                            mobSpawnTimerSec -= rawDt
+                            mobSpawnTimerSec -= simDt
                             if (mobSpawnTimerSec <= 0f) {
                                 val mobStats = stageRoster.mobPool[mobCycleIndex % stageRoster.mobPool.size]
                                 mobCycleIndex++
@@ -649,7 +689,6 @@ fun StoryGameScreen(
 
                     val moveDir = currentMoveDirState
                     when {
-                        // Nhân vật chính chết: bị knockback lao thẳng lùi đến tận cuối cùng map bên trái
                         playerState == UnitCombatState.DYING || outcome == BattleOutcome.PLAYER_DYING_CINEMATIC -> {
                             velocityX = 0f
                             currentAnimFrame += dtFrames
@@ -745,8 +784,11 @@ fun StoryGameScreen(
                                             candidateIndices = aliveTargets,
                                             targetXProvider = { idx -> activeEnemies[idx].worldX }
                                         )
+                                        val effectiveDmg = (hit.baseDamage * skillState.damageMultiplier)
+                                            .roundToInt()
+                                            .coerceAtLeast(1)
                                         for (tIdx in targets.sortedDescending()) {
-                                            applyDamageToEnemy(tIdx, hit.baseDamage)
+                                            applyDamageToEnemy(tIdx, effectiveDmg)
                                         }
                                     }
                                 }
@@ -918,7 +960,7 @@ fun StoryGameScreen(
                             if (enemy.state == UnitCombatState.DYING) {
                                 val nextDyingSec = enemy.dyingElapsedSec + simDt
                                 if (nextDyingSec >= ENEMY_DYING_DURATION_SEC) {
-                                    // Quái đã hoàn toàn bốc hơi -> lúc này mới phát âm thanh quái chết!
+                                    // Quái hoàn toàn bốc hơi -> phát âm thanh quái chết!
                                     combatSfx.playEnemyDieSfx()
                                     val wasBoss = enemy.isBoss
                                     activeEnemies.removeAt(i)
@@ -1068,7 +1110,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 6. Camera bám theo Bahamut (hoặc zoom vào Boss khi Boss chết / bám theo Bahamut văng về mép trái)
+                    // 6. Camera bám theo Bahamut / Boss
                     if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
                         val dyingBoss = activeEnemies.firstOrNull {
                             it.isBoss && it.state == UnitCombatState.DYING
@@ -1116,7 +1158,9 @@ fun StoryGameScreen(
     BackHandler(enabled = true) {
         if (isExitingWithBlackout) return@BackHandler
         storyAudio.playStoryTapSfx()
-        if (showExitConfirmDialog) {
+        if (skillState.isOverlayOpen) {
+            skillState = skillState.copy(isOverlayOpen = false, overlayRemainingSec = 0f, draftBalance = 0f)
+        } else if (showExitConfirmDialog) {
             showExitConfirmDialog = false
         } else if (isPaused) {
             isPaused = false
@@ -1202,14 +1246,14 @@ fun StoryGameScreen(
             .fillMaxSize()
             .background(Color(0xFF4CA8E0))
     ) {
-        // 1. Sân khấu 2D + Lớp cảm ứng chạm nửa màn hình Trái / Phải để di chuyển
+        // 1. Sân khấu 2D
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(outcome, isPaused) {
+                .pointerInput(outcome, isPaused, skillState.isOverlayOpen) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (outcome != BattleOutcome.ONGOING || isPaused) {
+                        if (outcome != BattleOutcome.ONGOING || isPaused || skillState.isOverlayOpen) {
                             touchMoveDirection = 0
                             return@awaitEachGesture
                         }
@@ -1218,7 +1262,7 @@ fun StoryGameScreen(
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val activeChange = event.changes.firstOrNull { it.pressed }
-                                if (activeChange == null || outcome != BattleOutcome.ONGOING || isPaused) {
+                                if (activeChange == null || outcome != BattleOutcome.ONGOING || isPaused || skillState.isOverlayOpen) {
                                     break
                                 }
                                 touchMoveDirection =
@@ -1240,7 +1284,6 @@ fun StoryGameScreen(
             val gY = zoomPivotY + (baseGroundY - zoomPivotY) * cameraZoom
             val camPx = cameraWorldX * scale
 
-            // Vẽ nền cơ bản cuộn ngang đồng bộ với mức zoom
             val bg = basicBgBitmap
             if (bg != null && bg.width > 0 && bg.height > 0) {
                 val bgAspect = bg.width.toFloat() / bg.height.toFloat()
@@ -1328,7 +1371,7 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Bahamut Form 2
+            // Vẽ Bahamut Form 2 + Hiệu ứng 3 mũi tên siêu nhỏ nháy trắng xanh luân phiên khi Skill kích hoạt
             val bBundle = bahamutBundle
             val bMetrics = bahamutMetrics
             if (bBundle != null && bMetrics != null) {
@@ -1373,9 +1416,21 @@ fun StoryGameScreen(
                         paint = if (playerHitFlashFrames > 0f) flashPaint else unitPaint
                     )
                 }
+
+                // 3 mũi tên siêu nhỏ nháy màu trắng xanh luân phiên tại vị trí hiệu ứng của Bahamut (30s)
+                if (skillState.isBuffActive && playerHp > 0) {
+                    val effectAnchorY = gY - (bMetrics.bodyBounds.height() * 0.52f * spriteScale) - kbJumpY
+                    drawBahamutSkillEffectArrows(
+                        centerX = pScreenX,
+                        centerY = effectAnchorY,
+                        scale = scale,
+                        isDamageBuff = skillState.activeBalance > 0f,
+                        timeSec = elapsedVisualSec
+                    )
+                }
             }
 
-            // Vẽ Boss & Quái nhỏ (quay mặt sang trái khi đi sang trái)
+            // Vẽ Boss & Quái nhỏ
             for (enemy in activeEnemies) {
                 val eBundle = enemyBundles[enemy.stats.unitId] ?: continue
                 val eMetrics = enemyMetricsMap[enemy.stats.unitId] ?: continue
@@ -1467,7 +1522,6 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ popup sát thương & KB nổi lên khi giao chiến
             if (floatingTexts.isNotEmpty()) {
                 drawIntoCanvas { composeCanvas ->
                     val native = composeCanvas.nativeCanvas
@@ -1492,7 +1546,6 @@ fun StoryGameScreen(
             }
         }
 
-        // Lớp tối dần màn hình tông ấm nâu đen khi nhân vật chính bị văng tới mép trái bản đồ
         if (outcome == BattleOutcome.PLAYER_DYING_CINEMATIC && playerKoDarkenProgress > 0.001f) {
             Box(
                 modifier = Modifier
@@ -1512,7 +1565,7 @@ fun StoryGameScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                // CỤM BÊN TRÁI: BAHAMUT (TÊN = USERNAME) + HP + CHỈ SỐ COST #### / #### TO RÕ DƯỚI ICON
+                // Cụm bên trái: Bahamut + HP + Cost
                 Column(
                     modifier = Modifier.align(Alignment.TopStart),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1531,7 +1584,7 @@ fun StoryGameScreen(
                             )
                         }
 
-                        val hpRatio = (playerHp.toFloat() / bahamutStats.maxHp.coerceAtLeast(1).toFloat())
+                        val hpRatio = (playerHp.toFloat() / playerEffectiveMaxHp.coerceAtLeast(1).toFloat())
                             .coerceIn(0f, 1f)
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             TbcOutlinedText(
@@ -1574,14 +1627,18 @@ fun StoryGameScreen(
                                             .clip(RoundedCornerShape(3.5.dp))
                                             .background(
                                                 Brush.horizontalGradient(
-                                                    colors = listOf(Color(0xFF28DF66), Color(0xFF8CFF52))
+                                                    colors = if (skillState.activeHpMultiplier > 1f) {
+                                                        listOf(Color(0xFF00E5FF), Color(0xFF69F0AE))
+                                                    } else {
+                                                        listOf(Color(0xFF28DF66), Color(0xFF8CFF52))
+                                                    }
                                                 )
                                             )
                                     )
                                 }
 
                                 TbcOutlinedText(
-                                    text = "$playerHp/${bahamutStats.maxHp}",
+                                    text = "$playerHp/$playerEffectiveMaxHp",
                                     fontSize = 9.5.sp,
                                     fillColor = Color.White,
                                     outlineColor = TbcPalette.Ink,
@@ -1603,7 +1660,7 @@ fun StoryGameScreen(
                     )
                 }
 
-                // CỤM CHÍNH GIỮA BÊN TRÊN: NÚT 2 DẤU GẠCH DỌC (||) + BỘ ĐẾM NGƯỢC 05:00
+                // Cụm giữa trên: Nút Pause + Bộ đếm 05:00
                 Column(
                     modifier = Modifier.align(Alignment.TopCenter),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1632,7 +1689,7 @@ fun StoryGameScreen(
                     )
                 }
 
-                // CỤM BÊN PHẢI: THANH HP BOSS + ICON BOSS ĐẨY SÁT SANG PHẢI
+                // Cụm bên phải: HP Boss + Icon Boss
                 Row(
                     modifier = Modifier.align(Alignment.TopEnd),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1721,7 +1778,7 @@ fun StoryGameScreen(
             }
         }
 
-        // Banner cảnh báo Boss xuất hiện đầu trận
+        // Banner cảnh báo Boss đầu trận
         AnimatedVisibility(
             visible = showBossIntroBanner && outcome == BattleOutcome.ONGOING && !isPaused,
             enter = fadeIn(tween(250)) + scaleIn(initialScale = 0.88f),
@@ -1747,7 +1804,7 @@ fun StoryGameScreen(
             }
         }
 
-        // 3. Hàng 5 slot Normal Cat nguyên bản (không viền, chỉ kèm giá Cost) ở giữa cạnh dưới
+        // 3. Hàng dưới cùng: Cuốn sách Skill trần trụi bên trái slot đầu tiên + 5 slot Normal Cat
         AnimatedVisibility(
             visible = !isCinematicOrEndOverlay,
             enter = fadeIn(tween(200)),
@@ -1760,6 +1817,29 @@ fun StoryGameScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Cuốn sách Skill nằm trần trụi bên trái slot đầu tiên của mèo
+                NakedSkillBookSlot(
+                    bundle = skillBookBundle,
+                    cooldownRemainingSec = skillState.cooldownRemainingSec,
+                    isSkillBuffActive = skillState.isBuffActive,
+                    onOpenSkillOverlay = {
+                        if (outcome == BattleOutcome.ONGOING && !isPaused && !skillState.isCoolingDown) {
+                            touchMoveDirection = 0
+                            combatSfx.playSkillOpenSfx { storyAudio.playStoryTapSfx() }
+                            skillState = skillState.copy(
+                                isOverlayOpen = true,
+                                overlayRemainingSec = SKILL_SELECT_WINDOW_SEC,
+                                draftBalance = 0f
+                            )
+                        }
+                    },
+                    onLockedTap = {
+                        if (outcome == BattleOutcome.ONGOING && !isPaused) {
+                            combatSfx.playCooldownLockedSfx()
+                        }
+                    }
+                )
+
                 normalCatSlots.forEach { catStats ->
                     val remainingSec = cooldownRemainingMap[catStats.unitId] ?: 0f
                     val canAfford = currentCostInt >= catStats.summonCost
@@ -1804,166 +1884,120 @@ fun StoryGameScreen(
             }
         }
 
-        // 4. Menu Tạm dừng khi nhấn vào nút 2 dấu gạch dọc (||)
+        // 4. Lớp điều chỉnh Skill (mờ đen màn hình, trận đấu chậm 0.5x, 2 thanh kéo trần trụi đối nghịch)
+        if (skillState.isOverlayOpen && outcome == BattleOutcome.ONGOING && !isPaused) {
+            SkillAdjustmentOverlay(
+                remainingWindowSec = skillState.overlayRemainingSec,
+                draftBalance = skillState.draftBalance,
+                onBalanceChange = { newBalance ->
+                    skillState = skillState.copy(draftBalance = newBalance)
+                },
+                onCancel = {
+                    storyAudio.playStoryTapSfx()
+                    skillState = skillState.copy(
+                        isOverlayOpen = false,
+                        overlayRemainingSec = 0f,
+                        draftBalance = 0f
+                    )
+                },
+                onConfirm = {
+                    val chosen = skillState.draftBalance
+                    if (abs(chosen) < 0.02f) {
+                        storyAudio.playStoryTapSfx()
+                        skillState = skillState.copy(
+                            isOverlayOpen = false,
+                            overlayRemainingSec = 0f,
+                            draftBalance = 0f
+                        )
+                    } else {
+                        combatSfx.playSkillApplySfx { storyAudio.playStoryTapSfx() }
+                        if (chosen > 0f) {
+                            // Buff Damage tối đa +130%, trừ dần HP hiện tại xuống 50% trong 30s
+                            val startHp = playerHp
+                            val targetHp = (startHp * (1f - 0.50f * chosen)).roundToInt().coerceAtLeast(1)
+                            val drainRate = ((startHp - targetHp).coerceAtLeast(0)) / SKILL_ACTIVE_DURATION_SEC
+                            playerEffectiveMaxHp = bahamutStats.maxHp
+                            skillState = StorySkillRuntimeState(
+                                isOverlayOpen = false,
+                                overlayRemainingSec = 0f,
+                                draftBalance = 0f,
+                                activeBalance = chosen,
+                                activeRemainingSec = SKILL_ACTIVE_DURATION_SEC,
+                                cooldownRemainingSec = SKILL_COOLDOWN_DURATION_SEC,
+                                hpDrainPerSec = drainRate,
+                                hpDrainCarry = 0f,
+                                activeHpMultiplier = 1f
+                            )
+                        } else {
+                            // Buff HP tối đa 200%, giảm thẳng Damage tối đa -60% trong 30s
+                            val hpMult = 1f + 1.0f * (-chosen)
+                            val boostedMax = (bahamutStats.maxHp * hpMult).roundToInt()
+                            playerEffectiveMaxHp = boostedMax
+                            playerHp = (playerHp * hpMult).roundToInt().coerceIn(1, boostedMax)
+                            skillState = StorySkillRuntimeState(
+                                isOverlayOpen = false,
+                                overlayRemainingSec = 0f,
+                                draftBalance = 0f,
+                                activeBalance = chosen,
+                                activeRemainingSec = SKILL_ACTIVE_DURATION_SEC,
+                                cooldownRemainingSec = SKILL_COOLDOWN_DURATION_SEC,
+                                hpDrainPerSec = 0f,
+                                hpDrainCarry = 0f,
+                                activeHpMultiplier = hpMult
+                            )
+                        }
+                    }
+                }
+            )
+        }
+
+        // 5. Menu Tạm dừng
         AnimatedVisibility(
             visible = isPaused && outcome == BattleOutcome.ONGOING && !showExitConfirmDialog,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.90f),
             exit = fadeOut(tween(140)),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(min = 270.dp, max = 330.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xF0291A09), Color(0xF0140C04))
-                        )
-                    )
-                    .border(2.5.dp, TbcPalette.GoldTop, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                TbcOutlinedText(
-                    text = "TẠM DỪNG",
-                    fontSize = 22.sp,
-                    fillColor = TbcPalette.GoldTop,
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 3.2.dp
-                )
-
-                TbcComicActionButton(
-                    label = if (isMuted) "ÂM THANH: TẮT" else "ÂM THANH: BẬT",
-                    onClick = {
-                        storyAudio.playStoryTapSfx()
-                        onToggleMute()
-                    },
-                    topColor = TbcPalette.CreamTop,
-                    botColor = TbcPalette.CreamBot,
-                    textColor = Color.White,
-                    fontSize = 13.sp,
-                    cornerRadius = 10.dp,
-                    horizontalPadding = 18.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
-                )
-
-                TbcComicActionButton(
-                    label = "THOÁT",
-                    onClick = {
-                        storyAudio.playStoryTapSfx()
-                        showExitConfirmDialog = true
-                    },
-                    topColor = Color(0xFFFF7043),
-                    botColor = Color(0xFFD32F2F),
-                    textColor = Color.White,
-                    fontSize = 13.sp,
-                    cornerRadius = 10.dp,
-                    horizontalPadding = 18.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
-                )
-
-                TbcComicActionButton(
-                    label = "TIẾP TỤC",
-                    onClick = {
-                        storyAudio.playStoryTapSfx()
-                        isPaused = false
-                    },
-                    topColor = TbcPalette.GoldTop,
-                    botColor = TbcPalette.OrangeHot,
-                    textColor = Color.White,
-                    fontSize = 13.sp,
-                    cornerRadius = 10.dp,
-                    horizontalPadding = 18.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
-                )
-            }
+            StoryPauseDialog(
+                isMuted = isMuted,
+                onToggleMute = {
+                    storyAudio.playStoryTapSfx()
+                    onToggleMute()
+                },
+                onOpenExitConfirm = {
+                    storyAudio.playStoryTapSfx()
+                    showExitConfirmDialog = true
+                },
+                onResume = {
+                    storyAudio.playStoryTapSfx()
+                    isPaused = false
+                }
+            )
         }
 
-        // 5. Hộp thoại thông báo xác nhận khi nhấn nút Thoát
+        // 6. Hộp thoại xác nhận Thoát
         AnimatedVisibility(
             visible = showExitConfirmDialog,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.90f),
             exit = fadeOut(tween(140)),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(min = 290.dp, max = 360.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xF52A0A0E), Color(0xF5140507))
-                        )
-                    )
-                    .border(2.5.dp, Color(0xFFFF5252), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                TbcOutlinedText(
-                    text = "THÔNG BÁO",
-                    fontSize = 21.sp,
-                    fillColor = Color(0xFFFFD54F),
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 3.2.dp
-                )
-
-                Text(
-                    text = "Bạn có chắc muốn thoát trận đấu và quay về sảnh không?",
-                    color = Color.White,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TbcComicActionButton(
-                        label = "Ở LẠI",
-                        onClick = {
-                            storyAudio.playStoryTapSfx()
-                            showExitConfirmDialog = false
-                        },
-                        topColor = TbcPalette.CreamTop,
-                        botColor = TbcPalette.CreamBot,
-                        textColor = Color.White,
-                        fontSize = 12.sp,
-                        cornerRadius = 10.dp,
-                        horizontalPadding = 18.dp,
-                        modifier = Modifier.height(36.dp)
-                    )
-
-                    TbcComicActionButton(
-                        label = "ĐỒNG Ý THOÁT",
-                        onClick = {
-                            storyAudio.playStoryTapSfx()
-                            showExitConfirmDialog = false
-                            isPaused = false
-                            battleMusic.stopBattleBgm()
-                            onExitToStoryMode()
-                        },
-                        topColor = Color(0xFFFF7043),
-                        botColor = Color(0xFFD32F2F),
-                        textColor = Color.White,
-                        fontSize = 12.sp,
-                        cornerRadius = 10.dp,
-                        horizontalPadding = 16.dp,
-                        modifier = Modifier.height(36.dp)
-                    )
+            StoryExitConfirmDialog(
+                onStay = {
+                    storyAudio.playStoryTapSfx()
+                    showExitConfirmDialog = false
+                },
+                onConfirmExit = {
+                    storyAudio.playStoryTapSfx()
+                    showExitConfirmDialog = false
+                    isPaused = false
+                    battleMusic.stopBattleBgm()
+                    onExitToStoryMode()
                 }
-            }
+            )
         }
 
-        // 6. Giao diện Chiến thắng WIN hoành tráng + Nút XÁC NHẬN tĩnh không animation
+        // 7. Giao diện Chiến thắng WIN
         if (outcome == BattleOutcome.VICTORY) {
             val computedScore = remember(remainingMatchTimeSec, playerHp, bahamutStats.maxHp) {
                 computeVictoryScore(
@@ -1994,7 +2028,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 7. Giao diện Thất bại LOST giữ nguyên bố cục nhưng đồng bộ tông màu The Battle Cats
+        // 8. Giao diện Thất bại LOST
         if (outcome == BattleOutcome.DEFEAT_HP || outcome == BattleOutcome.DEFEAT_TIMEOUT) {
             BattleCatsLostOverlay(
                 reasonText = if (outcome == BattleOutcome.DEFEAT_TIMEOUT) {
@@ -2014,7 +2048,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 8. Màn che tối dần sang đen khi nhấn XÁC NHẬN quay về giao diện chọn Stage
+        // 9. Màn che tối dần sang đen khi nhấn XÁC NHẬN quay về chọn Stage
         if (exitBlackoutAlpha > 0.001f) {
             LaunchedEffect(isExitingWithBlackout) {
                 if (isExitingWithBlackout) {
@@ -2032,11 +2066,6 @@ fun StoryGameScreen(
     }
 }
 
-/**
- * Tính điểm SCORE (0 -> 10000):
- * - Thắng với đủ 5 phút (300s) và đầy máu = 10000 điểm.
- * - Giảm tỷ lệ theo thời gian tiêu tốn (50%) và lượng máu đã mất (50%).
- */
 private fun computeVictoryScore(
     remainingTimeSec: Float,
     currentHp: Int,
@@ -2052,753 +2081,6 @@ private fun computeVictoryScore(
     return weighted.roundToInt().coerceIn(100, 9999)
 }
 
-/**
- * Giao diện Chiến thắng WIN ấn tượng:
- * - Tia hào quang mặt trời xoay, vòng sóng xung kích bung tỏa, flash ánh kim và rung nhẹ khi chữ WIN đập xuống.
- * - Danh sách phần thưởng EVA 02 (Form 1) trượt vào giữa 2 đường kẻ ngang (không đóng khung).
- * - Điểm SCORE chạy từng số nhanh (chạm 1 lần để nhảy thẳng tới tổng điểm).
- * - XP đóng dấu mạnh kèm âm thanh nhận thưởng + nút XÁC NHẬN tĩnh (không animation).
- */
-@Composable
-private fun VictoryResultsOverlay(
-    rewardUnitName: String,
-    rewardUnitId: Int,
-    rewardFormNumber: Int,
-    rewardIcon: ImageBitmap?,
-    finalScore: Int,
-    earnedXp: Int,
-    onPlayWhooshSfx: () -> Unit,
-    onPlayXpStampSfx: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    val density = LocalDensity.current
-
-    val backdropAlpha = remember { Animatable(0f) }
-    val impactFlashAlpha = remember { Animatable(0f) }
-    val shockwaveProgress = remember { Animatable(0f) }
-    val winScale = remember { Animatable(3.1f) }
-    val winAlpha = remember { Animatable(0f) }
-    val winShake = remember { Animatable(0f) }
-    val winSlideUpProgress = remember { Animatable(0f) }
-
-    val listDividerAlpha = remember { Animatable(0f) }
-    val rewardSlideProgress = remember { Animatable(0f) }
-    val scoreRollProgress = remember { Animatable(0f) }
-    val xpStampScale = remember { Animatable(2.85f) }
-    val xpStampAlpha = remember { Animatable(0f) }
-
-    var isSkippedToFinal by remember { mutableStateOf(false) }
-    var xpStampedDone by remember { mutableStateOf(false) }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "winResultsEpicGlow")
-    val auraPulse by infiniteTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "auraPulse"
-    )
-    val sunbeamRotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sunbeamRotation"
-    )
-    val sparkleCycle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sparkleCycle"
-    )
-
-    LaunchedEffect(isSkippedToFinal) {
-        if (isSkippedToFinal) {
-            backdropAlpha.snapTo(0.86f)
-            impactFlashAlpha.snapTo(0f)
-            shockwaveProgress.snapTo(1f)
-            winAlpha.snapTo(1f)
-            winScale.snapTo(1f)
-            winShake.snapTo(0f)
-            winSlideUpProgress.snapTo(1f)
-            listDividerAlpha.snapTo(1f)
-            rewardSlideProgress.snapTo(1f)
-            scoreRollProgress.snapTo(1f)
-            if (!xpStampedDone) {
-                xpStampedDone = true
-                xpStampAlpha.snapTo(1f)
-                xpStampScale.snapTo(1.22f)
-                onPlayXpStampSfx()
-                xpStampScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessHigh)
-                )
-            }
-            return@LaunchedEffect
-        }
-
-        // Bước 1: Màn hình tối lại + Chữ WIN đập mạnh từ trên xuống kèm flash & vòng sóng xung kích
-        launch {
-            backdropAlpha.animateTo(0.86f, tween(340, easing = FastOutSlowInEasing))
-        }
-        launch {
-            winAlpha.animateTo(1f, tween(140))
-        }
-        winScale.animateTo(
-            targetValue = 1.0f,
-            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
-        )
-        // Khoảnh khắc đập xuống
-        launch {
-            impactFlashAlpha.snapTo(0.55f)
-            impactFlashAlpha.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
-        }
-        launch {
-            shockwaveProgress.snapTo(0f)
-            shockwaveProgress.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
-        }
-        launch {
-            winShake.snapTo(1f)
-            winShake.animateTo(0f, tween(280, easing = LinearEasing))
-        }
-        delay(680L)
-
-        // Bước 2: Chữ WIN trượt lên trên + hiện tiêu đề RESULTS và 2 đường kẻ ngang
-        onPlayWhooshSfx()
-        launch {
-            winSlideUpProgress.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
-        }
-        delay(220L)
-        listDividerAlpha.animateTo(1f, tween(280))
-
-        // Bước 3: Phần thưởng EVA 02 (Form 1) trượt ngang mượt mà vào danh sách
-        onPlayWhooshSfx()
-        rewardSlideProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
-        )
-
-        // Bước 4: Điểm SCORE chạy từng số nhanh (~3.4 giây)
-        onPlayWhooshSfx()
-        scoreRollProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 3400, easing = FastOutSlowInEasing)
-        )
-
-        // Bước 5: Đập số XP nhận được xuống như đóng dấu + âm thanh nhận phần thưởng
-        if (!xpStampedDone) {
-            xpStampedDone = true
-            xpStampAlpha.snapTo(1f)
-            onPlayXpStampSfx()
-            xpStampScale.animateTo(
-                targetValue = 1.0f,
-                animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessHigh)
-            )
-        }
-    }
-
-    val displayedScore = (finalScore * scoreRollProgress.value).roundToInt().coerceIn(0, finalScore)
-    val slideOffsetPx = with(density) { (-118).dp.toPx() } * winSlideUpProgress.value
-    val winFinalScale = winScale.value * (1f - 0.14f * winSlideUpProgress.value)
-    val rewardSlideOffsetX = with(density) { 120.dp.toPx() } * (1f - rewardSlideProgress.value)
-    val shakeJitterX = sin(winShake.value * Math.PI * 6.0).toFloat() * 9f * winShake.value
-    val shakeJitterY = cos(winShake.value * Math.PI * 5.0).toFloat() * 6f * winShake.value
-
-    val tapInteraction = remember { MutableInteractionSource() }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF1A0F03).copy(alpha = backdropAlpha.value),
-                        Color(0xFF0E0702).copy(alpha = (backdropAlpha.value + 0.06f).coerceIn(0f, 1f))
-                    )
-                )
-            )
-            .clickable(
-                interactionSource = tapInteraction,
-                indication = null,
-                onClick = {
-                    if (!xpStampedDone && !isSkippedToFinal) {
-                        isSkippedToFinal = true
-                    }
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        // Hạt sáng vàng lấp lánh bay lên toàn màn hình
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val particleCount = 24
-            for (i in 0 until particleCount) {
-                val seed = (i * 73 + 19) % 100
-                val xRatio = seed / 100f
-                val phase = (sparkleCycle + (i * 0.137f)) % 1f
-                val px = size.width * xRatio + sin(phase * Math.PI * 2.0 + i).toFloat() * 14.dp.toPx()
-                val py = size.height * (1.05f - phase * 1.15f)
-                val alpha = (sin(phase * Math.PI).toFloat() * 0.72f).coerceIn(0f, 1f)
-                val r = (2.2f + (i % 3) * 1.2f).dp.toPx()
-                drawCircle(
-                    color = if (i % 2 == 0) Color(0xFFFFEA00).copy(alpha = alpha) else Color(0xFFFFAB40).copy(alpha = alpha),
-                    radius = r,
-                    center = Offset(px, py)
-                )
-            }
-        }
-
-        // 1. Cụm chữ WIN hoành tráng ở giữa -> trượt lên trên cùng
-        Box(
-            modifier = Modifier.graphicsLayer {
-                translationX = shakeJitterX
-                translationY = slideOffsetPx + shakeJitterY
-                scaleX = winFinalScale
-                scaleY = winFinalScale
-                alpha = winAlpha.value
-            },
-            contentAlignment = Alignment.Center
-        ) {
-            // Tia hào quang mặt trời xoay + 2 vòng sóng xung kích bung tỏa
-            Canvas(
-                modifier = Modifier
-                    .size(280.dp)
-                    .graphicsLayer {
-                        scaleX = auraPulse
-                        scaleY = auraPulse
-                    }
-            ) {
-                val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                val maxR = size.minDimension * 0.5f
-
-                // Radial glow ấm rực rỡ
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xCCFFE57F),
-                            Color(0x55FF9100),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = maxR
-                    ),
-                    radius = maxR,
-                    center = center
-                )
-
-                // 16 tia sáng mặt trời xoay
-                rotate(degrees = sunbeamRotation, pivot = center) {
-                    val rayCount = 16
-                    for (rIdx in 0 until rayCount) {
-                        val angleDeg = rIdx * (360f / rayCount)
-                        rotate(degrees = angleDeg, pivot = center) {
-                            drawLine(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0x66FFF59D),
-                                        Color.Transparent
-                                    ),
-                                    startY = center.y,
-                                    endY = center.y - maxR * 0.96f
-                                ),
-                                start = center,
-                                end = Offset(center.x, center.y - maxR * 0.96f),
-                                strokeWidth = 8.dp.toPx()
-                            )
-                        }
-                    }
-                }
-
-                // 2 vòng sóng xung kích bung ra lúc WIN đập xuống
-                val sw = shockwaveProgress.value
-                if (sw in 0.01f..0.99f) {
-                    val ringAlpha = (1f - sw).pow(1.4f) * 0.85f
-                    drawCircle(
-                        color = Color(0xFFFFEA00).copy(alpha = ringAlpha),
-                        radius = maxR * (0.28f + sw * 0.72f),
-                        center = center,
-                        style = Stroke(width = (5f * (1f - sw) + 1.5f).dp.toPx())
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = ringAlpha * 0.75f),
-                        radius = maxR * (0.18f + sw * 0.54f),
-                        center = center,
-                        style = Stroke(width = (3f * (1f - sw) + 1f).dp.toPx())
-                    )
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                TbcOutlinedText(
-                    text = "★",
-                    fontSize = 30.sp,
-                    fillColor = Color(0xFFFFAB00),
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 3.4.dp
-                )
-                TbcOutlinedText(
-                    text = "WIN",
-                    fontSize = 60.sp,
-                    fillColor = Color(0xFFFFEA00),
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 5.0.dp
-                )
-                TbcOutlinedText(
-                    text = "★",
-                    fontSize = 30.sp,
-                    fillColor = Color(0xFFFFAB00),
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 3.4.dp
-                )
-            }
-        }
-
-        // 2. Bố cục danh sách kết quả không đóng khung (RESULTS -> Đường kẻ -> Phần thưởng -> Đường kẻ -> SCORE -> XP)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .padding(top = 44.dp)
-                .graphicsLayer {
-                    alpha = listDividerAlpha.value
-                },
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            TbcOutlinedText(
-                text = "RESULTS",
-                fontSize = 14.sp,
-                fillColor = Color(0xFFFFE082),
-                outlineColor = TbcPalette.Ink,
-                strokeWidthDp = 2.4.dp
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Đường kẻ ngang trên
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                TbcPalette.GoldTop,
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Hàng phần thưởng trượt ngang rõ ràng, KHÔNG đóng khung
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .graphicsLayer {
-                        translationX = rewardSlideOffsetX
-                        alpha = rewardSlideProgress.value
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (rewardIcon != null) {
-                        Image(
-                            bitmap = rewardIcon,
-                            contentDescription = "$rewardUnitName (Form $rewardFormNumber)",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(width = 52.dp, height = 40.dp)
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFF5252)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "$rewardUnitId",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                        }
-                    }
-
-                    TbcOutlinedText(
-                        text = "$rewardUnitName (Form $rewardFormNumber)",
-                        fontSize = 16.sp,
-                        fillColor = Color.White,
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.6.dp,
-                        textAlign = TextAlign.Start
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TbcOutlinedText(
-                        text = "#${String.format(Locale.US, "%03d", rewardUnitId)}",
-                        fontSize = 14.sp,
-                        fillColor = Color(0xFFFFE082),
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.4.dp
-                    )
-                    TbcOutlinedText(
-                        text = "NEW",
-                        fontSize = 14.sp,
-                        fillColor = Color(0xFFFFD54F),
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.4.dp
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Đường kẻ ngang dưới
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                TbcPalette.GoldTop,
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Dòng SCORE chạy từng số nhanh
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TbcOutlinedText(
-                    text = "SCORE:",
-                    fontSize = 16.sp,
-                    fillColor = Color(0xFFFFE082),
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 2.6.dp
-                )
-                TbcOutlinedText(
-                    text = "$displayedScore",
-                    fontSize = 23.sp,
-                    fillColor = Color.White,
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 3.0.dp
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Dòng XP đập xuống như đóng dấu (mặc định 2000 XP + SCORE * 2)
-            Row(
-                modifier = Modifier.graphicsLayer {
-                    scaleX = xpStampScale.value
-                    scaleY = xpStampScale.value
-                    alpha = xpStampAlpha.value
-                },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TbcOutlinedText(
-                    text = "XP NHẬN ĐƯỢC:",
-                    fontSize = 18.sp,
-                    fillColor = Color.White,
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 2.8.dp
-                )
-                TbcOutlinedText(
-                    text = "+$earnedXp XP",
-                    fontSize = 28.sp,
-                    fillColor = Color(0xFFFFD54F),
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 3.4.dp
-                )
-            }
-        }
-
-        // Flash ánh kim thoáng qua lúc chữ WIN đập xuống
-        if (impactFlashAlpha.value > 0.001f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFFFFF8E1).copy(alpha = impactFlashAlpha.value))
-            )
-        }
-
-        // 3. Nút XÁC NHẬN tĩnh ở góc dưới bên phải — KHÔNG có animation
-        if (xpStampedDone) {
-            StaticVictoryConfirmButton(
-                label = "XÁC NHẬN",
-                onClick = onConfirm,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 22.dp, bottom = 18.dp)
-                    .height(38.dp)
-            )
-        }
-    }
-}
-
-/**
- * Nút XÁC NHẬN tĩnh hoàn toàn (không scale/fade/bounce animation) theo phong cách comic của The Battle Cats.
- */
-@Composable
-private fun StaticVictoryConfirmButton(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val staticInteraction = remember { MutableInteractionSource() }
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(TbcPalette.GoldTop, TbcPalette.OrangeHot)
-                )
-            )
-            .border(2.4.dp, TbcPalette.Ink, RoundedCornerShape(10.dp))
-            .clickable(
-                interactionSource = staticInteraction,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        TbcOutlinedText(
-            text = label,
-            fontSize = 14.sp,
-            fillColor = Color.White,
-            outlineColor = TbcPalette.Ink,
-            strokeWidthDp = 2.6.dp
-        )
-    }
-}
-
-/**
- * Giao diện Thất bại LOST giữ nguyên bố cục khung thẻ + 2 nút bên dưới,
- * nhưng dùng tông màu chủ đạo của The Battle Cats (Nâu gỗ đậm, Vàng hổ phách, Đỏ cam & Viền mực đen).
- */
-@Composable
-private fun BattleCatsLostOverlay(
-    reasonText: String,
-    onRestart: () -> Unit,
-    onBackToStageSelect: () -> Unit
-) {
-    val panelAlpha = remember { Animatable(0f) }
-    val bannerScale = remember { Animatable(0.92f) }
-
-    LaunchedEffect(Unit) {
-        launch {
-            panelAlpha.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
-        }
-        bannerScale.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium)
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xE81A0E06),
-                        Color(0xF2261408),
-                        Color(0xF6120803)
-                    )
-                )
-            )
-            .graphicsLayer { alpha = panelAlpha.value },
-        contentAlignment = Alignment.Center
-    ) {
-        // Dải họa tiết chéo mờ tông vàng hổ phách đặc trưng của The Battle Cats
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stripeColor = Color(0x12FFB300)
-            val step = 42.dp.toPx()
-            var x = -size.height
-            while (x < size.width + size.height) {
-                drawLine(
-                    color = stripeColor,
-                    start = Offset(x, 0f),
-                    end = Offset(x + size.height * 0.65f, size.height),
-                    strokeWidth = 10.dp.toPx()
-                )
-                x += step
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .widthIn(min = 340.dp, max = 460.dp)
-                .graphicsLayer {
-                    scaleX = bannerScale.value
-                    scaleY = bannerScale.value
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Nhãn nhỏ phía trên
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 18.dp, height = 5.dp)
-                        .background(Color(0xFFE53935))
-                        .border(1.dp, TbcPalette.Ink)
-                )
-                TbcOutlinedText(
-                    text = "MISSION FAILED",
-                    fontSize = 12.sp,
-                    fillColor = TbcPalette.GoldTop,
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 2.4.dp
-                )
-                Box(
-                    modifier = Modifier
-                        .size(width = 18.dp, height = 5.dp)
-                        .background(Color(0xFFE53935))
-                        .border(1.dp, TbcPalette.Ink)
-                )
-            }
-
-            // Bảng tiêu đề LOST giữ nguyên bố cục, tông màu comic The Battle Cats
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xF5381D0C),
-                                Color(0xF5211005)
-                            )
-                        )
-                    )
-                    .border(2.8.dp, TbcPalette.Ink, RoundedCornerShape(12.dp))
-                    .padding(2.dp)
-                    .border(1.5.dp, TbcPalette.GoldTop, RoundedCornerShape(10.dp))
-            ) {
-                // Thanh nhấn đỏ viền mực bên cạnh trái
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .width(8.dp)
-                        .height(76.dp)
-                        .background(Color(0xFFE53935))
-                        .border(1.2.dp, TbcPalette.Ink)
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TbcOutlinedText(
-                        text = "LOST",
-                        fontSize = 44.sp,
-                        fillColor = Color(0xFFFF5252),
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 4.2.dp
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.78f)
-                            .height(1.8.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        TbcPalette.GoldTop,
-                                        Color.Transparent
-                                    )
-                                )
-                            )
-                    )
-
-                    TbcOutlinedText(
-                        text = reasonText,
-                        fontSize = 11.5.sp,
-                        fillColor = Color(0xFFFFF3E0),
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.2.dp
-                    )
-                }
-            }
-
-            // Hàng 2 nút QUAY LẠI & RESTART giữ nguyên vị trí, dùng nút comic của The Battle Cats
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TbcComicActionButton(
-                    label = "QUAY LẠI",
-                    onClick = onBackToStageSelect,
-                    topColor = TbcPalette.CreamTop,
-                    botColor = TbcPalette.CreamBot,
-                    textColor = Color.White,
-                    fontSize = 13.5.sp,
-                    cornerRadius = 10.dp,
-                    horizontalPadding = 16.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                )
-
-                TbcComicActionButton(
-                    label = "RESTART",
-                    onClick = onRestart,
-                    topColor = TbcPalette.GoldTop,
-                    botColor = TbcPalette.OrangeHot,
-                    textColor = Color.White,
-                    fontSize = 13.5.sp,
-                    cornerRadius = 10.dp,
-                    horizontalPadding = 16.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                )
-            }
-        }
-    }
-}
-
-/**
- * Quỹ đạo nảy knockback 3 nhịp thấp dần mượt mà trong đúng 2.0 giây (không xoay tròn).
- */
 private fun computeSmoothDyingBouncePx(elapsedSec: Float, scale: Float): Float {
     val t = elapsedSec.coerceIn(0f, ENEMY_DYING_DURATION_SEC)
     return when {
@@ -2815,63 +2097,6 @@ private fun computeSmoothDyingBouncePx(elapsedSec: Float, scale: Float): Float {
             sin(p * Math.PI).toFloat() * 9f * scale
         }
         else -> 0f
-    }
-}
-
-@Composable
-private fun PauseBarsButton(
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
-        label = "pauseBarsScale"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(width = 42.dp, height = 32.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(9.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(TbcPalette.GoldTop, TbcPalette.OrangeHot)
-                )
-            )
-            .border(2.2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.5.dp)
-                    .height(15.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(Color.White)
-                    .border(1.dp, TbcPalette.Ink, RoundedCornerShape(1.5.dp))
-            )
-            Box(
-                modifier = Modifier
-                    .width(4.5.dp)
-                    .height(15.dp)
-                    .clip(RoundedCornerShape(1.5.dp))
-                    .background(Color.White)
-                    .border(1.dp, TbcPalette.Ink, RoundedCornerShape(1.5.dp))
-            )
-        }
     }
 }
 
@@ -2958,132 +2183,6 @@ private fun findTargetsForHit(
     } else {
         val nearest = inBox.minByOrNull { idx -> abs(targetXProvider(idx) - attackerX) }
         listOfNotNull(nearest)
-    }
-}
-
-@Composable
-private fun NormalCatSummonSlot(
-    stats: StoryUnitStats,
-    icon: ImageBitmap?,
-    remainingCooldownSec: Float,
-    canAfford: Boolean,
-    onLockedTap: () -> Unit,
-    onSummon: () -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    val isCoolingDown = remainingCooldownSec > 0f
-    val isReady = !isCoolingDown && canAfford
-    val chargeProgress = if (isCoolingDown && stats.cooldownSeconds > 0f) {
-        (1f - (remainingCooldownSec / stats.cooldownSeconds)).coerceIn(0f, 1f)
-    } else {
-        1f
-    }
-
-    val tapPulseScale = remember { Animatable(1f) }
-    val holdScale by animateFloatAsState(
-        targetValue = if (pressed && isReady) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessHigh),
-        label = "catSlotHoldScale"
-    )
-    val combinedScale = holdScale * tapPulseScale.value
-
-    val dimIconColorFilter = remember {
-        val matrix = ColorMatrix().apply {
-            setToScale(0.42f, 0.42f, 0.42f, 1f)
-        }
-        ColorFilter.colorMatrix(matrix)
-    }
-
-    Box(
-        modifier = Modifier
-            .size(width = 64.dp, height = 50.dp)
-            .graphicsLayer {
-                scaleX = combinedScale
-                scaleY = combinedScale
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = {
-                    if (isReady) {
-                        scope.launch {
-                            tapPulseScale.stop()
-                            tapPulseScale.snapTo(0.84f)
-                            tapPulseScale.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.46f,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
-                            )
-                        }
-                        onSummon()
-                    } else if (isCoolingDown) {
-                        onLockedTap()
-                    }
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (icon != null) {
-            Image(
-                bitmap = icon,
-                contentDescription = stats.displayName,
-                contentScale = ContentScale.Fit,
-                colorFilter = if (!isReady) dimIconColorFilter else null,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Text(
-                text = String.format(Locale.US, "%03d", stats.unitId),
-                color = if (!isReady) Color.Gray else Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-                overflow = TextOverflow.Clip
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 2.dp, bottom = if (isCoolingDown) 6.dp else 0.dp)
-        ) {
-            TbcOutlinedText(
-                text = "${stats.summonCost}",
-                fontSize = 10.sp,
-                fillColor = if (canAfford) Color(0xFFFFEA00) else Color(0xFFFF6E6E),
-                outlineColor = TbcPalette.Ink,
-                strokeWidthDp = 2.3.dp
-            )
-        }
-
-        if (isCoolingDown) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 3.dp, vertical = 1.dp)
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.Black)
-                    .border(0.8.dp, Color(0xFF141824), RoundedCornerShape(2.dp))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(chargeProgress)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(Color(0xFF0077FF), Color(0xFF29D4FF))
-                            )
-                        )
-                )
-            }
-        }
     }
 }
 
