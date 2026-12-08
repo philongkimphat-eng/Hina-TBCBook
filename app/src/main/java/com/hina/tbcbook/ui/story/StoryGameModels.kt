@@ -17,6 +17,7 @@ import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.stats.AttackHit
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.EnemyUnit
+import java.io.File
 import java.util.Locale
 import kotlin.math.min
 import kotlin.random.Random
@@ -49,7 +50,8 @@ data class StoryUnitStats(
     val knockbacks: Int,
     val tbaFrames: Int,
     val attackTypeMask: Int = 1,
-    val cooldownSeconds: Float = 5f
+    val cooldownSeconds: Float = 5f,
+    val summonCost: Int = 100
 ) {
     val primaryDamage: Int
         get() = hits.sumOf { it.baseDamage }.coerceAtLeast(1)
@@ -163,7 +165,6 @@ class StoryCombatSfxPlayer(context: Context) {
             }
         }
 
-        // Fallback quét mọi file bắt đầu bằng "hit_" trong assets/sfx hoặc assets/battle/sfx
         if (hitSoundIds.isEmpty()) {
             for (dir in listOf("sfx", "battle/sfx")) {
                 val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
@@ -210,6 +211,14 @@ object StoryUnitStatsResolver {
         4 to 10f   // Cow Cat: 10s
     )
 
+    private val COST_BY_CAT_ID: Map<Int, Int> = mapOf(
+        0 to 100,   // Cat: 100 cost
+        1 to 200,   // Tank Cat: 200 cost
+        2 to 400,   // Axe Cat: 400 cost
+        3 to 800,   // Gross Cat: 800 cost
+        4 to 1000   // Cow Cat: 1000 cost
+    )
+
     private val FALLBACK_CAT_STATS: Map<Pair<Int, Int>, StoryUnitStats> = mapOf(
         // Bahamut Form 2 (Crazed Bahamut Cat - Level 1 base)
         (25 to 1) to StoryUnitStats(
@@ -224,7 +233,8 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 220,
             attackTypeMask = 2,
-            cooldownSeconds = 0f
+            cooldownSeconds = 0f,
+            summonCost = 0
         ),
         // 5 Normal Cat đầu tiên (Form 1 - Level 1 base)
         (0 to 0) to StoryUnitStats(
@@ -239,7 +249,8 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 37,
             attackTypeMask = 1,
-            cooldownSeconds = 5f
+            cooldownSeconds = 5f,
+            summonCost = 100
         ),
         (1 to 0) to StoryUnitStats(
             unitId = 1,
@@ -253,7 +264,8 @@ object StoryUnitStatsResolver {
             knockbacks = 1,
             tbaFrames = 67,
             attackTypeMask = 1,
-            cooldownSeconds = 5f
+            cooldownSeconds = 5f,
+            summonCost = 200
         ),
         (2 to 0) to StoryUnitStats(
             unitId = 2,
@@ -267,7 +279,8 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 37,
             attackTypeMask = 1,
-            cooldownSeconds = 9f
+            cooldownSeconds = 9f,
+            summonCost = 400
         ),
         (3 to 0) to StoryUnitStats(
             unitId = 3,
@@ -281,7 +294,8 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 77,
             attackTypeMask = 2,
-            cooldownSeconds = 15f
+            cooldownSeconds = 15f,
+            summonCost = 800
         ),
         (4 to 0) to StoryUnitStats(
             unitId = 4,
@@ -295,7 +309,8 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 13,
             attackTypeMask = 2,
-            cooldownSeconds = 10f
+            cooldownSeconds = 10f,
+            summonCost = 1000
         )
     )
 
@@ -406,6 +421,74 @@ object StoryUnitStatsResolver {
         )
     )
 
+    /**
+     * Lấy username người chơi đã đặt trong app (qua SharedPreferences hoặc tham số truyền vào).
+     */
+    fun resolvePlayerDisplayName(context: Context, explicitUsername: String): String {
+        val trimmedExplicit = explicitUsername.trim()
+        if (trimmedExplicit.isNotEmpty()) return trimmedExplicit
+
+        val targetKeys = listOf(
+            "username",
+            "user_name",
+            "userName",
+            "player_name",
+            "playerName",
+            "nickname",
+            "nick_name",
+            "profile_name",
+            "profileName",
+            "display_name",
+            "displayName",
+            "tbc_username"
+        )
+
+        val prefNames = mutableSetOf(
+            "tbc_prefs",
+            "story_prefs",
+            "user_prefs",
+            "app_prefs",
+            "profile_prefs",
+            "settings",
+            "${context.packageName}_preferences"
+        )
+
+        runCatching {
+            val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
+            if (prefsDir.exists() && prefsDir.isDirectory) {
+                prefsDir.listFiles()?.forEach { file ->
+                    if (file.name.endsWith(".xml")) {
+                        prefNames.add(file.name.removeSuffix(".xml"))
+                    }
+                }
+            }
+        }
+
+        for (prefName in prefNames) {
+            val prefs = runCatching {
+                context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
+            }.getOrNull() ?: continue
+
+            for (key in targetKeys) {
+                val value = runCatching { prefs.getString(key, null) }.getOrNull()?.trim()
+                if (!value.isNullOrEmpty()) return value
+            }
+
+            val allEntries = runCatching { prefs.all }.getOrNull().orEmpty()
+            for ((k, v) in allEntries) {
+                if (v is String && v.isNotBlank() &&
+                    (k.contains("username", ignoreCase = true) ||
+                        k.contains("player_name", ignoreCase = true) ||
+                        k.contains("nickname", ignoreCase = true))
+                ) {
+                    return v.trim()
+                }
+            }
+        }
+
+        return "miyakashi11"
+    }
+
     fun resolveBahamutForm2Stats(catGroups: List<CatGroup>): StoryUnitStats {
         val bahamutId = catGroups.firstOrNull { it.id == BAHAMUT_CAT_ID }?.id
             ?: catGroups.firstOrNull { grp ->
@@ -448,12 +531,14 @@ object StoryUnitStatsResolver {
                 knockbacks = 3,
                 tbaFrames = 40,
                 attackTypeMask = 1,
-                cooldownSeconds = COOLDOWN_BY_CAT_ID[catId] ?: 5f
+                cooldownSeconds = COOLDOWN_BY_CAT_ID[catId] ?: 5f,
+                summonCost = COST_BY_CAT_ID[catId] ?: 100
             )
 
         val grp = catGroups.firstOrNull { it.id == catId }
         val form = grp?.forms?.getOrNull(formIndex) ?: grp?.forms?.firstOrNull()
         val resolvedCooldown = COOLDOWN_BY_CAT_ID[catId] ?: fallback.cooldownSeconds
+        val resolvedCost = COST_BY_CAT_ID[catId] ?: fallback.summonCost
 
         if (form == null) return fallback
 
@@ -476,7 +561,8 @@ object StoryUnitStatsResolver {
             knockbacks = form.knockbacks.coerceAtLeast(1),
             tbaFrames = form.tbaFrames.coerceAtLeast(0),
             attackTypeMask = form.attackTypeMask,
-            cooldownSeconds = resolvedCooldown
+            cooldownSeconds = resolvedCooldown,
+            summonCost = resolvedCost
         )
     }
 
@@ -490,10 +576,10 @@ object StoryUnitStatsResolver {
         val blueprint = when {
             session.isTutorial || stageOrdinal <= 1 -> {
                 StageBlueprint(
-                    bossId = 3, // Hippoe (#003)
-                    bossHpMult = 4.5f,
-                    bossAtkMult = 1.6f,
-                    bossSpeedOverride = 1, // Giảm speed Hippoe thật chậm để đi từ map rộng sang
+                    bossId = 3, // Hippoe (#003): Buff 600% HP, 150% Damage
+                    bossHpMult = 6.0f,
+                    bossAtkMult = 1.5f,
+                    bossSpeedOverride = 1,
                     mobIds = listOf(0, 1),
                     spawnIntervalSec = 5.6f
                 )
