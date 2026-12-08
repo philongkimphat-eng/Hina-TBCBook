@@ -3,7 +3,6 @@ package com.hina.tbcbook.ui.story
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -22,11 +21,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -41,7 +40,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -51,6 +49,7 @@ import com.hina.tbcbook.ui.common.TbcPalette
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -322,7 +321,7 @@ reward000.png
 14,12,-1,0,0,
 5
 0,0,0,0
-5,0,0,0
+5,1000,0,0
 10,1000,0,0
 25,0,0,0
 70,0,0,0
@@ -539,7 +538,7 @@ private fun evaluateTrackValue(track: SkillAnimTrack, globalFrame: Float): Float
             val segSpan = (k1.frame - k0.frame).coerceAtLeast(1).toFloat()
             val rawT = ((localF - k0.frame) / segSpan).coerceIn(0f, 1f)
             val easedT = when (k0.easeMode) {
-                1 -> 0f // Step hold
+                1 -> 0f
                 2 -> {
                     if (k0.easeParam >= 0) 1f - (1f - rawT) * (1f - rawT)
                     else rawT * rawT
@@ -630,7 +629,6 @@ fun NakedSkillBookSlot(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Vẽ cuốn sách trần trụi từ reward000.png + mamodel + maanim (không khung, không viền)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -645,7 +643,6 @@ fun NakedSkillBookSlot(
             )
         }
 
-        // Khi đã dùng: icon bị đen đi và thanh cooldown chạy dần dần suốt 166s
         if (isCoolingDown) {
             Box(
                 modifier = Modifier
@@ -680,7 +677,6 @@ private fun DrawScope.drawSkillBookSprite(
 ) {
     val sheet = bundle?.spriteSheet
     if (sheet == null || bundle.parts.isEmpty() || bundle.cuts.isEmpty()) {
-        // Fallback tối giản khi chưa chép reward000.png vào assets
         val alpha = if (dimmed) 0.36f else 1f
         drawRect(
             color = Color(0xFF8D3B18).copy(alpha = alpha),
@@ -724,7 +720,6 @@ private fun DrawScope.drawSkillBookSprite(
         }
     }
 
-    // Tâm cuốn sách trong mamodel nằm quanh (487, 298) với kích thước gốc ~154x106
     val rootAnchorX = 487f
     val rootAnchorY = 298f
     val fitScale = minOf(size.width / 168f, size.height / 132f)
@@ -788,7 +783,6 @@ private fun DrawScope.drawSkillBookSprite(
         val cut = bundle.cuts[cutIdx]
         if (cut.w <= 2 || cut.h <= 2) continue
 
-        // Bỏ qua các hào quang quá to vượt khung icon nhỏ trừ khi đang kích hoạt buff
         if (part.glow == 1 && (cut.w > 110 && !activeGlow)) continue
 
         val tr = resolveNode(idx)
@@ -843,9 +837,7 @@ fun SkillAdjustmentOverlay(
     val dmgPercent = StorySkillRuntimeState.computeDamagePercent(draftBalance)
     val hpPercentDisplay = StorySkillRuntimeState.computeHpPercentDisplay(draftBalance)
 
-    // Thanh trên = Damage (0f = -60%, 0.5f = 0%, 1.0f = +130%)
     val topSliderNormalized = ((draftBalance + 1f) * 0.5f).coerceIn(0f, 1f)
-    // Thanh dưới = HP đối nghịch (1.0f = 200% HP, 0.5f = 100%, 0.0f = -50% Cur HP)
     val bottomSliderNormalized = (1f - topSliderNormalized).coerceIn(0f, 1f)
 
     Box(
@@ -870,12 +862,11 @@ fun SkillAdjustmentOverlay(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {} // Chặn click xuyên xuống nền
+                    onClick = {}
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Đếm ngược thời gian tồn tại 10 giây của bảng điều chỉnh
             TbcOutlinedText(
                 text = String.format(Locale.US, "ĐIỀU CHỈNH CHỈ SỐ  •  %.1fs", remainingWindowSec.coerceAtLeast(0f)),
                 fontSize = 14.sp,
@@ -923,7 +914,7 @@ fun SkillAdjustmentOverlay(
                     thumbColor = Color(0xFFFF5252),
                     onNormalizedChange = { newTop ->
                         val nextBalance = (newTop * 2f - 1f).coerceIn(-1f, 1f)
-                        onBalanceChange(if (kotlin.math.abs(nextBalance) < 0.04f) 0f else nextBalance)
+                        onBalanceChange(if (abs(nextBalance) < 0.04f) 0f else nextBalance)
                     }
                 )
             }
@@ -968,14 +959,13 @@ fun SkillAdjustmentOverlay(
                     onNormalizedChange = { newBottom ->
                         val newTop = (1f - newBottom).coerceIn(0f, 1f)
                         val nextBalance = (newTop * 2f - 1f).coerceIn(-1f, 1f)
-                        onBalanceChange(if (kotlin.math.abs(nextBalance) < 0.04f) 0f else nextBalance)
+                        onBalanceChange(if (abs(nextBalance) < 0.04f) 0f else nextBalance)
                     }
                 )
             }
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Nút Xác nhận áp thẳng vào trận đấu (tồn tại 30s, cooldown 166s)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1020,9 +1010,6 @@ fun SkillAdjustmentOverlay(
     }
 }
 
-/**
- * Thanh kéo trần trụi (không khung hộp, chỉ có rãnh trượt thanh mảnh & điểm kéo phát sáng mượt mà).
- */
 @Composable
 private fun NakedOpposingSlider(
     normalizedValue: Float,
@@ -1060,32 +1047,28 @@ private fun NakedOpposingSlider(
             val cy = size.height * 0.5f
             val thumbX = size.width * animatedVal
 
-            // Rãnh nền mờ
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.22f),
                 topLeft = Offset(0f, cy - trackH * 0.5f),
                 size = Size(size.width, trackH),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH * 0.5f)
+                cornerRadius = CornerRadius(trackH * 0.5f)
             )
 
-            // Phần rãnh đã kéo
             if (thumbX > 1f) {
                 drawRoundRect(
                     brush = activeTrackBrush,
                     topLeft = Offset(0f, cy - trackH * 0.5f),
                     size = Size(thumbX, trackH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH * 0.5f)
+                    cornerRadius = CornerRadius(trackH * 0.5f)
                 )
             }
 
-            // Vạch mốc trung tâm (0%)
             drawCircle(
                 color = Color.White.copy(alpha = 0.75f),
                 radius = 2.5.dp.toPx(),
                 center = Offset(size.width * 0.5f, cy)
             )
 
-            // Nút kéo tròn phát sáng nhẹ (không viền dày)
             drawCircle(
                 color = thumbColor.copy(alpha = 0.35f),
                 radius = 13.dp.toPx(),
@@ -1116,7 +1099,6 @@ fun DrawScope.drawBahamutSkillEffectArrows(
     isDamageBuff: Boolean,
     timeSec: Float
 ) {
-    // Nháy luân phiên giữa Trắng tinh (#FFFFFF) và Xanh dương/Cyan sáng (#29E7FF)
     val blinkPhase = ((timeSec * 6.5f).toInt() % 2) == 0
     val arrowColor = if (blinkPhase) Color.White else Color(0xFF29E7FF)
     val glowColor = if (blinkPhase) Color(0x8829E7FF) else Color(0x88FFFFFF)
@@ -1125,7 +1107,7 @@ fun DrawScope.drawBahamutSkillEffectArrows(
     val spacingX = 11f * scale
     val halfW = 3.4f * scale
     val arrowH = 4.8f * scale
-    val dirSign = if (isDamageBuff) -1f else -1f // 3 mũi tên nhỏ chỉ lên vị trí hiệu ứng buff
+    val dirSign = -1f
 
     for (i in -1..1) {
         val ax = centerX + i * spacingX
