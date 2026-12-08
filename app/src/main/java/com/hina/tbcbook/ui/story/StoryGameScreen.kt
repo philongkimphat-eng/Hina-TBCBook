@@ -47,14 +47,15 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +82,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -432,6 +434,8 @@ fun StoryGameScreen(
             spawnFloating("-$dmg", playerWorldX, -110f, android.graphics.Color.rgb(255, 75, 75))
 
             if (nextHp <= 0) {
+                // Nhân vật chính chết: phát âm thanh NGAY KHI MÁU VỀ 0
+                combatSfx.playPlayerKoSfx()
                 playerState = UnitCombatState.DYING
                 facingRight = true
                 touchMoveDirection = 0
@@ -507,8 +511,7 @@ fun StoryGameScreen(
             spawnFloating("-$dmg", enemy.worldX, if (enemy.isBoss) -128f else -78f, textColor)
 
             if (nextHp <= 0) {
-                // Phát âm thanh quái chết
-                combatSfx.playEnemyDieSfx()
+                // Quái bắt đầu animation nảy & bốc hơi; âm thanh quái chết chỉ vang lên khi bốc hơi xong
                 activeEnemies[index] = enemy.copy(
                     currentHp = 0,
                     state = UnitCombatState.DYING,
@@ -518,7 +521,6 @@ fun StoryGameScreen(
                     hitFlashFrames = 4f,
                     dyingElapsedSec = 0f
                 )
-                // Kích hoạt Slow-motion + Zoom vào Boss ngay khi Boss chết
                 if (enemy.isBoss && outcome == BattleOutcome.ONGOING) {
                     outcome = BattleOutcome.BOSS_DYING_CINEMATIC
                     touchMoveDirection = 0
@@ -581,7 +583,6 @@ fun StoryGameScreen(
                     }
 
                     if (outcome == BattleOutcome.ONGOING) {
-                        // 0. Đếm ngược thời gian 5 phút (300s) & Hồi +50 cost/s (max 1500)
                         val nextTime = (remainingMatchTimeSec - rawDt).coerceAtLeast(0f)
                         remainingMatchTimeSec = nextTime
                         if (nextTime <= 0f) {
@@ -592,7 +593,7 @@ fun StoryGameScreen(
                         currentWalletCostFloat = (currentWalletCostFloat + COST_REGEN_PER_SEC * rawDt)
                             .coerceIn(0f, MAX_WALLET_COST.toFloat())
 
-                        // 1. Giảm cooldown của 5 slot Normal Cat & phát SFX khi hồi xong
+                        // Giảm cooldown của 5 slot Normal Cat & phát SFX khi hồi xong
                         if (cooldownRemainingMap.isNotEmpty()) {
                             val keys = cooldownRemainingMap.keys.toList()
                             for (id in keys) {
@@ -607,7 +608,7 @@ fun StoryGameScreen(
                             }
                         }
 
-                        // 2. Triệu hồi định kỳ quái nhỏ từ mép phải
+                        // Triệu hồi định kỳ quái nhỏ từ mép phải
                         if (stageRoster.mobPool.isNotEmpty()) {
                             mobSpawnTimerSec -= rawDt
                             if (mobSpawnTimerSec <= 0f) {
@@ -629,7 +630,6 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // Tìm tọa độ Boss còn sống để chặn Bahamut không đi xuyên qua Boss
                     val aliveBoss = activeEnemies.firstOrNull {
                         it.isBoss && it.currentHp > 0 && it.state != UnitCombatState.DYING
                     }
@@ -658,7 +658,6 @@ fun StoryGameScreen(
                                 if (nextX <= WORLD_SPAWN_LEFT_X) {
                                     playerWorldX = WORLD_SPAWN_LEFT_X
                                     playerKoReachedEdge = true
-                                    combatSfx.playPlayerKoSfx()
                                 } else {
                                     playerWorldX = nextX
                                 }
@@ -919,6 +918,8 @@ fun StoryGameScreen(
                             if (enemy.state == UnitCombatState.DYING) {
                                 val nextDyingSec = enemy.dyingElapsedSec + simDt
                                 if (nextDyingSec >= ENEMY_DYING_DURATION_SEC) {
+                                    // Quái đã hoàn toàn bốc hơi -> lúc này mới phát âm thanh quái chết!
+                                    combatSfx.playEnemyDieSfx()
                                     val wasBoss = enemy.isBoss
                                     activeEnemies.removeAt(i)
                                     if (wasBoss &&
@@ -1491,12 +1492,12 @@ fun StoryGameScreen(
             }
         }
 
-        // Lớp tối dần màn hình khi nhân vật chính bị văng tới mép trái bản đồ
+        // Lớp tối dần màn hình tông ấm nâu đen khi nhân vật chính bị văng tới mép trái bản đồ
         if (outcome == BattleOutcome.PLAYER_DYING_CINEMATIC && playerKoDarkenProgress > 0.001f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF070C18).copy(alpha = 0.88f * playerKoDarkenProgress))
+                    .background(Color(0xFF140A04).copy(alpha = 0.88f * playerKoDarkenProgress))
             )
         }
 
@@ -1768,7 +1769,7 @@ fun StoryGameScreen(
                         remainingCooldownSec = remainingSec,
                         canAfford = canAfford,
                         onLockedTap = {
-                            if (outcome == BattleOutcome.ONGOING && !isPaused) {
+                            if (outcome == BattleOutcome.ONGOING && !isPaused && remainingSec > 0f) {
                                 combatSfx.playCooldownLockedSfx()
                             }
                         },
@@ -1962,7 +1963,7 @@ fun StoryGameScreen(
             }
         }
 
-        // 6. Giao diện Chiến thắng WIN theo bố cục Results chuẩn (không đóng khung phần thưởng)
+        // 6. Giao diện Chiến thắng WIN hoành tráng + Nút XÁC NHẬN tĩnh không animation
         if (outcome == BattleOutcome.VICTORY) {
             val computedScore = remember(remainingMatchTimeSec, playerHp, bahamutStats.maxHp) {
                 computeVictoryScore(
@@ -1993,9 +1994,9 @@ fun StoryGameScreen(
             )
         }
 
-        // 7. Giao diện Thất bại LOST phong cách Blue Archive
+        // 7. Giao diện Thất bại LOST giữ nguyên bố cục nhưng đồng bộ tông màu The Battle Cats
         if (outcome == BattleOutcome.DEFEAT_HP || outcome == BattleOutcome.DEFEAT_TIMEOUT) {
-            BlueArchiveLostOverlay(
+            BattleCatsLostOverlay(
                 reasonText = if (outcome == BattleOutcome.DEFEAT_TIMEOUT) {
                     "HẾT THỜI GIAN 05:00 • CHƯA HẠ GỤC ĐƯỢC ${stageRoster.bossStats.displayName.uppercase(Locale.US)}"
                 } else {
@@ -2052,11 +2053,11 @@ private fun computeVictoryScore(
 }
 
 /**
- * Giao diện Chiến thắng WIN tham khảo bố cục Results:
- * 1. Màn hình tối lại, chữ WIN bật sáng ở giữa rồi trượt lên trên.
- * 2. Danh sách phần thưởng (EVA 02 Form 1 - #414) trượt vào giữa 2 đường kẻ ngang (không đóng khung).
- * 3. Điểm SCORE chạy từng số nhanh (~3.5s) kèm tiếng vụt; chạm 1 lần vào màn hình để nhảy thẳng đến điểm nhận được.
- * 4. Số XP nhận được (2000 + SCORE * 2) đập xuống như đóng dấu kèm âm thanh nhận phần thưởng + nút XÁC NHẬN ở góc dưới phải.
+ * Giao diện Chiến thắng WIN ấn tượng:
+ * - Tia hào quang mặt trời xoay, vòng sóng xung kích bung tỏa, flash ánh kim và rung nhẹ khi chữ WIN đập xuống.
+ * - Danh sách phần thưởng EVA 02 (Form 1) trượt vào giữa 2 đường kẻ ngang (không đóng khung).
+ * - Điểm SCORE chạy từng số nhanh (chạm 1 lần để nhảy thẳng tới tổng điểm).
+ * - XP đóng dấu mạnh kèm âm thanh nhận thưởng + nút XÁC NHẬN tĩnh (không animation).
  */
 @Composable
 private fun VictoryResultsOverlay(
@@ -2073,44 +2074,59 @@ private fun VictoryResultsOverlay(
     val density = LocalDensity.current
 
     val backdropAlpha = remember { Animatable(0f) }
-    val winScale = remember { Animatable(2.15f) }
+    val impactFlashAlpha = remember { Animatable(0f) }
+    val shockwaveProgress = remember { Animatable(0f) }
+    val winScale = remember { Animatable(3.1f) }
     val winAlpha = remember { Animatable(0f) }
+    val winShake = remember { Animatable(0f) }
     val winSlideUpProgress = remember { Animatable(0f) }
 
     val listDividerAlpha = remember { Animatable(0f) }
     val rewardSlideProgress = remember { Animatable(0f) }
     val scoreRollProgress = remember { Animatable(0f) }
-    val xpStampScale = remember { Animatable(2.75f) }
+    val xpStampScale = remember { Animatable(2.85f) }
     val xpStampAlpha = remember { Animatable(0f) }
 
     var isSkippedToFinal by remember { mutableStateOf(false) }
     var xpStampedDone by remember { mutableStateOf(false) }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "winResultsGlow")
+    val infiniteTransition = rememberInfiniteTransition(label = "winResultsEpicGlow")
     val auraPulse by infiniteTransition.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.12f,
+        initialValue = 0.92f,
+        targetValue = 1.14f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "auraPulse"
     )
-    val auraRotation by infiniteTransition.animateFloat(
+    val sunbeamRotation by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing),
+            animation = tween(durationMillis = 16000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "auraRotation"
+        label = "sunbeamRotation"
+    )
+    val sparkleCycle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sparkleCycle"
     )
 
     LaunchedEffect(isSkippedToFinal) {
         if (isSkippedToFinal) {
-            backdropAlpha.snapTo(0.84f)
+            backdropAlpha.snapTo(0.86f)
+            impactFlashAlpha.snapTo(0f)
+            shockwaveProgress.snapTo(1f)
             winAlpha.snapTo(1f)
             winScale.snapTo(1f)
+            winShake.snapTo(0f)
             winSlideUpProgress.snapTo(1f)
             listDividerAlpha.snapTo(1f)
             rewardSlideProgress.snapTo(1f)
@@ -2128,18 +2144,31 @@ private fun VictoryResultsOverlay(
             return@LaunchedEffect
         }
 
-        // Bước 1: Màn hình tối lại + Chữ WIN bật ra ở chính giữa
+        // Bước 1: Màn hình tối lại + Chữ WIN đập mạnh từ trên xuống kèm flash & vòng sóng xung kích
         launch {
-            backdropAlpha.animateTo(0.84f, tween(380, easing = FastOutSlowInEasing))
+            backdropAlpha.animateTo(0.86f, tween(340, easing = FastOutSlowInEasing))
         }
         launch {
-            winAlpha.animateTo(1f, tween(200))
+            winAlpha.animateTo(1f, tween(140))
         }
         winScale.animateTo(
             targetValue = 1.0f,
-            animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMediumLow)
+            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
         )
-        delay(650L)
+        // Khoảnh khắc đập xuống
+        launch {
+            impactFlashAlpha.snapTo(0.55f)
+            impactFlashAlpha.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+        }
+        launch {
+            shockwaveProgress.snapTo(0f)
+            shockwaveProgress.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
+        }
+        launch {
+            winShake.snapTo(1f)
+            winShake.animateTo(0f, tween(280, easing = LinearEasing))
+        }
+        delay(680L)
 
         // Bước 2: Chữ WIN trượt lên trên + hiện tiêu đề RESULTS và 2 đường kẻ ngang
         onPlayWhooshSfx()
@@ -2179,13 +2208,22 @@ private fun VictoryResultsOverlay(
     val slideOffsetPx = with(density) { (-118).dp.toPx() } * winSlideUpProgress.value
     val winFinalScale = winScale.value * (1f - 0.14f * winSlideUpProgress.value)
     val rewardSlideOffsetX = with(density) { 120.dp.toPx() } * (1f - rewardSlideProgress.value)
+    val shakeJitterX = sin(winShake.value * Math.PI * 6.0).toFloat() * 9f * winShake.value
+    val shakeJitterY = cos(winShake.value * Math.PI * 5.0).toFloat() * 6f * winShake.value
 
     val tapInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = backdropAlpha.value))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF1A0F03).copy(alpha = backdropAlpha.value),
+                        Color(0xFF0E0702).copy(alpha = (backdropAlpha.value + 0.06f).coerceIn(0f, 1f))
+                    )
+                )
+            )
             .clickable(
                 interactionSource = tapInteraction,
                 indication = null,
@@ -2197,49 +2235,131 @@ private fun VictoryResultsOverlay(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // 1. Chữ WIN ở giữa -> trượt lên trên cùng
+        // Hạt sáng vàng lấp lánh bay lên toàn màn hình
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val particleCount = 24
+            for (i in 0 until particleCount) {
+                val seed = (i * 73 + 19) % 100
+                val xRatio = seed / 100f
+                val phase = (sparkleCycle + (i * 0.137f)) % 1f
+                val px = size.width * xRatio + sin(phase * Math.PI * 2.0 + i).toFloat() * 14.dp.toPx()
+                val py = size.height * (1.05f - phase * 1.15f)
+                val alpha = (sin(phase * Math.PI).toFloat() * 0.72f).coerceIn(0f, 1f)
+                val r = (2.2f + (i % 3) * 1.2f).dp.toPx()
+                drawCircle(
+                    color = if (i % 2 == 0) Color(0xFFFFEA00).copy(alpha = alpha) else Color(0xFFFFAB40).copy(alpha = alpha),
+                    radius = r,
+                    center = Offset(px, py)
+                )
+            }
+        }
+
+        // 1. Cụm chữ WIN hoành tráng ở giữa -> trượt lên trên cùng
         Box(
             modifier = Modifier.graphicsLayer {
-                translationY = slideOffsetPx
+                translationX = shakeJitterX
+                translationY = slideOffsetPx + shakeJitterY
                 scaleX = winFinalScale
                 scaleY = winFinalScale
                 alpha = winAlpha.value
             },
             contentAlignment = Alignment.Center
         ) {
+            // Tia hào quang mặt trời xoay + 2 vòng sóng xung kích bung tỏa
             Canvas(
                 modifier = Modifier
-                    .size(210.dp)
+                    .size(280.dp)
                     .graphicsLayer {
                         scaleX = auraPulse
                         scaleY = auraPulse
-                        rotationZ = auraRotation
                     }
             ) {
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                val radius = size.minDimension * 0.5f
+                val maxR = size.minDimension * 0.5f
+
+                // Radial glow ấm rực rỡ
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xAAFFE57F),
-                            Color(0x44FFAB00),
+                            Color(0xCCFFE57F),
+                            Color(0x55FF9100),
                             Color.Transparent
                         ),
                         center = center,
-                        radius = radius
+                        radius = maxR
                     ),
-                    radius = radius,
+                    radius = maxR,
                     center = center
                 )
+
+                // 16 tia sáng mặt trời xoay
+                rotate(degrees = sunbeamRotation, pivot = center) {
+                    val rayCount = 16
+                    for (rIdx in 0 until rayCount) {
+                        val angleDeg = rIdx * (360f / rayCount)
+                        rotate(degrees = angleDeg, pivot = center) {
+                            drawLine(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0x66FFF59D),
+                                        Color.Transparent
+                                    ),
+                                    startY = center.y,
+                                    endY = center.y - maxR * 0.96f
+                                ),
+                                start = center,
+                                end = Offset(center.x, center.y - maxR * 0.96f),
+                                strokeWidth = 8.dp.toPx()
+                            )
+                        }
+                    }
+                }
+
+                // 2 vòng sóng xung kích bung ra lúc WIN đập xuống
+                val sw = shockwaveProgress.value
+                if (sw in 0.01f..0.99f) {
+                    val ringAlpha = (1f - sw).pow(1.4f) * 0.85f
+                    drawCircle(
+                        color = Color(0xFFFFEA00).copy(alpha = ringAlpha),
+                        radius = maxR * (0.28f + sw * 0.72f),
+                        center = center,
+                        style = Stroke(width = (5f * (1f - sw) + 1.5f).dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = ringAlpha * 0.75f),
+                        radius = maxR * (0.18f + sw * 0.54f),
+                        center = center,
+                        style = Stroke(width = (3f * (1f - sw) + 1f).dp.toPx())
+                    )
+                }
             }
 
-            TbcOutlinedText(
-                text = "WIN",
-                fontSize = 54.sp,
-                fillColor = Color(0xFFFFEA00),
-                outlineColor = TbcPalette.Ink,
-                strokeWidthDp = 4.6.dp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TbcOutlinedText(
+                    text = "★",
+                    fontSize = 30.sp,
+                    fillColor = Color(0xFFFFAB00),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 3.4.dp
+                )
+                TbcOutlinedText(
+                    text = "WIN",
+                    fontSize = 60.sp,
+                    fillColor = Color(0xFFFFEA00),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 5.0.dp
+                )
+                TbcOutlinedText(
+                    text = "★",
+                    fontSize = 30.sp,
+                    fillColor = Color(0xFFFFAB00),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 3.4.dp
+                )
+            }
         }
 
         // 2. Bố cục danh sách kết quả không đóng khung (RESULTS -> Đường kẻ -> Phần thưởng -> Đường kẻ -> SCORE -> XP)
@@ -2252,12 +2372,12 @@ private fun VictoryResultsOverlay(
                 },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
+            TbcOutlinedText(
                 text = "RESULTS",
-                color = Color(0xFFB0BEC5),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 2.5.sp
+                fontSize = 14.sp,
+                fillColor = Color(0xFFFFE082),
+                outlineColor = TbcPalette.Ink,
+                strokeWidthDp = 2.4.dp
             )
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -2266,12 +2386,12 @@ private fun VictoryResultsOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(1.5.dp)
+                    .height(2.dp)
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color(0xCCFFE082),
+                                TbcPalette.GoldTop,
                                 Color.Transparent
                             )
                         )
@@ -2357,12 +2477,12 @@ private fun VictoryResultsOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(1.5.dp)
+                    .height(2.dp)
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color(0xCCFFE082),
+                                TbcPalette.GoldTop,
                                 Color.Transparent
                             )
                         )
@@ -2379,14 +2499,14 @@ private fun VictoryResultsOverlay(
                 TbcOutlinedText(
                     text = "SCORE:",
                     fontSize = 16.sp,
-                    fillColor = Color(0xFFB39DDB),
+                    fillColor = Color(0xFFFFE082),
                     outlineColor = TbcPalette.Ink,
                     strokeWidthDp = 2.6.dp
                 )
                 TbcOutlinedText(
                     text = "$displayedScore",
                     fontSize = 23.sp,
-                    fillColor = Color(0xFFD1C4E9),
+                    fillColor = Color.White,
                     outlineColor = TbcPalette.Ink,
                     strokeWidthDp = 3.0.dp
                 )
@@ -2421,35 +2541,72 @@ private fun VictoryResultsOverlay(
             }
         }
 
-        // 3. Nút XÁC NHẬN đặt ở góc dưới bên phải (tương ứng vị trí nút NEXT trên ảnh tham chiếu)
-        if (xpStampedDone) {
+        // Flash ánh kim thoáng qua lúc chữ WIN đập xuống
+        if (impactFlashAlpha.value > 0.001f) {
             Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFFF8E1).copy(alpha = impactFlashAlpha.value))
+            )
+        }
+
+        // 3. Nút XÁC NHẬN tĩnh ở góc dưới bên phải — KHÔNG có animation
+        if (xpStampedDone) {
+            StaticVictoryConfirmButton(
+                label = "XÁC NHẬN",
+                onClick = onConfirm,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 22.dp, bottom = 18.dp)
-            ) {
-                TbcComicActionButton(
-                    label = "XÁC NHẬN",
-                    onClick = onConfirm,
-                    topColor = TbcPalette.GoldTop,
-                    botColor = TbcPalette.OrangeHot,
-                    textColor = Color.White,
-                    fontSize = 14.sp,
-                    cornerRadius = 10.dp,
-                    horizontalPadding = 22.dp,
-                    modifier = Modifier.height(38.dp)
-                )
-            }
+                    .height(38.dp)
+            )
         }
     }
 }
 
 /**
- * Giao diện Thất bại LOST tham khảo phong cách Blue Archive:
- * Tông xanh navy đậm + viền cyan sáng + dải cảnh báo đỏ + 2 nút RESTART & QUAY LẠI.
+ * Nút XÁC NHẬN tĩnh hoàn toàn (không scale/fade/bounce animation) theo phong cách comic của The Battle Cats.
  */
 @Composable
-private fun BlueArchiveLostOverlay(
+private fun StaticVictoryConfirmButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val staticInteraction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(TbcPalette.GoldTop, TbcPalette.OrangeHot)
+                )
+            )
+            .border(2.4.dp, TbcPalette.Ink, RoundedCornerShape(10.dp))
+            .clickable(
+                interactionSource = staticInteraction,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        TbcOutlinedText(
+            text = label,
+            fontSize = 14.sp,
+            fillColor = Color.White,
+            outlineColor = TbcPalette.Ink,
+            strokeWidthDp = 2.6.dp
+        )
+    }
+}
+
+/**
+ * Giao diện Thất bại LOST giữ nguyên bố cục khung thẻ + 2 nút bên dưới,
+ * nhưng dùng tông màu chủ đạo của The Battle Cats (Nâu gỗ đậm, Vàng hổ phách, Đỏ cam & Viền mực đen).
+ */
+@Composable
+private fun BattleCatsLostOverlay(
     reasonText: String,
     onRestart: () -> Unit,
     onBackToStageSelect: () -> Unit
@@ -2473,18 +2630,18 @@ private fun BlueArchiveLostOverlay(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xE6070D19),
-                        Color(0xF00D192E),
-                        Color(0xF5060B14)
+                        Color(0xE81A0E06),
+                        Color(0xF2261408),
+                        Color(0xF6120803)
                     )
                 )
             )
             .graphicsLayer { alpha = panelAlpha.value },
         contentAlignment = Alignment.Center
     ) {
-        // Dải họa tiết chéo mờ phong cách tactical UI của Blue Archive
+        // Dải họa tiết chéo mờ tông vàng hổ phách đặc trưng của The Battle Cats
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val stripeColor = Color(0x1438BDF8)
+            val stripeColor = Color(0x12FFB300)
             val step = 42.dp.toPx()
             var x = -size.height
             while (x < size.width + size.height) {
@@ -2515,46 +2672,50 @@ private fun BlueArchiveLostOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 18.dp, height = 4.dp)
-                        .background(Color(0xFFFF4D6D))
+                        .size(width = 18.dp, height = 5.dp)
+                        .background(Color(0xFFE53935))
+                        .border(1.dp, TbcPalette.Ink)
                 )
-                Text(
+                TbcOutlinedText(
                     text = "MISSION FAILED",
-                    color = Color(0xFF7DD3FC),
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 3.sp
+                    fillColor = TbcPalette.GoldTop,
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 2.4.dp
                 )
                 Box(
                     modifier = Modifier
-                        .size(width = 18.dp, height = 4.dp)
-                        .background(Color(0xFFFF4D6D))
+                        .size(width = 18.dp, height = 5.dp)
+                        .background(Color(0xFFE53935))
+                        .border(1.dp, TbcPalette.Ink)
                 )
             }
 
-            // Bảng tiêu đề LOST kiểu Blue Archive
+            // Bảng tiêu đề LOST giữ nguyên bố cục, tông màu comic The Battle Cats
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(
-                        Brush.horizontalGradient(
+                        Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xEE13233F),
-                                Color(0xEE1B3156),
-                                Color(0xEE13233F)
+                                Color(0xF5381D0C),
+                                Color(0xF5211005)
                             )
                         )
                     )
-                    .border(1.5.dp, Color(0xFF38BDF8), RoundedCornerShape(6.dp))
+                    .border(2.8.dp, TbcPalette.Ink, RoundedCornerShape(12.dp))
+                    .padding(2.dp)
+                    .border(1.5.dp, TbcPalette.GoldTop, RoundedCornerShape(10.dp))
             ) {
-                // Thanh nhấn đỏ bên cạnh trái
+                // Thanh nhấn đỏ viền mực bên cạnh trái
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .width(7.dp)
-                        .height(74.dp)
-                        .background(Color(0xFFFF3B5C))
+                        .width(8.dp)
+                        .height(76.dp)
+                        .background(Color(0xFFE53935))
+                        .border(1.2.dp, TbcPalette.Ink)
                 )
 
                 Column(
@@ -2564,108 +2725,74 @@ private fun BlueArchiveLostOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
+                    TbcOutlinedText(
                         text = "LOST",
-                        color = Color.White,
                         fontSize = 44.sp,
-                        fontWeight = FontWeight.Black,
-                        fontStyle = FontStyle.Italic,
-                        letterSpacing = 4.sp
+                        fillColor = Color(0xFFFF5252),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 4.2.dp
                     )
 
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.75f)
-                            .height(1.dp)
-                            .background(Color(0x6638BDF8))
+                            .fillMaxWidth(0.78f)
+                            .height(1.8.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        TbcPalette.GoldTop,
+                                        Color.Transparent
+                                    )
+                                )
+                            )
                     )
 
-                    Text(
+                    TbcOutlinedText(
                         text = reasonText,
-                        color = Color(0xFFBAE6FD),
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
+                        fillColor = Color(0xFFFFF3E0),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.2.dp
                     )
                 }
             }
 
-            // Hàng 2 nút RESTART & QUAY LẠI phong cách Blue Archive
+            // Hàng 2 nút QUAY LẠI & RESTART giữ nguyên vị trí, dùng nút comic của The Battle Cats
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BlueArchiveTacticalButton(
+                TbcComicActionButton(
                     label = "QUAY LẠI",
-                    topColor = Color(0xFF2B3A55),
-                    bottomColor = Color(0xFF1B263B),
-                    borderColor = Color(0xFF64748B),
-                    textColor = Color(0xFFE2E8F0),
                     onClick = onBackToStageSelect,
+                    topColor = TbcPalette.CreamTop,
+                    botColor = TbcPalette.CreamBot,
+                    textColor = Color.White,
+                    fontSize = 13.5.sp,
+                    cornerRadius = 10.dp,
+                    horizontalPadding = 16.dp,
                     modifier = Modifier
                         .weight(1f)
                         .height(42.dp)
                 )
 
-                BlueArchiveTacticalButton(
+                TbcComicActionButton(
                     label = "RESTART",
-                    topColor = Color(0xFF38BDF8),
-                    bottomColor = Color(0xFF0284C7),
-                    borderColor = Color(0xFFBAE6FD),
-                    textColor = Color.White,
                     onClick = onRestart,
+                    topColor = TbcPalette.GoldTop,
+                    botColor = TbcPalette.OrangeHot,
+                    textColor = Color.White,
+                    fontSize = 13.5.sp,
+                    cornerRadius = 10.dp,
+                    horizontalPadding = 16.dp,
                     modifier = Modifier
                         .weight(1f)
                         .height(42.dp)
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun BlueArchiveTacticalButton(
-    label: String,
-    topColor: Color,
-    bottomColor: Color,
-    borderColor: Color,
-    textColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
-        label = "baButtonScale"
-    )
-
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(6.dp))
-            .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
-            .border(1.5.dp, borderColor, RoundedCornerShape(6.dp))
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = textColor,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Black,
-            fontStyle = FontStyle.Italic,
-            letterSpacing = 1.5.sp
-        )
     }
 }
 
@@ -2894,7 +3021,7 @@ private fun NormalCatSummonSlot(
                             )
                         }
                         onSummon()
-                    } else {
+                    } else if (isCoolingDown) {
                         onLockedTap()
                     }
                 }
