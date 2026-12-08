@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.SoundPool
 import android.os.SystemClock
 import androidx.compose.ui.graphics.ImageBitmap
@@ -198,10 +199,210 @@ class StoryCombatSfxPlayer(context: Context) {
     }
 }
 
+/**
+ * Trình quản lý Nhạc nền trận đấu (BGM) và Âm thanh màn hình Chiến thắng (WIN).
+ */
+class StoryBattleMusicPlayer(private val context: Context) {
+
+    @Volatile
+    var isMuted: Boolean = false
+        set(value) {
+            field = value
+            applyVolumes()
+        }
+
+    private var bgmPlayer: MediaPlayer? = null
+    private var winPlayer: MediaPlayer? = null
+    private var isBgmPausedByUser: Boolean = false
+
+    private val bgmAssetPath: String? = findAssetPath(
+        directCandidates = listOf(
+            "bgm/battle_bgm.ogg",
+            "bgm/battle_bgm.mp3",
+            "bgm/battle_bgm.wav",
+            "bgm/battle_bgm.m4a",
+            "bgm/stage_bgm.ogg",
+            "bgm/stage_bgm.mp3",
+            "bgm/battle.ogg",
+            "bgm/battle.mp3",
+            "audio/battle_bgm.ogg",
+            "audio/battle_bgm.mp3",
+            "music/battle_bgm.ogg",
+            "music/battle_bgm.mp3",
+            "sfx/battle_bgm.ogg",
+            "sfx/battle_bgm.mp3",
+            "battle/bgm.ogg",
+            "battle/bgm.mp3"
+        ),
+        scanDirs = listOf("bgm", "music", "audio", "battle/bgm"),
+        includeKeywords = listOf("battle", "stage", "bgm", "theme"),
+        excludeKeywords = listOf("win", "victory", "hit_", "tap", "summon", "defeat", "lose")
+    )
+
+    private val winAssetPath: String? = findAssetPath(
+        directCandidates = listOf(
+            "sfx/stage_win.ogg",
+            "sfx/stage_win.mp3",
+            "sfx/stage_win.wav",
+            "sfx/stage_win.m4a",
+            "bgm/stage_win.ogg",
+            "bgm/stage_win.mp3",
+            "bgm/stage_win.wav",
+            "audio/stage_win.ogg",
+            "audio/stage_win.mp3",
+            "sfx/victory.ogg",
+            "sfx/victory.mp3",
+            "sfx/win.ogg",
+            "sfx/win.mp3",
+            "bgm/victory.ogg",
+            "bgm/victory.mp3",
+            "bgm/win.ogg",
+            "bgm/win.mp3"
+        ),
+        scanDirs = listOf("sfx", "bgm", "audio", "music", "battle/sfx"),
+        includeKeywords = listOf("stage_win", "victory", "win"),
+        excludeKeywords = listOf("hit_", "tap", "summon")
+    )
+
+    fun startBattleBgm() {
+        stopWinMusic()
+        isBgmPausedByUser = false
+        val path = bgmAssetPath ?: return
+
+        runCatching {
+            bgmPlayer?.release()
+            val mp = MediaPlayer()
+            context.assets.openFd(path).use { afd ->
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            }
+            mp.isLooping = true
+            val vol = if (isMuted) 0f else 0.58f
+            mp.setVolume(vol, vol)
+            mp.prepare()
+            mp.start()
+            bgmPlayer = mp
+        }
+    }
+
+    fun setBattleBgmPaused(paused: Boolean) {
+        isBgmPausedByUser = paused
+        val mp = bgmPlayer ?: return
+        runCatching {
+            if (paused) {
+                if (mp.isPlaying) mp.pause()
+            } else {
+                if (!mp.isPlaying) mp.start()
+            }
+        }
+    }
+
+    fun stopBattleBgm() {
+        runCatching {
+            bgmPlayer?.stop()
+            bgmPlayer?.release()
+        }
+        bgmPlayer = null
+    }
+
+    fun playWinMusic() {
+        stopBattleBgm()
+        val path = winAssetPath ?: return
+
+        runCatching {
+            winPlayer?.release()
+            val mp = MediaPlayer()
+            context.assets.openFd(path).use { afd ->
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            }
+            mp.isLooping = false
+            val vol = if (isMuted) 0f else 0.95f
+            mp.setVolume(vol, vol)
+            mp.prepare()
+            mp.start()
+            winPlayer = mp
+        }
+    }
+
+    fun stopWinMusic() {
+        runCatching {
+            winPlayer?.stop()
+            winPlayer?.release()
+        }
+        winPlayer = null
+    }
+
+    private fun applyVolumes() {
+        val bgmVol = if (isMuted) 0f else 0.58f
+        val winVol = if (isMuted) 0f else 0.95f
+        runCatching { bgmPlayer?.setVolume(bgmVol, bgmVol) }
+        runCatching { winPlayer?.setVolume(winVol, winVol) }
+    }
+
+    fun release() {
+        stopBattleBgm()
+        stopWinMusic()
+    }
+
+    private fun findAssetPath(
+        directCandidates: List<String>,
+        scanDirs: List<String>,
+        includeKeywords: List<String>,
+        excludeKeywords: List<String>
+    ): String? {
+        val audioExts = setOf("ogg", "mp3", "wav", "m4a", "aac")
+        for (path in directCandidates) {
+            val exists = runCatching {
+                context.assets.openFd(path).close()
+                true
+            }.getOrDefault(false)
+            if (exists) return path
+        }
+
+        for (dir in scanDirs) {
+            val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
+            val matched = files
+                .filter { fn ->
+                    val ext = fn.substringAfterLast('.', "").lowercase(Locale.US)
+                    val lower = fn.lowercase(Locale.US)
+                    ext in audioExts &&
+                        includeKeywords.any { lower.contains(it) } &&
+                        excludeKeywords.none { lower.contains(it) }
+                }
+                .sorted()
+                .firstOrNull()
+
+            if (matched != null) {
+                return if (dir.isEmpty()) matched else "$dir/$matched"
+            }
+        }
+
+        // Fallback cho BGM: lấy bất kỳ file nhạc nào trong thư mục bgm/ hoặc music/
+        if (excludeKeywords.contains("win")) {
+            for (dir in listOf("bgm", "music")) {
+                val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
+                val anyTrack = files
+                    .filter { fn ->
+                        val ext = fn.substringAfterLast('.', "").lowercase(Locale.US)
+                        val lower = fn.lowercase(Locale.US)
+                        ext in audioExts && excludeKeywords.none { lower.contains(it) }
+                    }
+                    .sorted()
+                    .firstOrNull()
+                if (anyTrack != null) return "$dir/$anyTrack"
+            }
+        }
+
+        return null
+    }
+}
+
 object StoryUnitStatsResolver {
 
     const val BAHAMUT_CAT_ID = 25
     const val BAHAMUT_FORM_2_INDEX = 1
+
+    const val EVA_02_CAT_ID = 414
+    const val EVA_02_FORM_1_INDEX = 0
 
     private val COOLDOWN_BY_CAT_ID: Map<Int, Float> = mapOf(
         0 to 5f,   // Cat: 5s
@@ -235,6 +436,22 @@ object StoryUnitStatsResolver {
             attackTypeMask = 2,
             cooldownSeconds = 0f,
             summonCost = 0
+        ),
+        // EVA 02 (Form 1 - Unit #414)
+        (414 to 0) to StoryUnitStats(
+            unitId = 414,
+            formIndex = 0,
+            isEnemy = false,
+            displayName = "EVA 02",
+            maxHp = 2400,
+            moveSpeed = 12,
+            hits = listOf(AttackHit(baseDamage = 1800, hitFrame = 20)),
+            attackRange = 400,
+            knockbacks = 4,
+            tbaFrames = 90,
+            attackTypeMask = 2,
+            cooldownSeconds = 60f,
+            summonCost = 3000
         ),
         // 5 Normal Cat đầu tiên (Form 1 - Level 1 base)
         (0 to 0) to StoryUnitStats(
@@ -500,6 +717,14 @@ object StoryUnitStatsResolver {
             catGroups = catGroups,
             catId = bahamutId,
             formIndex = BAHAMUT_FORM_2_INDEX
+        )
+    }
+
+    fun resolveEva02Form1Stats(catGroups: List<CatGroup>): StoryUnitStats {
+        return resolveCatLevel1Stats(
+            catGroups = catGroups,
+            catId = EVA_02_CAT_ID,
+            formIndex = EVA_02_FORM_1_INDEX
         )
     }
 
