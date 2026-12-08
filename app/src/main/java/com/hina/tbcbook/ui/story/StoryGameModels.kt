@@ -21,7 +21,12 @@ import com.hina.tbcbook.core.stats.EnemyUnit
 import java.io.File
 import java.util.Locale
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.random.Random
+
+const val SKILL_SELECT_WINDOW_SEC = 10.0f
+const val SKILL_ACTIVE_DURATION_SEC = 30.0f
+const val SKILL_COOLDOWN_DURATION_SEC = 166.0f
 
 data class StoryBattleSession(
     val chapterCode: String,
@@ -115,6 +120,47 @@ data class FloatingCombatText(
 )
 
 /**
+ * Trạng thái runtime của kỹ năng Sách (Skill Book):
+ * - balance in [-1f, +1f]:
+ *   + balance > 0: Buff Damage tối đa +130% (2.30x), trừ dần HP hiện tại xuống 50%.
+ *   + balance < 0: Buff HP tối đa 200% (2.00x), giảm thẳng Damage tối đa -60% (0.40x).
+ */
+data class StorySkillRuntimeState(
+    val isOverlayOpen: Boolean = false,
+    val overlayRemainingSec: Float = 0f,
+    val draftBalance: Float = 0f,
+    val activeBalance: Float = 0f,
+    val activeRemainingSec: Float = 0f,
+    val cooldownRemainingSec: Float = 0f,
+    val hpDrainPerSec: Float = 0f,
+    val hpDrainCarry: Float = 0f,
+    val activeHpMultiplier: Float = 1f
+) {
+    val isBuffActive: Boolean
+        get() = activeRemainingSec > 0f && activeBalance != 0f
+
+    val isCoolingDown: Boolean
+        get() = cooldownRemainingSec > 0f
+
+    val damageMultiplier: Float
+        get() = when {
+            !isBuffActive -> 1f
+            activeBalance > 0f -> 1f + 1.30f * activeBalance
+            else -> (1f - 0.60f * (-activeBalance)).coerceAtLeast(0.1f)
+        }
+
+    companion object {
+        fun computeDamagePercent(balance: Float): Int =
+            if (balance >= 0f) (balance * 130f).roundToInt()
+            else -( (-balance) * 60f ).roundToInt()
+
+        fun computeHpPercentDisplay(balance: Float): Int =
+            if (balance >= 0f) -(balance * 50f).roundToInt()
+            else 100 + ((-balance) * 100f).roundToInt()
+    }
+}
+
+/**
  * Quản lý hiệu ứng âm thanh ngắn (SFX) trong trận đấu và màn hình kết quả.
  * Tách riêng trong thư mục assets/battle/sfx/ để không xung đột với âm thanh nút bấm ngoài sảnh (assets/sfx/).
  */
@@ -132,6 +178,8 @@ class StoryCombatSfxPlayer(private val context: Context) {
     private var scoreWhooshSoundId: Int = 0
     private var xpStampSoundId: Int = 0
     private var playerKoSoundId: Int = 0
+    private var skillOpenSoundId: Int = 0
+    private var skillApplySoundId: Int = 0
 
     private var lastHitPlayMs: Long = 0L
     private var lastLockedPlayMs: Long = 0L
@@ -148,13 +196,11 @@ class StoryCombatSfxPlayer(private val context: Context) {
             .setAudioAttributes(attrs)
             .build()
 
-        // 1. Âm thanh va chạm đòn đánh (hit_01, hit_02)
         for (base in listOf("hit_01", "hit_02")) {
             val id = loadFirstMatchingSfx(listOf(base))
             if (id > 0) hitSoundIds.add(id)
         }
 
-        // 2. Các SFX sự kiện trong trận & màn hình WIN / LOST (ưu tiên assets/battle/sfx/)
         enemyDieSoundId = loadFirstMatchingSfx(listOf("enemy_die", "mob_die", "enemy_death"))
         cdReadySoundId = loadFirstMatchingSfx(listOf("cd_ready", "cooldown_ready", "unit_ready"))
         cdLockedSoundId = loadFirstMatchingSfx(listOf("cd_locked", "cooldown_locked", "unit_locked"))
@@ -162,10 +208,11 @@ class StoryCombatSfxPlayer(private val context: Context) {
         scoreWhooshSoundId = loadFirstMatchingSfx(listOf("score_whoosh", "whoosh", "slide_whoosh"))
         xpStampSoundId = loadFirstMatchingSfx(listOf("xp_stamp", "reward_stamp", "reward_get"))
         playerKoSoundId = loadFirstMatchingSfx(listOf("player_ko", "hero_die", "player_die", "ko_impact"))
+        skillOpenSoundId = loadFirstMatchingSfx(listOf("skill_open", "book_open", "skill_select"))
+        skillApplySoundId = loadFirstMatchingSfx(listOf("skill_apply", "skill_confirm", "buff_activate"))
     }
 
     private fun loadFirstMatchingSfx(baseNames: List<String>): Int {
-        // Ưu tiên battle/sfx trước để không đụng thư mục sfx của sảnh chính
         val dirs = listOf("battle/sfx", "sfx")
         val exts = listOf("ogg", "mp3", "wav", "m4a")
         for (dir in dirs) {
@@ -239,6 +286,24 @@ class StoryCombatSfxPlayer(private val context: Context) {
     fun playPlayerKoSfx() {
         if (isMuted || playerKoSoundId <= 0) return
         soundPool.play(playerKoSoundId, 1.0f, 1.0f, 4, 0, 1.0f)
+    }
+
+    fun playSkillOpenSfx(fallbackTap: () -> Unit) {
+        if (isMuted) return
+        if (skillOpenSoundId > 0) {
+            soundPool.play(skillOpenSoundId, 0.95f, 0.95f, 3, 0, 1.0f)
+        } else {
+            fallbackTap()
+        }
+    }
+
+    fun playSkillApplySfx(fallbackTap: () -> Unit) {
+        if (isMuted) return
+        if (skillApplySoundId > 0) {
+            soundPool.play(skillApplySoundId, 1.0f, 1.0f, 4, 0, 1.0f)
+        } else {
+            fallbackTap()
+        }
     }
 
     fun release() {
