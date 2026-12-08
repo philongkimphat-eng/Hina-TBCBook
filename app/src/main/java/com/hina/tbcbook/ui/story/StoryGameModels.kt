@@ -115,15 +115,7 @@ data class FloatingCombatText(
 )
 
 /**
- * Quản lý toàn bộ hiệu ứng âm thanh ngắn (SFX) trong trận đấu & màn hình kết quả:
- * - Va chạm đòn đánh: sfx/hit_01.*, sfx/hit_02.*
- * - Quái chết: sfx/enemy_death.*
- * - Nhân vật chính chết bay về cuối map: sfx/player_death_hit.*
- * - Unit hồi xong cooldown: sfx/unit_ready.*
- * - Nhấn slot khi đang cooldown / thiếu tiền: sfx/slot_locked.*
- * - Nhấn mua / triệu hồi mèo: sfx/unit_buy.*
- * - Tiếng vụt trượt danh sách & chạy điểm SCORE: sfx/whoosh.*
- * - Tiếng đóng dấu XP / nhận phần thưởng: sfx/reward_stamp.*
+ * Quản lý toàn bộ hiệu ứng âm thanh ngắn (SFX) trong trận đấu và màn hình kết quả.
  */
 class StoryCombatSfxPlayer(private val context: Context) {
 
@@ -132,17 +124,17 @@ class StoryCombatSfxPlayer(private val context: Context) {
 
     private val soundPool: SoundPool
     private val hitSoundIds = mutableListOf<Int>()
-    private var enemyDeathSoundId: Int = 0
-    private var playerDeathHitSoundId: Int = 0
-    private var unitReadySoundId: Int = 0
-    private var slotLockedSoundId: Int = 0
+    private var enemyDieSoundId: Int = 0
+    private var cdReadySoundId: Int = 0
+    private var cdLockedSoundId: Int = 0
     private var unitBuySoundId: Int = 0
-    private var whooshSoundId: Int = 0
-    private var rewardStampSoundId: Int = 0
+    private var scoreWhooshSoundId: Int = 0
+    private var xpStampSoundId: Int = 0
+    private var playerKoSoundId: Int = 0
 
-    private var lastHitPlayUptimeMs: Long = 0L
-    private var lastWhooshPlayUptimeMs: Long = 0L
-    private var lastLockedPlayUptimeMs: Long = 0L
+    private var lastHitPlayMs: Long = 0L
+    private var lastLockedPlayMs: Long = 0L
+    private var lastWhooshPlayMs: Long = 0L
 
     init {
         val attrs = AudioAttributes.Builder()
@@ -155,51 +147,37 @@ class StoryCombatSfxPlayer(private val context: Context) {
             .setAudioAttributes(attrs)
             .build()
 
-        val hitCandidates = listOf(
-            "sfx/hit_01.ogg", "sfx/hit_01.mp3", "sfx/hit_01.wav",
-            "battle/sfx/hit_01.ogg", "battle/sfx/hit_01.mp3", "battle/sfx/hit_01.wav",
-            "sfx/hit_02.ogg", "sfx/hit_02.mp3", "sfx/hit_02.wav",
-            "battle/sfx/hit_02.ogg", "battle/sfx/hit_02.mp3", "battle/sfx/hit_02.wav"
-        )
-        val loadedPaths = HashSet<String>()
-        for (path in hitCandidates) {
-            if (loadedPaths.contains(path)) continue
-            val id = loadSingleSfx(listOf(path))
-            if (id > 0) {
-                hitSoundIds.add(id)
-                loadedPaths.add(path)
-            }
+        // 1. Âm thanh va chạm đòn đánh (hit_01, hit_02)
+        for (base in listOf("hit_01", "hit_02")) {
+            val id = loadFirstMatchingSfx(listOf(base))
+            if (id > 0) hitSoundIds.add(id)
         }
 
-        enemyDeathSoundId = loadSingleSfx(
-            listOf("sfx/enemy_death.ogg", "sfx/enemy_death.mp3", "sfx/enemy_death.wav", "battle/sfx/enemy_death.ogg", "battle/sfx/enemy_death.mp3")
-        )
-        playerDeathHitSoundId = loadSingleSfx(
-            listOf("sfx/player_death_hit.ogg", "sfx/player_death_hit.mp3", "sfx/player_death_hit.wav", "battle/sfx/player_death_hit.ogg", "battle/sfx/player_death_hit.mp3")
-        )
-        unitReadySoundId = loadSingleSfx(
-            listOf("sfx/unit_ready.ogg", "sfx/unit_ready.mp3", "sfx/unit_ready.wav", "battle/sfx/unit_ready.ogg", "battle/sfx/unit_ready.mp3")
-        )
-        slotLockedSoundId = loadSingleSfx(
-            listOf("sfx/slot_locked.ogg", "sfx/slot_locked.mp3", "sfx/slot_locked.wav", "battle/sfx/slot_locked.ogg", "battle/sfx/slot_locked.mp3")
-        )
-        unitBuySoundId = loadSingleSfx(
-            listOf("sfx/unit_buy.ogg", "sfx/unit_buy.mp3", "sfx/unit_buy.wav", "battle/sfx/unit_buy.ogg", "battle/sfx/unit_buy.mp3")
-        )
-        whooshSoundId = loadSingleSfx(
-            listOf("sfx/whoosh.ogg", "sfx/whoosh.mp3", "sfx/whoosh.wav", "battle/sfx/whoosh.ogg", "battle/sfx/whoosh.mp3")
-        )
-        rewardStampSoundId = loadSingleSfx(
-            listOf("sfx/reward_stamp.ogg", "sfx/reward_stamp.mp3", "sfx/reward_stamp.wav", "battle/sfx/reward_stamp.ogg", "battle/sfx/reward_stamp.mp3")
-        )
+        // 2. Các SFX sự kiện trong trận & màn hình WIN / LOST
+        enemyDieSoundId = loadFirstMatchingSfx(listOf("enemy_die", "mob_die", "enemy_death"))
+        cdReadySoundId = loadFirstMatchingSfx(listOf("cd_ready", "cooldown_ready", "unit_ready"))
+        cdLockedSoundId = loadFirstMatchingSfx(listOf("cd_locked", "cooldown_locked", "unit_locked", "error_tap"))
+        unitBuySoundId = loadFirstMatchingSfx(listOf("unit_buy", "buy_unit", "summon_unit"))
+        scoreWhooshSoundId = loadFirstMatchingSfx(listOf("score_whoosh", "whoosh", "slide_whoosh"))
+        xpStampSoundId = loadFirstMatchingSfx(listOf("xp_stamp", "reward_stamp", "reward_get"))
+        playerKoSoundId = loadFirstMatchingSfx(listOf("player_ko", "hero_die", "player_die", "ko_impact"))
     }
 
-    private fun loadSingleSfx(candidates: List<String>): Int {
-        for (path in candidates) {
-            val id = runCatching {
-                context.assets.openFd(path).use { afd -> soundPool.load(afd, 1) }
-            }.getOrDefault(0)
-            if (id > 0) return id
+    private fun loadFirstMatchingSfx(baseNames: List<String>): Int {
+        val dirs = listOf("sfx", "battle/sfx", "audio", "")
+        val exts = listOf("ogg", "mp3", "wav", "m4a")
+        for (base in baseNames) {
+            for (dir in dirs) {
+                for (ext in exts) {
+                    val path = if (dir.isEmpty()) "$base.$ext" else "$dir/$base.$ext"
+                    val loaded = runCatching {
+                        context.assets.openFd(path).use { afd ->
+                            soundPool.load(afd, 1)
+                        }
+                    }.getOrDefault(0)
+                    if (loaded > 0) return loaded
+                }
+            }
         }
         return 0
     }
@@ -207,54 +185,58 @@ class StoryCombatSfxPlayer(private val context: Context) {
     fun playRandomHitSfx() {
         if (isMuted || hitSoundIds.isEmpty()) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastHitPlayUptimeMs < 45L) return
-        lastHitPlayUptimeMs = now
+        if (now - lastHitPlayMs < 45L) return
+        lastHitPlayMs = now
 
         val chosenId = hitSoundIds[Random.nextInt(hitSoundIds.size)]
         val pitch = 0.95f + Random.nextFloat() * 0.10f
         soundPool.play(chosenId, 0.90f, 0.90f, 1, 0, pitch)
     }
 
-    fun playEnemyDeathSfx() {
-        if (isMuted || enemyDeathSoundId <= 0) return
-        soundPool.play(enemyDeathSoundId, 0.95f, 0.95f, 2, 0, 1.0f)
-    }
-
-    fun playPlayerDeathHitSfx() {
-        if (isMuted || playerDeathHitSoundId <= 0) return
-        soundPool.play(playerDeathHitSoundId, 1.0f, 1.0f, 3, 0, 1.0f)
-    }
-
-    fun playUnitReadySfx() {
-        if (isMuted || unitReadySoundId <= 0) return
-        soundPool.play(unitReadySoundId, 0.85f, 0.85f, 1, 0, 1.0f)
-    }
-
-    fun playSlotLockedSfx() {
-        if (isMuted || slotLockedSoundId <= 0) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastLockedPlayUptimeMs < 110L) return
-        lastLockedPlayUptimeMs = now
-        soundPool.play(slotLockedSoundId, 0.85f, 0.85f, 1, 0, 1.0f)
-    }
-
-    fun playUnitBuySfx() {
-        if (isMuted || unitBuySoundId <= 0) return
-        soundPool.play(unitBuySoundId, 0.95f, 0.95f, 2, 0, 1.0f)
-    }
-
-    fun playWhooshSfx() {
-        if (isMuted || whooshSoundId <= 0) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastWhooshPlayUptimeMs < 95L) return
-        lastWhooshPlayUptimeMs = now
+    fun playEnemyDieSfx() {
+        if (isMuted || enemyDieSoundId <= 0) return
         val pitch = 0.96f + Random.nextFloat() * 0.08f
-        soundPool.play(whooshSoundId, 0.92f, 0.92f, 2, 0, pitch)
+        soundPool.play(enemyDieSoundId, 0.92f, 0.92f, 2, 0, pitch)
     }
 
-    fun playRewardStampSfx() {
-        if (isMuted || rewardStampSoundId <= 0) return
-        soundPool.play(rewardStampSoundId, 1.0f, 1.0f, 3, 0, 1.0f)
+    fun playCooldownReadySfx() {
+        if (isMuted || cdReadySoundId <= 0) return
+        soundPool.play(cdReadySoundId, 0.85f, 0.85f, 2, 0, 1.0f)
+    }
+
+    fun playCooldownLockedSfx() {
+        if (isMuted || cdLockedSoundId <= 0) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastLockedPlayMs < 110L) return
+        lastLockedPlayMs = now
+        soundPool.play(cdLockedSoundId, 0.88f, 0.88f, 2, 0, 1.0f)
+    }
+
+    fun playUnitBuySfx(fallbackSummonSfx: () -> Unit) {
+        if (isMuted) return
+        if (unitBuySoundId > 0) {
+            soundPool.play(unitBuySoundId, 0.95f, 0.95f, 3, 0, 1.0f)
+        } else {
+            fallbackSummonSfx()
+        }
+    }
+
+    fun playScoreWhooshSfx() {
+        if (isMuted || scoreWhooshSoundId <= 0) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastWhooshPlayMs < 160L) return
+        lastWhooshPlayMs = now
+        soundPool.play(scoreWhooshSoundId, 0.92f, 0.92f, 3, 0, 1.0f)
+    }
+
+    fun playXpStampSfx() {
+        if (isMuted || xpStampSoundId <= 0) return
+        soundPool.play(xpStampSoundId, 1.0f, 1.0f, 4, 0, 1.0f)
+    }
+
+    fun playPlayerKoSfx() {
+        if (isMuted || playerKoSoundId <= 0) return
+        soundPool.play(playerKoSoundId, 1.0f, 1.0f, 4, 0, 1.0f)
     }
 
     fun release() {
@@ -264,7 +246,7 @@ class StoryCombatSfxPlayer(private val context: Context) {
 }
 
 /**
- * Trình quản lý Nhạc nền trận đấu (BGM), Âm thanh Chiến thắng (WIN) và Âm thanh Thua (LOST).
+ * Trình quản lý Nhạc nền trận đấu (BGM) và Nhạc Chiến thắng (WIN) / Thất bại (LOST).
  */
 class StoryBattleMusicPlayer(private val context: Context) {
 
@@ -280,38 +262,66 @@ class StoryBattleMusicPlayer(private val context: Context) {
 
     private val bgmAssetPath: String? = findAssetPath(
         directCandidates = listOf(
-            "bgm/battle_bgm.ogg", "bgm/battle_bgm.mp3", "bgm/battle_bgm.wav",
-            "bgm/stage_bgm.ogg", "bgm/stage_bgm.mp3",
-            "audio/battle_bgm.ogg", "audio/battle_bgm.mp3",
-            "music/battle_bgm.ogg", "music/battle_bgm.mp3"
+            "bgm/battle_bgm.ogg",
+            "bgm/battle_bgm.mp3",
+            "bgm/battle_bgm.wav",
+            "bgm/battle_bgm.m4a",
+            "bgm/stage_bgm.ogg",
+            "bgm/stage_bgm.mp3",
+            "bgm/battle.ogg",
+            "bgm/battle.mp3",
+            "audio/battle_bgm.ogg",
+            "audio/battle_bgm.mp3",
+            "music/battle_bgm.ogg",
+            "music/battle_bgm.mp3",
+            "sfx/battle_bgm.ogg",
+            "sfx/battle_bgm.mp3"
         ),
         scanDirs = listOf("bgm", "music", "audio", "battle/bgm"),
         includeKeywords = listOf("battle", "stage", "bgm", "theme"),
-        excludeKeywords = listOf("win", "victory", "lost", "defeat", "lose", "hit_", "whoosh", "stamp")
+        excludeKeywords = listOf("win", "victory", "lose", "defeat", "lost", "hit_", "tap", "summon")
     )
 
     private val winAssetPath: String? = findAssetPath(
         directCandidates = listOf(
-            "sfx/stage_win.ogg", "sfx/stage_win.mp3", "sfx/stage_win.wav",
-            "bgm/stage_win.ogg", "bgm/stage_win.mp3",
-            "sfx/victory.ogg", "sfx/victory.mp3",
-            "sfx/win.ogg", "sfx/win.mp3"
+            "sfx/stage_win.ogg",
+            "sfx/stage_win.mp3",
+            "sfx/stage_win.wav",
+            "sfx/stage_win.m4a",
+            "bgm/stage_win.ogg",
+            "bgm/stage_win.mp3",
+            "sfx/victory.ogg",
+            "sfx/victory.mp3",
+            "sfx/win.ogg",
+            "sfx/win.mp3",
+            "bgm/victory.ogg",
+            "bgm/win.ogg"
         ),
         scanDirs = listOf("sfx", "bgm", "audio", "music", "battle/sfx"),
         includeKeywords = listOf("stage_win", "victory", "win"),
-        excludeKeywords = listOf("hit_", "whoosh", "stamp")
+        excludeKeywords = listOf("hit_", "tap", "summon")
     )
 
-    private val lostAssetPath: String? = findAssetPath(
+    private val loseAssetPath: String? = findAssetPath(
         directCandidates = listOf(
-            "sfx/stage_lost.ogg", "sfx/stage_lost.mp3", "sfx/stage_lost.wav",
-            "bgm/stage_lost.ogg", "bgm/stage_lost.mp3",
-            "sfx/lost.ogg", "sfx/lost.mp3",
-            "sfx/defeat.ogg", "sfx/defeat.mp3"
+            "sfx/stage_lose.ogg",
+            "sfx/stage_lose.mp3",
+            "sfx/stage_lose.wav",
+            "sfx/stage_lose.m4a",
+            "bgm/stage_lose.ogg",
+            "bgm/stage_lose.mp3",
+            "sfx/defeat.ogg",
+            "sfx/defeat.mp3",
+            "sfx/lost.ogg",
+            "sfx/lost.mp3",
+            "sfx/lose.ogg",
+            "sfx/lose.mp3",
+            "bgm/defeat.ogg",
+            "bgm/lost.ogg"
         ),
         scanDirs = listOf("sfx", "bgm", "audio", "music", "battle/sfx"),
-        includeKeywords = listOf("stage_lost", "lost", "defeat", "lose"),
-        excludeKeywords = listOf("hit_", "player_death_hit", "whoosh", "stamp")
+        includeKeywords = listOf("stage_lose", "defeat", "lost", "lose"),
+        excludeKeywords = listOf("hit_", "tap", "summon")
     )
 
     fun startBattleBgm() {
@@ -353,18 +363,18 @@ class StoryBattleMusicPlayer(private val context: Context) {
     }
 
     fun playWinMusic() {
-        stopBattleBgm()
         playOutcomeTrack(winAssetPath)
     }
 
-    fun playLostMusic() {
-        stopBattleBgm()
-        playOutcomeTrack(lostAssetPath)
+    fun playLoseMusic() {
+        playOutcomeTrack(loseAssetPath)
     }
 
     private fun playOutcomeTrack(path: String?) {
+        stopBattleBgm()
         stopOutcomeMusic()
         if (path == null) return
+
         runCatching {
             val mp = MediaPlayer()
             context.assets.openFd(path).use { afd ->
@@ -431,6 +441,22 @@ class StoryBattleMusicPlayer(private val context: Context) {
                 return if (dir.isEmpty()) matched else "$dir/$matched"
             }
         }
+
+        if (excludeKeywords.contains("win")) {
+            for (dir in listOf("bgm", "music")) {
+                val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
+                val anyTrack = files
+                    .filter { fn ->
+                        val ext = fn.substringAfterLast('.', "").lowercase(Locale.US)
+                        val lower = fn.lowercase(Locale.US)
+                        ext in audioExts && excludeKeywords.none { lower.contains(it) }
+                    }
+                    .sorted()
+                    .firstOrNull()
+                if (anyTrack != null) return "$dir/$anyTrack"
+            }
+        }
+
         return null
     }
 }
@@ -460,6 +486,7 @@ object StoryUnitStatsResolver {
     )
 
     private val FALLBACK_CAT_STATS: Map<Pair<Int, Int>, StoryUnitStats> = mapOf(
+        // Bahamut Form 2 (Crazed Bahamut Cat - Level 1 base)
         (25 to 1) to StoryUnitStats(
             unitId = 25,
             formIndex = 1,
@@ -475,6 +502,7 @@ object StoryUnitStatsResolver {
             cooldownSeconds = 0f,
             summonCost = 0
         ),
+        // EVA 02 (Form 1 - Unit #414)
         (414 to 0) to StoryUnitStats(
             unitId = 414,
             formIndex = 0,
@@ -490,6 +518,7 @@ object StoryUnitStatsResolver {
             cooldownSeconds = 60f,
             summonCost = 3000
         ),
+        // 5 Normal Cat đầu tiên (Form 1 - Level 1 base)
         (0 to 0) to StoryUnitStats(
             unitId = 0,
             formIndex = 0,
@@ -679,14 +708,28 @@ object StoryUnitStatsResolver {
         if (trimmedExplicit.isNotEmpty()) return trimmedExplicit
 
         val targetKeys = listOf(
-            "username", "user_name", "userName", "player_name", "playerName",
-            "nickname", "nick_name", "profile_name", "profileName",
-            "display_name", "displayName", "tbc_username"
+            "username",
+            "user_name",
+            "userName",
+            "player_name",
+            "playerName",
+            "nickname",
+            "nick_name",
+            "profile_name",
+            "profileName",
+            "display_name",
+            "displayName",
+            "tbc_username"
         )
 
         val prefNames = mutableSetOf(
-            "tbc_prefs", "story_prefs", "user_prefs", "app_prefs",
-            "profile_prefs", "settings", "${context.packageName}_preferences"
+            "tbc_prefs",
+            "story_prefs",
+            "user_prefs",
+            "app_prefs",
+            "profile_prefs",
+            "settings",
+            "${context.packageName}_preferences"
         )
 
         runCatching {
