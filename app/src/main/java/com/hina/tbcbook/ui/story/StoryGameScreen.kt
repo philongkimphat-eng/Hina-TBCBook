@@ -194,7 +194,7 @@ fun StoryGameScreen(
     var tutorialCameraFocusX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
     var tutorialTypewriterCarry by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
     var tutorialEndCueStarted by remember(battleAttemptSeed) { mutableStateOf(false) }
-    val tutorialStationaryEnemyIds = remember(battleAttemptSeed) { mutableStateSetOf<Long>() }
+    val tutorialStationaryEnemyIds = remember(battleAttemptSeed) { mutableSetOf<Long>() }
 
     LaunchedEffect(battleAttemptSeed, isTutorialMode) {
         battleMusic.startBattleBgm()
