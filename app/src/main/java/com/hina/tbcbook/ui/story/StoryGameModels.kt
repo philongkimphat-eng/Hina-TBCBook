@@ -18,6 +18,7 @@ import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.stats.AttackHit
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.EnemyUnit
+import com.hina.tbcbook.core.stats.StatCalculator
 import java.io.File
 import java.util.Locale
 import kotlin.math.min
@@ -27,6 +28,28 @@ import kotlin.random.Random
 const val SKILL_SELECT_WINDOW_SEC = 10.0f
 const val SKILL_ACTIVE_DURATION_SEC = 30.0f
 const val SKILL_COOLDOWN_DURATION_SEC = 166.0f
+
+const val RED_BOOK_COOLDOWN_SEC = 15.0f
+const val MAX_IN_MATCH_CAT_LEVEL = 30
+
+const val NP_DROP_INTERVAL_SEC = 5.0f
+const val NP_LIFETIME_SEC = 40.0f
+const val NP_BLINK_START_SEC = 30.0f
+
+val DEFAULT_CAT_GROWTH_CURVE: List<Int> = List(20) { 20 }
+
+enum class UpgradeShortcutStep(val label: String, val stepAmount: Int) {
+    PLUS_1("+1", 1),
+    PLUS_5("+5", 5),
+    PLUS_10("+10", 10),
+    ALL("ALL", MAX_IN_MATCH_CAT_LEVEL)
+}
+
+data class NpMapDrop(
+    val id: Long,
+    val worldX: Float,
+    val ageSec: Float = 0f
+)
 
 data class StoryBattleSession(
     val chapterCode: String,
@@ -57,7 +80,11 @@ data class StoryUnitStats(
     val tbaFrames: Int,
     val attackTypeMask: Int = 1,
     val cooldownSeconds: Float = 5f,
-    val summonCost: Int = 100
+    val summonCost: Int = 100,
+    val level: Int = 1,
+    val baseLv1Hp: Int = maxHp,
+    val baseLv1Hits: List<AttackHit> = hits,
+    val growthCurve: List<Int> = DEFAULT_CAT_GROWTH_CURVE
 ) {
     val primaryDamage: Int
         get() = hits.sumOf { it.baseDamage }.coerceAtLeast(1)
@@ -70,6 +97,32 @@ data class StoryUnitStats(
 
     val isOmniStrike: Boolean
         get() = (attackTypeMask and 8) != 0
+
+    fun withMatchLevel(targetLevel: Int): StoryUnitStats {
+        val clampedLv = targetLevel.coerceIn(1, MAX_IN_MATCH_CAT_LEVEL)
+        if (clampedLv == 1) {
+            return copy(
+                level = 1,
+                maxHp = baseLv1Hp,
+                hits = baseLv1Hits
+            )
+        }
+        val scaledHp = StatCalculator.scaleStat(baseLv1Hp, clampedLv, growthCurve)
+            .toInt()
+            .coerceAtLeast(1)
+        val scaledHits = baseLv1Hits.map { h ->
+            h.copy(
+                baseDamage = StatCalculator.scaleStat(h.baseDamage, clampedLv, growthCurve)
+                    .toInt()
+                    .coerceAtLeast(1)
+            )
+        }
+        return copy(
+            level = clampedLv,
+            maxHp = scaledHp,
+            hits = scaledHits
+        )
+    }
 }
 
 data class SummonedStoryUnit(
@@ -120,9 +173,9 @@ data class FloatingCombatText(
 )
 
 /**
- * Trạng thái runtime của kỹ năng Sách (Skill Book):
+ * Trạng thái runtime của kỹ năng Sách Xanh Lam (Blue Skill Book):
  * - balance in [-1f, +1f]:
- *   + balance > 0: Buff Damage tối đa +130% (2.30x), trừ dần HP hiện tại xuống 50%.
+ *   + balance > 0: Buff Damage đạt tối đa 150% (1.50x), trừ dần HP hiện tại xuống 50%.
  *   + balance < 0: Buff HP tối đa 200% (2.00x), giảm thẳng Damage tối đa -60% (0.40x).
  */
 data class StorySkillRuntimeState(
@@ -145,14 +198,14 @@ data class StorySkillRuntimeState(
     val damageMultiplier: Float
         get() = when {
             !isBuffActive -> 1f
-            activeBalance > 0f -> 1f + 1.30f * activeBalance
+            activeBalance > 0f -> 1f + 0.50f * activeBalance
             else -> (1f - 0.60f * (-activeBalance)).coerceAtLeast(0.1f)
         }
 
     companion object {
         fun computeDamagePercent(balance: Float): Int =
-            if (balance >= 0f) (balance * 130f).roundToInt()
-            else -( (-balance) * 60f ).roundToInt()
+            if (balance >= 0f) (balance * 50f).roundToInt()
+            else -((-balance) * 60f).roundToInt()
 
         fun computeHpPercentDisplay(balance: Float): Int =
             if (balance >= 0f) -(balance * 50f).roundToInt()
@@ -160,10 +213,6 @@ data class StorySkillRuntimeState(
     }
 }
 
-/**
- * Quản lý hiệu ứng âm thanh ngắn (SFX) trong trận đấu và màn hình kết quả.
- * Tách riêng trong thư mục assets/battle/sfx/ để không xung đột với âm thanh nút bấm ngoài sảnh (assets/sfx/).
- */
 class StoryCombatSfxPlayer(private val context: Context) {
 
     @Volatile
@@ -312,9 +361,6 @@ class StoryCombatSfxPlayer(private val context: Context) {
     }
 }
 
-/**
- * Trình quản lý Nhạc nền trận đấu (BGM) và Nhạc Chiến thắng (WIN) / Thất bại (LOST).
- */
 class StoryBattleMusicPlayer(private val context: Context) {
 
     @Volatile
@@ -539,19 +585,19 @@ object StoryUnitStatsResolver {
     const val EVA_02_FORM_1_INDEX = 0
 
     private val COOLDOWN_BY_CAT_ID: Map<Int, Float> = mapOf(
-        0 to 5f,   // Cat: 5s
-        1 to 5f,   // Tank Cat: 5s
-        2 to 9f,   // Axe Cat: 9s
-        3 to 15f,  // Gross Cat: 15s
-        4 to 10f   // Cow Cat: 10s
+        0 to 5f,
+        1 to 5f,
+        2 to 9f,
+        3 to 15f,
+        4 to 10f
     )
 
     private val COST_BY_CAT_ID: Map<Int, Int> = mapOf(
-        0 to 100,   // Cat: 100 cost
-        1 to 200,   // Tank Cat: 200 cost
-        2 to 400,   // Axe Cat: 400 cost
-        3 to 800,   // Gross Cat: 800 cost
-        4 to 1000   // Cow Cat: 1000 cost
+        0 to 100,
+        1 to 200,
+        2 to 400,
+        3 to 800,
+        4 to 1000
     )
 
     private val FALLBACK_CAT_STATS: Map<Pair<Int, Int>, StoryUnitStats> = mapOf(
@@ -901,13 +947,15 @@ object StoryUnitStatsResolver {
 
         val validHits = form.hits.filter { it.baseDamage > 0 }
             .ifEmpty { fallback.hits }
+        val resolvedHp = form.baseHp.takeIf { it > 0 } ?: fallback.maxHp
+        val resolvedCurve = form.curve.takeIf { it.isNotEmpty() } ?: DEFAULT_CAT_GROWTH_CURVE
 
         return StoryUnitStats(
             unitId = catId,
             formIndex = formIndex,
             isEnemy = false,
             displayName = cleanName,
-            maxHp = form.baseHp.takeIf { it > 0 } ?: fallback.maxHp,
+            maxHp = resolvedHp,
             moveSpeed = form.speed.takeIf { it > 0 } ?: fallback.moveSpeed,
             hits = validHits,
             attackRange = form.range.takeIf { it > 0 } ?: fallback.attackRange,
@@ -915,7 +963,11 @@ object StoryUnitStatsResolver {
             tbaFrames = form.tbaFrames.coerceAtLeast(0),
             attackTypeMask = form.attackTypeMask,
             cooldownSeconds = resolvedCooldown,
-            summonCost = resolvedCost
+            summonCost = resolvedCost,
+            level = 1,
+            baseLv1Hp = resolvedHp,
+            baseLv1Hits = validHits,
+            growthCurve = resolvedCurve
         )
     }
 
