@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.SoundPool
+import android.os.Handler
+import android.os.Looper
 import java.io.File
 import java.util.Locale
 
@@ -14,7 +16,9 @@ class StoryAudioManager(private val context: Context) {
         private val STORY_SFX_DIRS = listOf(
             "story/sfx",
             "battle/story/sfx",
-            "sfx/story"
+            "sfx/story",
+            "battle/sfx",
+            "sfx"
         )
         private val STORY_VOICE_DIRS = listOf(
             "story/voice",
@@ -30,7 +34,16 @@ class StoryAudioManager(private val context: Context) {
     private var isTapSoundReady: Boolean = false
     private var storySummonSoundId: Int = 0
     private var isSummonSoundReady: Boolean = false
+
+    private var tutorialPowerGrantSoundId: Int = 0
+    private var isPowerGrantReady: Boolean = false
+    private var tutorialAlertSoundId: Int = 0
+    private var isAlertReady: Boolean = false
+    private var tutorialEndCueAssetPath: String? = null
+
     private var voicePlayer: MediaPlayer? = null
+    private var endCuePlayer: MediaPlayer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     var isMuted: Boolean = false
         set(value) {
@@ -50,19 +63,36 @@ class StoryAudioManager(private val context: Context) {
                 .build()
 
             val pool = SoundPool.Builder()
-                .setMaxStreams(6)
+                .setMaxStreams(8)
                 .setAudioAttributes(attrs)
                 .build()
 
             pool.setOnLoadCompleteListener { _, sampleId, status ->
                 if (status == 0) {
-                    if (sampleId == storyTapSoundId) isTapSoundReady = true
-                    if (sampleId == storySummonSoundId) isSummonSoundReady = true
+                    when (sampleId) {
+                        storyTapSoundId -> isTapSoundReady = true
+                        storySummonSoundId -> isSummonSoundReady = true
+                        tutorialPowerGrantSoundId -> isPowerGrantReady = true
+                        tutorialAlertSoundId -> isAlertReady = true
+                    }
                 }
             }
             soundPool = pool
 
-            val discoveredFiles = mutableListOf<String>()
+            val storyPriorityDirs = listOf("story/sfx", "battle/story/sfx", "sfx/story")
+            val storyDiscovered = mutableListOf<String>()
+            for (dir in storyPriorityDirs) {
+                runCatching {
+                    context.assets.list(dir)
+                        ?.filter { name ->
+                            name.substringAfterLast('.', "").lowercase(Locale.US) in AUDIO_EXTS
+                        }
+                        ?.sorted()
+                        ?.forEach { storyDiscovered.add("$dir/$it") }
+                }
+            }
+
+            val allDiscovered = mutableListOf<String>()
             for (dir in STORY_SFX_DIRS) {
                 runCatching {
                     context.assets.list(dir)
@@ -70,15 +100,16 @@ class StoryAudioManager(private val context: Context) {
                             name.substringAfterLast('.', "").lowercase(Locale.US) in AUDIO_EXTS
                         }
                         ?.sorted()
-                        ?.forEach { discoveredFiles.add("$dir/$it") }
+                        ?.forEach { allDiscovered.add("$dir/$it") }
                 }
             }
 
-            // 1. Nạp SFX bấm nút chung của Story
+            // 1. Nạp SFX bấm nút chung của Story (dùng cho cả Textbox và Chatbox)
             val tapCandidates = LinkedHashSet<String>()
-            discoveredFiles.filterNot { path ->
+            storyDiscovered.filterNot { path ->
                 val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
-                base.contains("summon") || base.contains("deploy") || base.contains("spawn")
+                base.contains("summon") || base.contains("deploy") || base.contains("spawn") ||
+                    base.contains("tutorial") || base.contains("tut_")
             }.forEach { tapCandidates.add(it) }
 
             val extraTapPaths = listOf(
@@ -99,14 +130,14 @@ class StoryAudioManager(private val context: Context) {
                 }
             }
 
-            // 2. Nạp SFX triệu hồi mèo (ưu tiên file summon/deploy/spawn hoặc file SFX khác trong story/sfx)
+            // 2. Nạp SFX triệu hồi mèo
             val summonCandidates = LinkedHashSet<String>()
-            discoveredFiles.filter { path ->
+            storyDiscovered.filter { path ->
                 val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
                 base.contains("summon") || base.contains("deploy") || base.contains("spawn") || base.contains("cat")
             }.forEach { summonCandidates.add(it) }
 
-            discoveredFiles.filter { it != loadedTapPath }.forEach { summonCandidates.add(it) }
+            storyDiscovered.filter { it != loadedTapPath }.forEach { summonCandidates.add(it) }
 
             val extraSummonPaths = listOf(
                 "sfx/story_summon", "sfx/cat_summon", "sfx/deploy", "sfx/spawn",
@@ -123,7 +154,69 @@ class StoryAudioManager(private val context: Context) {
                     break
                 }
             }
+
+            // 3. Nạp 3 SFX mới của Tutorial (ưu tiên tên chuẩn, sau đó quét từ khóa / thứ tự tut_1..3)
+            val tutorialIndexed = allDiscovered.filter { path ->
+                val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
+                base.startsWith("tutorial_") || base.startsWith("tut_")
+            }.sorted()
+
+            val powerPath = findMatchingTutorialAsset(
+                allFiles = allDiscovered,
+                explicitBaseNames = listOf(
+                    "tutorial_power_grant", "tutorial_power", "tut_power", "power_grant", "tutorial_1", "tut_1"
+                ),
+                keywords = listOf("power", "grant", "magic", "unlock", "slot"),
+                fallbackIndexed = tutorialIndexed.getOrNull(0)
+            )
+            if (powerPath != null) {
+                tutorialPowerGrantSoundId = loadAssetIntoPool(pool, powerPath, "tut_power_sfx")
+            }
+
+            val alertPath = findMatchingTutorialAsset(
+                allFiles = allDiscovered,
+                explicitBaseNames = listOf(
+                    "tutorial_alert", "tut_alert", "tutorial_shock", "tut_shock", "tutorial_2", "tut_2"
+                ),
+                keywords = listOf("alert", "shock", "call", "phone", "notif", "ring", "warn", "startle"),
+                fallbackIndexed = tutorialIndexed.getOrNull(1)
+            )
+            if (alertPath != null) {
+                tutorialAlertSoundId = loadAssetIntoPool(pool, alertPath, "tut_alert_sfx")
+            }
+
+            tutorialEndCueAssetPath = findMatchingTutorialAsset(
+                allFiles = allDiscovered,
+                explicitBaseNames = listOf(
+                    "tutorial_end_cue", "tutorial_end", "tut_end", "tutorial_sleep", "tut_sleep", "tutorial_3", "tut_3"
+                ),
+                keywords = listOf("end", "sleep", "door", "outro", "final", "cue", "close"),
+                fallbackIndexed = tutorialIndexed.getOrNull(2)
+            )
         }
+    }
+
+    private fun findMatchingTutorialAsset(
+        allFiles: List<String>,
+        explicitBaseNames: List<String>,
+        keywords: List<String>,
+        fallbackIndexed: String?
+    ): String? {
+        for (explicit in explicitBaseNames) {
+            val found = allFiles.firstOrNull { path ->
+                val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
+                base == explicit
+            }
+            if (found != null) return found
+        }
+
+        val byKeyword = allFiles.firstOrNull { path ->
+            val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
+            keywords.any { kw -> base.contains(kw) }
+        }
+        if (byKeyword != null) return byKeyword
+
+        return fallbackIndexed
     }
 
     private fun loadAssetIntoPool(pool: SoundPool, assetPath: String, cachePrefix: String): Int {
@@ -153,6 +246,96 @@ class StoryAudioManager(private val context: Context) {
         } else if (storyTapSoundId != 0 && isTapSoundReady) {
             runCatching { pool.play(storyTapSoundId, 0.9f, 0.9f, 1, 0, 1.0f) }
         }
+    }
+
+    fun playTutorialPowerGrantSfx() {
+        if (isMuted) return
+        val pool = soundPool ?: return
+        if (tutorialPowerGrantSoundId != 0 && isPowerGrantReady) {
+            runCatching { pool.play(tutorialPowerGrantSoundId, 1.0f, 1.0f, 3, 0, 1.0f) }
+        } else {
+            playStoryTapSfx()
+        }
+    }
+
+    fun playTutorialAlertSfx() {
+        if (isMuted) return
+        val pool = soundPool ?: return
+        if (tutorialAlertSoundId != 0 && isAlertReady) {
+            runCatching { pool.play(tutorialAlertSoundId, 1.0f, 1.0f, 3, 0, 1.0f) }
+        } else {
+            playStoryTapSfx()
+        }
+    }
+
+    /**
+     * Phát âm thanh kết thúc ở Bước 5; ngay khi phát xong sẽ gọi [onFinished] để kéo đóng cửa.
+     */
+    fun playTutorialEndCueSfx(onFinished: () -> Unit) {
+        stopEndCue()
+        val path = tutorialEndCueAssetPath
+        if (isMuted || path == null) {
+            mainHandler.postDelayed({ onFinished() }, 900L)
+            return
+        }
+
+        val ext = path.substringAfterLast('.', "ogg")
+        val cachedFile = ensureCachedAudio(path, "tut_end_cue.$ext")
+        if (cachedFile == null) {
+            mainHandler.postDelayed({ onFinished() }, 900L)
+            return
+        }
+
+        var completed = false
+        fun notifyOnce() {
+            if (!completed) {
+                completed = true
+                onFinished()
+            }
+        }
+
+        val started = runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(cachedFile.absolutePath)
+                isLooping = false
+                setVolume(1.0f, 1.0f)
+                setOnCompletionListener { player ->
+                    runCatching { player.release() }
+                    if (endCuePlayer === player) endCuePlayer = null
+                    mainHandler.post { notifyOnce() }
+                }
+                setOnErrorListener { player, _, _ ->
+                    runCatching { player.release() }
+                    if (endCuePlayer === player) endCuePlayer = null
+                    mainHandler.post { notifyOnce() }
+                    true
+                }
+                prepare()
+                start()
+            }
+            endCuePlayer = mp
+            val safeWatchdogMs = (mp.duration.takeIf { it > 0 } ?: 2000).toLong() + 350L
+            mainHandler.postDelayed({ notifyOnce() }, safeWatchdogMs)
+            true
+        }.getOrDefault(false)
+
+        if (!started) {
+            mainHandler.postDelayed({ notifyOnce() }, 900L)
+        }
+    }
+
+    private fun stopEndCue() {
+        runCatching {
+            endCuePlayer?.stop()
+            endCuePlayer?.release()
+        }
+        endCuePlayer = null
     }
 
     fun playVoice(voiceKey: String?) {
@@ -195,13 +378,19 @@ class StoryAudioManager(private val context: Context) {
     }
 
     fun release() {
+        mainHandler.removeCallbacksAndMessages(null)
         stopVoice()
+        stopEndCue()
         runCatching { soundPool?.release() }
         soundPool = null
         storyTapSoundId = 0
         isTapSoundReady = false
         storySummonSoundId = 0
         isSummonSoundReady = false
+        tutorialPowerGrantSoundId = 0
+        isPowerGrantReady = false
+        tutorialAlertSoundId = 0
+        isAlertReady = false
     }
 
     private fun resolveVoiceAssetPath(voiceKey: String): String? {
