@@ -13,7 +13,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -28,7 +30,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -37,11 +38,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hina.tbcbook.ui.common.TbcOutlinedText
@@ -50,517 +50,81 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.sin
 
 // ============================================================================
-// 1. DỮ LIỆU IMGCUT / MAMODEL / MAANIM CỦA CUỐN SÁCH SKILL (reward000)
+// 1. NẠP 3 ẢNH PNG: SÁCH XANH LAM (book_blue), SÁCH ĐỎ (book_red), NP (np_icon)
 // ============================================================================
 
-data class SkillCutRect(
-    val x: Int,
-    val y: Int,
-    val w: Int,
-    val h: Int
+data class SkillPngAssetBundle(
+    val blueBookBitmap: ImageBitmap?,
+    val redBookBitmap: ImageBitmap?,
+    val npIconBitmap: ImageBitmap?
 )
 
-data class SkillModelPart(
-    val parent: Int,
-    val unitId: Int,
-    val spriteId: Int,
-    val zOrder: Int,
-    val posX: Float,
-    val posY: Float,
-    val pivotX: Float,
-    val pivotY: Float,
-    val scaleX: Float,
-    val scaleY: Float,
-    val angle: Float,
-    val alpha: Float,
-    val glow: Int
-)
+object SkillPngAssetLoader {
 
-data class SkillAnimKeyframe(
-    val frame: Int,
-    val value: Int,
-    val easeMode: Int,
-    val easeParam: Int
-)
-
-data class SkillAnimTrack(
-    val partIndex: Int,
-    val modType: Int,
-    val loopCount: Int,
-    val keyframes: List<SkillAnimKeyframe>
-)
-
-data class SkillBookAssetBundle(
-    val spriteSheet: ImageBitmap?,
-    val cuts: List<SkillCutRect>,
-    val parts: List<SkillModelPart>,
-    val scaleUnit: Float,
-    val angleUnit: Float,
-    val alphaUnit: Float,
-    val tracks: List<SkillAnimTrack>,
-    val totalFrames: Int
-)
-
-object SkillBookAssetLoader {
-
-    private const val DEFAULT_IMGCUT = """
-0
-reward000.png
-17
-124,238,1,1,dm
-1,1,154,106
-454,2,34,38
-415,149,30,102
-37,217,22,32
-62,218,18,17
-313,149,100,28
-2,218,32,32
-62,238,30,8
-157,1,146,145
-305,1,146,146
-1,109,154,106
-447,149,30,102
-313,179,100,28
-157,148,154,106
-479,149,30,102
-313,209,100,28
-"""
-
-    private const val DEFAULT_MAMODEL = """
-3
-17
--1,-1,0,0,0,0,0,0,1000,1000,0,1000,0,dm
-0,0,1,20,487,298,76,50,1000,1000,0,1000,0,
-1,0,3,3,-69,27,26,7,1000,1000,-750,1000,0,
-2,0,6,6,-23,92,1,24,1000,1000,300,1000,0,
-2,0,4,5,-6,19,11,5,1000,1000,1000,1000,0,
-1,0,8,2,70,-5,4,4,1000,1000,1164,1000,0,
-1,0,5,1,6,17,10,9,10000,10000,0,1000,1,
-0,0,2,21,498,320,53,64,2000,2000,0,1000,1,
-0,0,2,21,487,283,-11,84,2000,2000,1200,1000,1,
-0,0,9,0,487,303,74,75,1800,1800,0,400,1,
-0,0,9,0,487,303,74,75,1600,1600,900,300,1,
-0,0,0,0,487,303,0,0,1000,1000,0,1000,0,
-11,0,7,20,-70,37,16,16,800,800,0,400,1,
-11,0,7,20,-18,-54,16,16,900,900,0,500,1,
-11,0,7,20,72,18,16,16,1000,1000,0,500,1,
-0,0,10,0,487,303,74,75,1800,1800,0,400,1,
-0,0,10,0,487,303,74,75,1600,1600,900,300,1,
-1000,3600,1000
-0
-"""
-
-    private const val DEFAULT_MAANIM = """
-1
-33
-1,5,-1,0,0,dm
-5
-0,0,0,0
-20,-10,2,1
-40,0,2,-1
-60,10,2,1
-80,0,0,0
-1,11,-1,0,0,dm
-3
-0,0,0,0
-100,-100,0,0
-200,0,0,0
-2,11,-1,0,0,
-3
-0,0,0,0
-50,50,0,0
-100,0,0,0
-3,11,-1,0,0,dm
-3
-0,0,0,0
-50,-50,0,0
-100,0,0,0
-6,8,-1,0,0,
-3
-0,500,0,0
-75,1500,0,0
-76,1000,0,0
-6,12,-1,0,0,
-3
-0,1000,0,0
-75,0,0,0
-76,1000,0,0
-7,8,-1,0,0,
-3
-0,500,0,0
-50,1100,0,0
-51,1000,0,0
-7,11,-1,0,0,dm
-4
-0,0,0,0
-50,0,0,0
-51,800,1,0
-102,0,0,0
-7,12,-1,0,0,
-4
-0,0,0,0
-10,1000,0,0
-50,0,0,0
-51,1000,0,0
-8,2,1,0,0,dm
-2
-0,0,1,0
-25,2,1,0
-8,8,-1,0,0,
-3
--25,500,0,0
-25,1100,0,0
-26,1000,0,0
-8,11,-1,0,0,
-4
--25,0,0,0
-25,0,0,0
-26,800,1,0
-77,0,0,0
-8,12,-1,0,0,
-4
--25,0,0,0
--15,1000,0,0
-25,0,0,0
-26,1000,0,0
-9,8,-1,0,0,dm
-3
-0,600,0,0
-20,900,0,0
-40,600,0,0
-9,11,-1,0,0,dm
-2
-0,0,0,0
-600,5400,0,0
-10,8,-1,0,0,
-3
-0,1300,0,0
-20,1600,0,0
-40,1300,0,0
-10,11,-1,0,0,
-2
-0,0,0,0
-600,3600,0,0
-12,4,-1,0,0,dm
-4
-0,0,0,0
-5,0,0,0
-20,-10,0,0
-55,-10,0,0
-12,5,-1,0,0,dm
-4
-0,0,0,0
-5,0,0,0
-20,10,0,0
-55,10,0,0
-12,8,-1,0,0,dm
-4
-0,0,0,0
-5,1200,0,0
-20,1000,0,0
-55,1000,0,0
-12,12,-1,0,0,dm
-4
-0,0,0,0
-5,1000,0,0
-20,0,0,0
-55,0,0,0
-13,4,-1,0,0,
-5
-0,0,0,0
-12,0,0,0
-17,0,0,0
-32,-10,0,0
-50,-10,0,0
-13,5,-1,0,0,
-5
-0,0,0,0
-12,0,0,0
-17,0,0,0
-32,-10,0,0
-50,-10,0,0
-13,8,-1,0,0,
-5
-0,0,0,0
-12,0,0,0
-17,1200,0,0
-32,1000,0,0
-50,1000,0,0
-13,12,-1,0,0,
-5
-0,0,0,0
-12,0,0,0
-17,1000,0,0
-32,0,0,0
-50,0,0,0
-14,4,-1,0,0,
-5
-0,0,0,0
-5,0,0,0
-10,0,0,0
-25,10,0,0
-70,10,0,0
-14,5,-1,0,0,
-5
-0,0,0,0
-5,0,0,0
-10,0,0,0
-25,10,0,0
-70,10,0,0
-14,8,-1,0,0,
-5
-0,0,0,0
-5,0,0,0
-10,1200,0,0
-25,1000,0,0
-70,1000,0,0
-14,12,-1,0,0,
-5
-0,0,0,0
-5,1000,0,0
-10,1000,0,0
-25,0,0,0
-70,0,0,0
-15,8,-1,0,0,
-3
-0,1100,0,0
-20,900,0,0
-40,1100,0,0
-15,11,-1,0,0,
-2
-0,0,0,0
-600,3600,0,0
-16,8,-1,0,0,
-3
-0,1100,0,0
-20,850,0,0
-40,1100,0,0
-16,11,-1,0,0,
-2
-0,0,0,0
-600,3600,0,0
-"""
-
-    fun load(context: Context): SkillBookAssetBundle {
-        val spriteCandidates = listOf(
-            "battle/skill/reward000.png",
-            "skill/reward000.png",
-            "icons/reward000.png",
-            "anim/reward000.png",
-            "reward000.png"
+    fun load(context: Context): SkillPngAssetBundle {
+        val blueBook = loadFirstBitmap(
+            context,
+            listOf(
+                "battle/skill/book_blue.png",
+                "skill/book_blue.png",
+                "icons/book_blue.png",
+                "book_blue.png"
+            )
         )
-        var bitmap: ImageBitmap? = null
-        for (path in spriteCandidates) {
+        val redBook = loadFirstBitmap(
+            context,
+            listOf(
+                "battle/skill/book_red.png",
+                "skill/book_red.png",
+                "icons/book_red.png",
+                "book_red.png"
+            )
+        )
+        val npIcon = loadFirstBitmap(
+            context,
+            listOf(
+                "battle/skill/np_icon.png",
+                "skill/np_icon.png",
+                "icons/np_icon.png",
+                "icons/Talent_6.png",
+                "np_icon.png"
+            )
+        )
+        return SkillPngAssetBundle(
+            blueBookBitmap = blueBook,
+            redBookBitmap = redBook,
+            npIconBitmap = npIcon
+        )
+    }
+
+    private fun loadFirstBitmap(context: Context, paths: List<String>): ImageBitmap? {
+        for (path in paths) {
             val bmp = runCatching {
                 context.assets.open(path).use { BitmapFactory.decodeStream(it) }
             }.getOrNull()
-            if (bmp != null) {
-                bitmap = bmp.asImageBitmap()
-                break
-            }
-        }
-
-        val imgcutText = readAssetTextOrNull(
-            context,
-            listOf("battle/skill/reward000.imgcut", "skill/reward000.imgcut", "anim/reward000.imgcut", "reward000.imgcut")
-        ) ?: DEFAULT_IMGCUT
-
-        val mamodelText = readAssetTextOrNull(
-            context,
-            listOf("battle/skill/reward000.mamodel", "skill/reward000.mamodel", "anim/reward000.mamodel", "reward000.mamodel")
-        ) ?: DEFAULT_MAMODEL
-
-        val maanimText = readAssetTextOrNull(
-            context,
-            listOf(
-                "battle/skill/reward000_00.maanim",
-                "battle/skill/reward000.maanim",
-                "skill/reward000_00.maanim",
-                "skill/reward000.maanim",
-                "anim/reward000_00.maanim",
-                "reward000_00.maanim"
-            )
-        ) ?: DEFAULT_MAANIM
-
-        val cuts = parseImgcut(imgcutText)
-        val (parts, scaleUnit, angleUnit, alphaUnit) = parseMamodel(mamodelText)
-        val tracks = parseMaanim(maanimText)
-        val maxFrame = tracks.flatMap { it.keyframes }.maxOfOrNull { it.frame }?.coerceAtLeast(80) ?: 80
-
-        return SkillBookAssetBundle(
-            spriteSheet = bitmap,
-            cuts = cuts,
-            parts = parts,
-            scaleUnit = scaleUnit,
-            angleUnit = angleUnit,
-            alphaUnit = alphaUnit,
-            tracks = tracks,
-            totalFrames = maxFrame
-        )
-    }
-
-    private fun readAssetTextOrNull(context: Context, paths: List<String>): String? {
-        for (p in paths) {
-            val txt = runCatching {
-                context.assets.open(p).bufferedReader().use { it.readText() }
-            }.getOrNull()
-            if (!txt.isNullOrBlank()) return txt
+            if (bmp != null) return bmp.asImageBitmap()
         }
         return null
     }
-
-    private fun parseImgcut(raw: String): List<SkillCutRect> {
-        val lines = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        if (lines.size < 4) return emptyList()
-        val count = lines[2].substringBefore(',').trim().toIntOrNull() ?: 0
-        val out = ArrayList<SkillCutRect>(count)
-        for (i in 0 until count) {
-            val line = lines.getOrNull(3 + i) ?: break
-            val cols = line.split(',')
-            if (cols.size >= 4) {
-                out.add(
-                    SkillCutRect(
-                        x = cols[0].trim().toIntOrNull() ?: 0,
-                        y = cols[1].trim().toIntOrNull() ?: 0,
-                        w = cols[2].trim().toIntOrNull() ?: 1,
-                        h = cols[3].trim().toIntOrNull() ?: 1
-                    )
-                )
-            }
-        }
-        return out
-    }
-
-    private data class ParsedModel(
-        val parts: List<SkillModelPart>,
-        val scaleUnit: Float,
-        val angleUnit: Float,
-        val alphaUnit: Float
-    )
-
-    private fun parseMamodel(raw: String): ParsedModel {
-        val lines = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        if (lines.size < 3) return ParsedModel(emptyList(), 1000f, 3600f, 1000f)
-        val count = lines[1].substringBefore(',').trim().toIntOrNull() ?: 0
-        val parts = ArrayList<SkillModelPart>(count)
-        for (i in 0 until count) {
-            val line = lines.getOrNull(2 + i) ?: break
-            val c = line.split(',')
-            if (c.size >= 13) {
-                parts.add(
-                    SkillModelPart(
-                        parent = c[0].trim().toIntOrNull() ?: -1,
-                        unitId = c[1].trim().toIntOrNull() ?: 0,
-                        spriteId = c[2].trim().toIntOrNull() ?: 0,
-                        zOrder = c[3].trim().toIntOrNull() ?: 0,
-                        posX = c[4].trim().toFloatOrNull() ?: 0f,
-                        posY = c[5].trim().toFloatOrNull() ?: 0f,
-                        pivotX = c[6].trim().toFloatOrNull() ?: 0f,
-                        pivotY = c[7].trim().toFloatOrNull() ?: 0f,
-                        scaleX = c[8].trim().toFloatOrNull() ?: 1000f,
-                        scaleY = c[9].trim().toFloatOrNull() ?: 1000f,
-                        angle = c[10].trim().toFloatOrNull() ?: 0f,
-                        alpha = c[11].trim().toFloatOrNull() ?: 1000f,
-                        glow = c[12].trim().toIntOrNull() ?: 0
-                    )
-                )
-            }
-        }
-        val unitLine = lines.getOrNull(2 + count)?.split(',')
-        val scaleU = unitLine?.getOrNull(0)?.trim()?.toFloatOrNull()?.takeIf { it > 0f } ?: 1000f
-        val angleU = unitLine?.getOrNull(1)?.trim()?.toFloatOrNull()?.takeIf { it > 0f } ?: 3600f
-        val alphaU = unitLine?.getOrNull(2)?.trim()?.toFloatOrNull()?.takeIf { it > 0f } ?: 1000f
-        return ParsedModel(parts, scaleU, angleU, alphaU)
-    }
-
-    private fun parseMaanim(raw: String): List<SkillAnimTrack> {
-        val lines = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        if (lines.size < 3) return emptyList()
-        val trackCount = lines[1].substringBefore(',').trim().toIntOrNull() ?: 0
-        val tracks = ArrayList<SkillAnimTrack>(trackCount)
-        var cursor = 2
-        for (t in 0 until trackCount) {
-            if (cursor + 1 >= lines.size) break
-            val header = lines[cursor].split(',')
-            val keyCount = lines[cursor + 1].substringBefore(',').trim().toIntOrNull() ?: 0
-            cursor += 2
-            val keys = ArrayList<SkillAnimKeyframe>(keyCount)
-            for (k in 0 until keyCount) {
-                val kl = lines.getOrNull(cursor + k)?.split(',') ?: break
-                if (kl.size >= 4) {
-                    keys.add(
-                        SkillAnimKeyframe(
-                            frame = kl[0].trim().toIntOrNull() ?: 0,
-                            value = kl[1].trim().toIntOrNull() ?: 0,
-                            easeMode = kl[2].trim().toIntOrNull() ?: 0,
-                            easeParam = kl[3].trim().toIntOrNull() ?: 0
-                        )
-                    )
-                }
-            }
-            cursor += keyCount
-            if (header.size >= 3 && keys.isNotEmpty()) {
-                tracks.add(
-                    SkillAnimTrack(
-                        partIndex = header[0].trim().toIntOrNull() ?: 0,
-                        modType = header[1].trim().toIntOrNull() ?: 0,
-                        loopCount = header[2].trim().toIntOrNull() ?: -1,
-                        keyframes = keys
-                    )
-                )
-            }
-        }
-        return tracks
-    }
-}
-
-private fun evaluateTrackValue(track: SkillAnimTrack, globalFrame: Float): Float {
-    val keys = track.keyframes
-    if (keys.isEmpty()) return 0f
-    if (keys.size == 1) return keys[0].value.toFloat()
-
-    val startF = keys.first().frame.toFloat()
-    val endF = keys.last().frame.toFloat()
-    val span = (endF - startF).coerceAtLeast(1f)
-    val localF = startF + ((globalFrame % span) + span) % span
-
-    if (localF <= startF) return keys.first().value.toFloat()
-    if (localF >= endF) return keys.last().value.toFloat()
-
-    for (i in 0 until keys.size - 1) {
-        val k0 = keys[i]
-        val k1 = keys[i + 1]
-        if (localF >= k0.frame && localF <= k1.frame) {
-            val segSpan = (k1.frame - k0.frame).coerceAtLeast(1).toFloat()
-            val rawT = ((localF - k0.frame) / segSpan).coerceIn(0f, 1f)
-            val easedT = when (k0.easeMode) {
-                1 -> 0f
-                2 -> {
-                    if (k0.easeParam >= 0) 1f - (1f - rawT) * (1f - rawT)
-                    else rawT * rawT
-                }
-                else -> rawT
-            }
-            return k0.value + (k1.value - k0.value) * easedT
-        }
-    }
-    return keys.last().value.toFloat()
 }
 
 // ============================================================================
-// 2. NÚT SKILL HÌNH CUỐN SÁCH TRẦN TRỤI (KHÔNG VIỀN, KHÔNG KHUNG) + COOLDOWN 166s
+// 2. NÚT SÁCH TRẦN TRỤI (KHÔNG VIỀN, KHÔNG KHUNG) + COOLDOWN THANH TIẾN TRÌNH
 // ============================================================================
 
 @Composable
-fun NakedSkillBookSlot(
-    bundle: SkillBookAssetBundle?,
+fun NakedPngBookSlot(
+    bookBitmap: ImageBitmap?,
+    fallbackCoverColor: Color,
+    fallbackTrimColor: Color,
+    contentDescription: String,
     cooldownRemainingSec: Float,
-    isSkillBuffActive: Boolean,
-    onOpenSkillOverlay: () -> Unit,
+    cooldownDurationSec: Float,
+    isActiveHighlight: Boolean,
+    onOpenBook: () -> Unit,
     onLockedTap: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -569,44 +133,45 @@ fun NakedSkillBookSlot(
 
     val isCoolingDown = cooldownRemainingSec > 0f
     val chargeProgress = if (isCoolingDown) {
-        (1f - (cooldownRemainingSec / SKILL_COOLDOWN_DURATION_SEC)).coerceIn(0f, 1f)
+        (1f - (cooldownRemainingSec / cooldownDurationSec.coerceAtLeast(0.1f))).coerceIn(0f, 1f)
     } else {
         1f
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "skillBookAnim")
-    val animFrame by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 600f,
+    val infiniteTransition = rememberInfiniteTransition(label = "bookFloatAnim")
+    val bobOffsetDp by infiniteTransition.animateFloat(
+        initialValue = -1.8f,
+        targetValue = 1.8f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 20000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "skillBookFrame"
+        label = "bookBob"
     )
 
     val tapBounce = remember { Animatable(1f) }
     val pressScale by animateFloatAsState(
         targetValue = if (pressed && !isCoolingDown) 0.88f else 1f,
         animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessHigh),
-        label = "skillBookPress"
+        label = "bookPress"
     )
 
     val dimFilter = remember {
         ColorFilter.colorMatrix(
             ColorMatrix().apply {
-                setToScale(0.32f, 0.32f, 0.32f, 1f)
+                setToScale(0.36f, 0.36f, 0.36f, 1f)
             }
         )
     }
 
     Box(
         modifier = Modifier
-            .size(width = 64.dp, height = 52.dp)
+            .size(width = 60.dp, height = 52.dp)
             .graphicsLayer {
-                val s = pressScale * tapBounce.value
+                val s = pressScale * tapBounce.value * (if (isActiveHighlight && !isCoolingDown) 1.06f else 1f)
                 scaleX = s
                 scaleY = s
+                translationY = if (isCoolingDown) 0f else bobOffsetDp.dp.toPx()
             }
             .clickable(
                 interactionSource = interaction,
@@ -621,7 +186,7 @@ fun NakedSkillBookSlot(
                                 spring(dampingRatio = 0.46f, stiffness = Spring.StiffnessMediumLow)
                             )
                         }
-                        onOpenSkillOverlay()
+                        onOpenBook()
                     } else {
                         onLockedTap()
                     }
@@ -629,18 +194,36 @@ fun NakedSkillBookSlot(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = if (isCoolingDown) 6.dp else 0.dp)
-        ) {
-            drawSkillBookSprite(
-                bundle = bundle,
-                frame = animFrame,
-                dimmed = isCoolingDown,
-                dimColorFilter = dimFilter,
-                activeGlow = isSkillBuffActive
+        if (bookBitmap != null) {
+            Image(
+                bitmap = bookBitmap,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                colorFilter = if (isCoolingDown) dimFilter else null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = if (isCoolingDown) 6.dp else 0.dp)
             )
+        } else {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = if (isCoolingDown) 6.dp else 0.dp)
+            ) {
+                val alpha = if (isCoolingDown) 0.38f else 1f
+                drawRoundRect(
+                    color = fallbackTrimColor.copy(alpha = alpha),
+                    topLeft = Offset(size.width * 0.14f, size.height * 0.10f),
+                    size = Size(size.width * 0.72f, size.height * 0.80f),
+                    cornerRadius = CornerRadius(6.dp.toPx())
+                )
+                drawRoundRect(
+                    color = fallbackCoverColor.copy(alpha = alpha),
+                    topLeft = Offset(size.width * 0.20f, size.height * 0.16f),
+                    size = Size(size.width * 0.60f, size.height * 0.68f),
+                    cornerRadius = CornerRadius(4.dp.toPx())
+                )
+            }
         }
 
         if (isCoolingDown) {
@@ -668,154 +251,8 @@ fun NakedSkillBookSlot(
     }
 }
 
-private fun DrawScope.drawSkillBookSprite(
-    bundle: SkillBookAssetBundle?,
-    frame: Float,
-    dimmed: Boolean,
-    dimColorFilter: ColorFilter,
-    activeGlow: Boolean
-) {
-    val sheet = bundle?.spriteSheet
-    if (sheet == null || bundle.parts.isEmpty() || bundle.cuts.isEmpty()) {
-        val alpha = if (dimmed) 0.36f else 1f
-        drawRect(
-            color = Color(0xFF8D3B18).copy(alpha = alpha),
-            topLeft = Offset(size.width * 0.18f, size.height * 0.16f),
-            size = Size(size.width * 0.64f, size.height * 0.68f)
-        )
-        drawRect(
-            color = Color(0xFFFFD54F).copy(alpha = alpha),
-            topLeft = Offset(size.width * 0.24f, size.height * 0.24f),
-            size = Size(size.width * 0.52f, size.height * 0.52f)
-        )
-        return
-    }
-
-    val n = bundle.parts.size
-    val spriteIds = IntArray(n) { bundle.parts[it].spriteId }
-    val posX = FloatArray(n) { bundle.parts[it].posX }
-    val posY = FloatArray(n) { bundle.parts[it].posY }
-    val scaleX = FloatArray(n) { bundle.parts[it].scaleX / bundle.scaleUnit }
-    val scaleY = FloatArray(n) { bundle.parts[it].scaleY / bundle.scaleUnit }
-    val angleDeg = FloatArray(n) { (bundle.parts[it].angle / bundle.angleUnit) * 360f }
-    val alphaArr = FloatArray(n) { (bundle.parts[it].alpha / bundle.alphaUnit).coerceIn(0f, 1f) }
-
-    for (track in bundle.tracks) {
-        val idx = track.partIndex
-        if (idx !in 0 until n) continue
-        val v = evaluateTrackValue(track, frame)
-        when (track.modType) {
-            2 -> spriteIds[idx] = v.toInt()
-            4 -> posX[idx] = bundle.parts[idx].posX + v
-            5 -> posY[idx] = bundle.parts[idx].posY + v
-            8 -> {
-                val mult = v / bundle.scaleUnit
-                scaleX[idx] = (bundle.parts[idx].scaleX / bundle.scaleUnit) * mult
-                scaleY[idx] = (bundle.parts[idx].scaleY / bundle.scaleUnit) * mult
-            }
-            9 -> scaleX[idx] = (bundle.parts[idx].scaleX / bundle.scaleUnit) * (v / bundle.scaleUnit)
-            10 -> scaleY[idx] = (bundle.parts[idx].scaleY / bundle.scaleUnit) * (v / bundle.scaleUnit)
-            11 -> angleDeg[idx] = ((bundle.parts[idx].angle + v) / bundle.angleUnit) * 360f
-            12 -> alphaArr[idx] = ((bundle.parts[idx].alpha / bundle.alphaUnit) * (v / bundle.alphaUnit)).coerceIn(0f, 1f)
-        }
-    }
-
-    val rootAnchorX = 487f
-    val rootAnchorY = 298f
-    val fitScale = minOf(size.width / 168f, size.height / 132f)
-
-    data class ComputedTransform(
-        val worldX: Float,
-        val worldY: Float,
-        val worldAngle: Float,
-        val worldScaleX: Float,
-        val worldScaleY: Float,
-        val worldAlpha: Float
-    )
-
-    val cache = arrayOfNulls<ComputedTransform>(n)
-
-    fun resolveNode(idx: Int, depth: Int = 0): ComputedTransform {
-        cache[idx]?.let { return it }
-        val p = bundle.parts[idx]
-        if (p.parent < 0 || p.parent >= n || depth > 12) {
-            val res = ComputedTransform(
-                worldX = 0f,
-                worldY = 0f,
-                worldAngle = angleDeg[idx],
-                worldScaleX = scaleX[idx],
-                worldScaleY = scaleY[idx],
-                worldAlpha = alphaArr[idx]
-            )
-            cache[idx] = res
-            return res
-        }
-        val parentT = resolveNode(p.parent, depth + 1)
-        val localX = if (p.parent == 0) posX[idx] - rootAnchorX else posX[idx]
-        val localY = if (p.parent == 0) posY[idx] - rootAnchorY else posY[idx]
-        val rad = Math.toRadians(parentT.worldAngle.toDouble())
-        val cosA = cos(rad).toFloat()
-        val sinA = sin(rad).toFloat()
-        val sx = localX * parentT.worldScaleX
-        val sy = localY * parentT.worldScaleY
-        val wx = parentT.worldX + (sx * cosA - sy * sinA)
-        val wy = parentT.worldY + (sx * sinA + sy * cosA)
-        val res = ComputedTransform(
-            worldX = wx,
-            worldY = wy,
-            worldAngle = parentT.worldAngle + angleDeg[idx],
-            worldScaleX = parentT.worldScaleX * scaleX[idx],
-            worldScaleY = parentT.worldScaleY * scaleY[idx],
-            worldAlpha = (parentT.worldAlpha * alphaArr[idx]).coerceIn(0f, 1f)
-        )
-        cache[idx] = res
-        return res
-    }
-
-    val sortedIndices = (1 until n).sortedBy { bundle.parts[it].zOrder }
-    val centerX = size.width * 0.5f
-    val centerY = size.height * 0.52f
-
-    for (idx in sortedIndices) {
-        val part = bundle.parts[idx]
-        val cutIdx = spriteIds[idx]
-        if (cutIdx !in bundle.cuts.indices) continue
-        val cut = bundle.cuts[cutIdx]
-        if (cut.w <= 2 || cut.h <= 2) continue
-
-        if (part.glow == 1 && (cut.w > 110 && !activeGlow)) continue
-
-        val tr = resolveNode(idx)
-        val finalAlpha = (tr.worldAlpha * (if (dimmed) 0.52f else 1f)).coerceIn(0f, 1f)
-        if (finalAlpha <= 0.02f) continue
-
-        val screenX = centerX + tr.worldX * fitScale
-        val screenY = centerY + tr.worldY * fitScale
-        val drawW = (cut.w * tr.worldScaleX * fitScale).coerceAtLeast(1f)
-        val drawH = (cut.h * tr.worldScaleY * fitScale).coerceAtLeast(1f)
-        val pivX = part.pivotX * tr.worldScaleX * fitScale
-        val pivY = part.pivotY * tr.worldScaleY * fitScale
-
-        withTransform({
-            translate(left = screenX, top = screenY)
-            rotate(degrees = tr.worldAngle, pivot = Offset.Zero)
-        }) {
-            drawImage(
-                image = sheet,
-                srcOffset = IntOffset(cut.x, cut.y),
-                srcSize = IntSize(cut.w, cut.h),
-                dstOffset = IntOffset((-pivX).toInt(), (-pivY).toInt()),
-                dstSize = IntSize(drawW.toInt().coerceAtLeast(1), drawH.toInt().coerceAtLeast(1)),
-                alpha = finalAlpha,
-                colorFilter = if (dimmed) dimColorFilter else null,
-                blendMode = if (part.glow == 1 && !dimmed) BlendMode.Plus else BlendMode.SrcOver
-            )
-        }
-    }
-}
-
 // ============================================================================
-// 3. MÀN HÌNH ĐIỀU CHỈNH SKILL (2 THANH KÉO TRẦN TRỤI ĐỐI NGHỊCH, 10s, LÀM CHẬM 0.5x)
+// 3. MÀN HÌNH SÁCH XANH LAM (2 THANH KÉO TRẦN TRỤI ĐỐI NGHỊCH, 10s, CHẬM 0.5x)
 // ============================================================================
 
 @Composable
@@ -875,7 +312,7 @@ fun SkillAdjustmentOverlay(
                 strokeWidthDp = 2.6.dp
             )
 
-            // THANH KÉO TRÊN: DAMAGE (trần trụi, không khung viền)
+            // THANH KÉO TRÊN: DAMAGE (tối đa 150% tổng sát thương = 1.5x)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -893,9 +330,9 @@ fun SkillAdjustmentOverlay(
                         strokeWidthDp = 2.6.dp
                     )
                     val dmgLabel = when {
-                        dmgPercent > 0 -> "+$dmgPercent% DMG (Máu trừ dần xuống ${100 + hpPercentDisplay}% hiện tại)"
-                        dmgPercent < 0 -> "$dmgPercent% DMG"
-                        else -> "0% (Mặc định)"
+                        dmgPercent > 0 -> "${100 + dmgPercent}% DMG (Máu trừ dần xuống ${100 + hpPercentDisplay}% hiện tại)"
+                        dmgPercent < 0 -> "${100 + dmgPercent}% DMG"
+                        else -> "100% (Mặc định)"
                     }
                     TbcOutlinedText(
                         text = dmgLabel,
@@ -919,7 +356,7 @@ fun SkillAdjustmentOverlay(
                 )
             }
 
-            // THANH KÉO DƯỚI: HP (đối nghịch trực tiếp với Damage, trần trụi không khung)
+            // THANH KÉO DƯỚI: HP (đối nghịch trực tiếp với Damage)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1089,7 +526,378 @@ private fun NakedOpposingSlider(
 }
 
 // ============================================================================
-// 4. HIỆU ỨNG 3 MŨI TÊN SIÊU NHỎ NHÁY TRẮNG - XANH LUÂN PHIÊN TRÊN BAHAMUT (30s)
+// 4. BẢNG SÁCH ĐỎ (PHONG CÁCH THE BATTLE CATS): NÂNG CẤP 5 SLOT MÈO TRONG TRẬN
+// ============================================================================
+
+@Composable
+fun RedBookUpgradeOverlay(
+    catSlots: List<StoryUnitStats>,
+    catIcons: Map<Int, ImageBitmap>,
+    npIcon: ImageBitmap?,
+    currentNp: Int,
+    selectedShortcut: UpgradeShortcutStep,
+    onSelectShortcut: (UpgradeShortcutStep) -> Unit,
+    onUpgradeCat: (catId: Int, levelsToAdd: Int) -> Unit,
+    onConfirmClose: () -> Unit
+) {
+    val enterProgress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        enterProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f * enterProgress.value))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onConfirmClose
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        // Khung bảng phong cách The Battle Cats (viền mực đen dày + vàng hổ phách + nền gỗ tối ấm)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 760.dp)
+                .graphicsLayer {
+                    alpha = enterProgress.value
+                    scaleX = 0.90f + 0.10f * enterProgress.value
+                    scaleY = 0.90f + 0.10f * enterProgress.value
+                }
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF3E2411), Color(0xFF241308))
+                    )
+                )
+                .border(3.dp, TbcPalette.Ink, RoundedCornerShape(14.dp))
+                .padding(3.dp)
+                .border(2.dp, Color(0xFFFFCA28), RoundedCornerShape(11.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Thanh tiêu đề TBC + Số dư NP + Phím tắt mức nâng cấp (+1 / +5 / +10 / ALL)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(Color(0xFF5D3416), Color(0xFF7A441B), Color(0xFF5D3416))
+                        )
+                    )
+                    .border(1.5.dp, Color(0xFFFFB300), RoundedCornerShape(9.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    TbcOutlinedText(
+                        text = "NÂNG CẤP ĐỘI HÌNH (TRẬN NÀY)",
+                        fontSize = 13.5.sp,
+                        fillColor = Color(0xFFFFEA00),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.6.dp,
+                        textAlign = TextAlign.Start
+                    )
+                    TbcOutlinedText(
+                        text = "Tối đa Lv.30  •  1 NP = +1 Cấp",
+                        fontSize = 10.5.sp,
+                        fillColor = Color(0xFFFFE082),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.0.dp,
+                        textAlign = TextAlign.Start
+                    )
+                }
+
+                // Cụm phím tắt tự chọn (+1 / +5 / +10 / ALL) + Quỹ NP hiện có
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TbcOutlinedText(
+                        text = "PHÍM TẮT:",
+                        fontSize = 10.sp,
+                        fillColor = Color(0xFFFFD54F),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.0.dp
+                    )
+
+                    UpgradeShortcutStep.entries.forEach { step ->
+                        val isSelected = selectedShortcut == step
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isSelected) {
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFFFFEA00), Color(0xFFFF9800))
+                                        )
+                                    } else {
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF3A2314), Color(0xFF26160B))
+                                        )
+                                    }
+                                )
+                                .border(
+                                    width = 1.5.dp,
+                                    color = if (isSelected) TbcPalette.Ink else Color(0xFF8D6E63),
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .clickable { onSelectShortcut(step) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TbcOutlinedText(
+                                text = step.label,
+                                fontSize = 11.sp,
+                                fillColor = if (isSelected) Color.White else Color(0xFFCFD8DC),
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 2.2.dp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    // Khung hiển thị NP hiện có
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xCC180C05))
+                            .border(1.5.dp, Color(0xFFFFCA28), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        NpCoinGraphic(npIcon = npIcon, sizeDp = 18)
+                        TbcOutlinedText(
+                            text = "$currentNp NP",
+                            fontSize = 12.5.sp,
+                            fillColor = Color(0xFFFFEA00),
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 2.4.dp
+                        )
+                    }
+                }
+            }
+
+            // Hàng 5 thẻ Slot Mèo để nâng cấp
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                catSlots.forEach { cat ->
+                    val remainingToMax = (MAX_IN_MATCH_CAT_LEVEL - cat.level).coerceAtLeast(0)
+                    val desiredAdd = when (selectedShortcut) {
+                        UpgradeShortcutStep.ALL -> remainingToMax
+                        else -> selectedShortcut.stepAmount
+                    }
+                    val actualAdd = minOf(desiredAdd, remainingToMax, currentNp.coerceAtLeast(0))
+                    val isMaxLevel = cat.level >= MAX_IN_MATCH_CAT_LEVEL
+                    val canUpgrade = !isMaxLevel && actualAdd > 0
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF53331A), Color(0xFF331D0D))
+                                )
+                            )
+                            .border(
+                                width = 2.dp,
+                                color = if (isMaxLevel) Color(0xFF00E5FF) else Color(0xFFFFB300),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        // Cấp độ hiện tại (Lv.1 .. Lv.30)
+                        TbcOutlinedText(
+                            text = if (isMaxLevel) "LV.30 MAX" else "LV.${cat.level} / 30",
+                            fontSize = 11.5.sp,
+                            fillColor = if (isMaxLevel) Color(0xFF40C4FF) else Color(0xFFFFEA00),
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 2.3.dp
+                        )
+
+                        // Khung Icon Mèo chuẩn TBC
+                        Box(
+                            modifier = Modifier
+                                .size(width = 74.dp, height = 56.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xFF1F130B))
+                                .border(1.5.dp, TbcPalette.Ink, RoundedCornerShape(7.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val icon = catIcons[cat.unitId]
+                            if (icon != null) {
+                                Image(
+                                    bitmap = icon,
+                                    contentDescription = cat.displayName,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(3.dp)
+                                )
+                            } else {
+                                TbcOutlinedText(
+                                    text = cat.displayName,
+                                    fontSize = 10.sp,
+                                    fillColor = Color.White,
+                                    outlineColor = TbcPalette.Ink,
+                                    strokeWidthDp = 2.dp
+                                )
+                            }
+                        }
+
+                        // Tên mèo & Chỉ số HP / ATK sau khi tính level
+                        TbcOutlinedText(
+                            text = cat.displayName,
+                            fontSize = 10.5.sp,
+                            fillColor = Color.White,
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 2.0.dp
+                        )
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            TbcOutlinedText(
+                                text = "HP: ${cat.maxHp}",
+                                fontSize = 9.5.sp,
+                                fillColor = Color(0xFF69F0AE),
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 1.9.dp
+                            )
+                            TbcOutlinedText(
+                                text = "ATK: ${cat.primaryDamage}",
+                                fontSize = 9.5.sp,
+                                fillColor = Color(0xFFFF8A65),
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 1.9.dp
+                            )
+                        }
+
+                        // Nút bấm nâng cấp theo phím tắt đã chọn
+                        val btnLabel = when {
+                            isMaxLevel -> "TỐI ĐA"
+                            actualAdd <= 0 -> "+1 (1 NP)"
+                            else -> "+$actualAdd LV ($actualAdd NP)"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (canUpgrade) {
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFFFFD54F), Color(0xFFFF8F00))
+                                        )
+                                    } else {
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF453A32), Color(0xFF2B231E))
+                                        )
+                                    }
+                                )
+                                .border(
+                                    width = 1.6.dp,
+                                    color = if (canUpgrade) TbcPalette.Ink else Color(0xFF6D5D52),
+                                    shape = RoundedCornerShape(7.dp)
+                                )
+                                .clickable(enabled = canUpgrade) {
+                                    if (canUpgrade) {
+                                        onUpgradeCat(cat.unitId, actualAdd)
+                                    }
+                                }
+                                .padding(vertical = 5.dp, horizontal = 3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (!isMaxLevel) {
+                                    NpCoinGraphic(npIcon = npIcon, sizeDp = 13)
+                                }
+                                TbcOutlinedText(
+                                    text = btnLabel,
+                                    fontSize = 10.sp,
+                                    fillColor = if (canUpgrade) Color.White else Color(0xFF9E9E9E),
+                                    outlineColor = TbcPalette.Ink,
+                                    strokeWidthDp = 2.0.dp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Nút XÁC NHẬN quay lại giao diện trận đấu (kích hoạt cooldown 15s cho Sách Đỏ)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFFFFEE58), Color(0xFFFF9100))
+                        )
+                    )
+                    .border(2.2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
+                    .clickable(onClick = onConfirmClose)
+                    .padding(horizontal = 32.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                TbcOutlinedText(
+                    text = "XÁC NHẬN",
+                    fontSize = 15.sp,
+                    fillColor = Color.White,
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 2.8.dp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun NpCoinGraphic(
+    npIcon: ImageBitmap?,
+    sizeDp: Int
+) {
+    if (npIcon != null) {
+        Image(
+            bitmap = npIcon,
+            contentDescription = "NP",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(sizeDp.dp)
+        )
+    } else {
+        Canvas(modifier = Modifier.size(sizeDp.dp)) {
+            drawCircle(color = Color(0xFF1E120A), radius = size.minDimension * 0.50f)
+            drawCircle(color = Color(0xFFFFD54F), radius = size.minDimension * 0.43f)
+            drawCircle(color = Color(0xFFE53935), radius = size.minDimension * 0.31f)
+        }
+    }
+}
+
+// ============================================================================
+// 5. HIỆU ỨNG 3 MŨI TÊN SIÊU NHỎ NHÁY TRẮNG - XANH LUÂN PHIÊN TRÊN BAHAMUT (30s)
 // ============================================================================
 
 fun DrawScope.drawBahamutSkillEffectArrows(
