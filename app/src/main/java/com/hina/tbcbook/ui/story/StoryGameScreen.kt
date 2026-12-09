@@ -264,7 +264,6 @@ fun StoryGameScreen(
     val floatingTexts = remember(battleAttemptSeed) { mutableStateListOf<FloatingCombatText>() }
     var nextInstanceId by remember(battleAttemptSeed) { mutableLongStateOf(100L) }
 
-    // Khởi tạo kẻ thù đầu trận: nếu không phải Tutorial thì spawn Boss ngay; Tutorial sẽ spawn ở cuối Bước 4 hoặc khi nhấn SKIP
     LaunchedEffect(battleAttemptSeed, stageRoster.bossStats, isTutorialMode) {
         activeEnemies.clear()
         tutorialStationaryEnemyIds.clear()
@@ -450,13 +449,13 @@ fun StoryGameScreen(
             tutorialState = tutorialState.copy(
                 isChatboxVisible = false,
                 dimScreenActive = false,
-                guideVisible = false,
+                guideVisible = true,
                 dismissChatOnMove = false
             )
         }
     }
 
-    // Chuyển trực tiếp sang trận đấu thật với Boss Hippoe (khi kết thúc Bước 4 hoặc khi nhấn SKIP)
+    // Chuyển trực tiếp sang trận đấu thật với Boss Hippoe
     fun enterRealHippoeBattle(skipped: Boolean) {
         touchMoveDirection = 0
         isPaused = false
@@ -508,7 +507,6 @@ fun StoryGameScreen(
         )
     }
 
-    // Hiện banner cảnh báo Boss khi bước vào TUTORIAL_REAL_BATTLE
     LaunchedEffect(isTutorialMode, tutorialState.step) {
         if (isTutorialMode && tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
             showBossIntroBanner = true
@@ -517,7 +515,7 @@ fun StoryGameScreen(
         }
     }
 
-    // Hàm mở chuỗi Chatbox của ??? (kèm hiện nhân vật ??? bên cạnh người chơi và làm tối mờ màn hình)
+    // Mở chuỗi Chatbox của ??? (giữ nguyên vị trí hiện tại của ??? nếu đã xuất hiện, và quay mặt 2 nhân vật về phía nhau)
     fun openTutorialChatPages(
         pages: List<TutorialChatBoxPage>,
         nextStep: TutorialStep,
@@ -533,15 +531,20 @@ fun StoryGameScreen(
             storyAudio.playTutorialAlertSfx()
             shiverNonce += 1
         }
-        val spawnGuideX = (playerWorldX + 170f).coerceIn(WORLD_MIN_X + 80f, WORLD_MAX_X - 80f)
+        val guideX = if (tutorialState.guideVisible) {
+            tutorialState.guideWorldX
+        } else {
+            (playerWorldX + 170f).coerceIn(WORLD_MIN_X + 80f, WORLD_MAX_X - 80f)
+        }
+        facingRight = guideX >= playerWorldX
         tutorialTypewriterCarry = 0f
         tutorialState = tutorialState.copy(
             step = nextStep,
             stepTimerSec = 0f,
             dimScreenActive = dimScreen,
             guideVisible = true,
-            guideWorldX = if (tutorialState.guideVisible) tutorialState.guideWorldX else spawnGuideX,
-            guideFacingRight = false,
+            guideWorldX = guideX,
+            guideFacingRight = playerWorldX > guideX,
             guideWalking = false,
             isChatboxVisible = true,
             chatPages = pages,
@@ -600,13 +603,14 @@ fun StoryGameScreen(
             return
         }
 
+        // Kết thúc hội thoại -> chuyển sang bước thực hành nhưng GIỮ NGUYÊN ??? đi theo sau nhân vật chính
         when (st.step) {
             TutorialStep.STEP_2_DIALOGUE -> {
                 tutorialState = st.copy(
                     step = TutorialStep.STEP_2_FIGHT_DOGE,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
-                    guideVisible = false,
+                    guideVisible = true,
                     isChatboxVisible = false,
                     chatPages = emptyList()
                 )
@@ -616,7 +620,7 @@ fun StoryGameScreen(
                     step = TutorialStep.STEP_3_SUMMON_AXE_CAT,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
-                    guideVisible = false,
+                    guideVisible = true,
                     isChatboxVisible = false,
                     chatPages = emptyList()
                 )
@@ -626,7 +630,7 @@ fun StoryGameScreen(
                     step = TutorialStep.STEP_3_IDLE_5S,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
-                    guideVisible = false,
+                    guideVisible = true,
                     isChatboxVisible = false,
                     chatPages = emptyList()
                 )
@@ -636,7 +640,7 @@ fun StoryGameScreen(
                     step = TutorialStep.STEP_4_COLLECT_NP,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
-                    guideVisible = false,
+                    guideVisible = true,
                     isChatboxVisible = false,
                     chatPages = emptyList()
                 )
@@ -656,7 +660,6 @@ fun StoryGameScreen(
             else -> {
                 tutorialState = st.copy(
                     dimScreenActive = false,
-                    guideVisible = false,
                     isChatboxVisible = false
                 )
             }
@@ -932,15 +935,63 @@ fun StoryGameScreen(
                             tut = tut.copy(guideAnimFrame = nextGuideAnim)
                         }
 
+                        // Hành vi chung của ??? khi đang hiện trên sân đấu (từ Bước 1 đến hết Bước 4):
+                        // - Lúc đang mở chatbox: đứng yên & quay mặt về phía nhân vật chính, đồng thời nhân vật chính cũng quay mặt về phía ???
+                        // - Lúc thực hành / di chuyển / chiến đấu: chạy theo sau nhân vật chính
+                        fun updateGuideCompanionPose(current: TutorialRuntimeState): TutorialRuntimeState {
+                            if (!current.guideVisible) return current
+                            if (current.isChatboxVisible) {
+                                facingRight = current.guideWorldX >= playerWorldX
+                                return current.copy(
+                                    guideWalking = false,
+                                    guideFacingRight = playerWorldX > current.guideWorldX
+                                )
+                            }
+                            val behindOffset = if (facingRight) -155f else 155f
+                            val rawTargetX = playerWorldX + behindOffset
+                            val desiredFollowX = when {
+                                rawTargetX < WORLD_MIN_X + 40f -> (playerWorldX + 155f).coerceAtMost(WORLD_MAX_X - 40f)
+                                rawTargetX > WORLD_MAX_X - 40f -> (playerWorldX - 155f).coerceAtLeast(WORLD_MIN_X + 40f)
+                                else -> rawTargetX
+                            }
+                            val dx = desiredFollowX - current.guideWorldX
+                            val absDx = abs(dx)
+                            return if (absDx > 12f) {
+                                val dirSign = if (dx >= 0f) 1f else -1f
+                                val followSpeed = (playerCruiseSpeed * 0.96f).coerceAtLeast(240f)
+                                val rawStep = dirSign * followSpeed * simDt
+                                val stepMove = if (abs(rawStep) > absDx) dx else rawStep
+                                current.copy(
+                                    guideWorldX = current.guideWorldX + stepMove,
+                                    guideFacingRight = dx >= 0f,
+                                    guideWalking = true
+                                )
+                            } else {
+                                current.copy(
+                                    guideWalking = false,
+                                    guideFacingRight = facingRight
+                                )
+                            }
+                        }
+
                         when (tut.step) {
                             TutorialStep.STEP_1_INTRO_DELAY -> {
                                 if (nextTimer >= 3.0f) {
+                                    // Xuất hiện từ khuất hẳn ngoài mép phải màn hình
+                                    val visibleWorldWidth = if (viewportWidthPx > 0f && worldToPixelScale > 0f) {
+                                        viewportWidthPx / worldToPixelScale
+                                    } else {
+                                        1400f
+                                    }
+                                    val offscreenRightX = (cameraWorldX + visibleWorldWidth + 260f)
+                                        .coerceIn(playerWorldX + 760f, WORLD_MAX_X - 20f)
+                                    facingRight = true
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_1_UNIT089_ENTER,
                                         stepTimerSec = 0f,
                                         dimScreenActive = true,
                                         guideVisible = true,
-                                        guideWorldX = playerWorldX + 540f,
+                                        guideWorldX = offscreenRightX,
                                         guideFacingRight = false,
                                         guideWalking = true
                                     )
@@ -951,7 +1002,8 @@ fun StoryGameScreen(
 
                             TutorialStep.STEP_1_UNIT089_ENTER -> {
                                 val targetX = playerWorldX + 170f
-                                val nextX = (tut.guideWorldX - 240f * simDt).coerceAtLeast(targetX)
+                                val nextX = (tut.guideWorldX - 320f * simDt).coerceAtLeast(targetX)
+                                facingRight = true
                                 if (nextX <= targetX + 1f) {
                                     tut = tut.copy(
                                         guideWorldX = targetX,
@@ -972,7 +1024,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_1_MOVE_PRACTICE -> {
-                                val faceRight = playerWorldX > tut.guideWorldX
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 15.0f) {
                                     val safeOffsetWorld = (560f / worldToPixelScale).coerceAtLeast(540f)
                                     val dogeX = (playerWorldX + safeOffsetWorld).coerceIn(WORLD_MIN_X + 300f, WORLD_MAX_X - 300f)
@@ -995,17 +1047,17 @@ fun StoryGameScreen(
                                         step = TutorialStep.STEP_2_CAMERA_TO_DOGE,
                                         stepTimerSec = 0f,
                                         dimScreenActive = false,
-                                        guideVisible = false,
+                                        guideVisible = true,
                                         isChatboxVisible = false,
-                                        dismissChatOnMove = false,
-                                        guideFacingRight = faceRight
+                                        dismissChatOnMove = false
                                     )
                                 } else {
-                                    tut = tut.copy(stepTimerSec = nextTimer, guideFacingRight = faceRight)
+                                    tut = tut.copy(stepTimerSec = nextTimer)
                                 }
                             }
 
                             TutorialStep.STEP_2_CAMERA_TO_DOGE -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 3.0f) {
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_2_CAMERA_RETURN,
@@ -1017,6 +1069,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_2_CAMERA_RETURN -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 0.78f) {
                                     tutorialState = tut
                                     openTutorialChatPages(
@@ -1031,29 +1084,26 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_2_DIALOGUE -> {
-                                tut = tut.copy(
-                                    stepTimerSec = nextTimer,
-                                    guideFacingRight = playerWorldX > tut.guideWorldX
-                                )
+                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_2_FIGHT_DOGE -> {
-                                val faceRight = playerWorldX > tut.guideWorldX
+                                tut = updateGuideCompanionPose(tut)
                                 val dogeDefeated = activeEnemies.none {
                                     it.currentHp > 0 && it.state != UnitCombatState.DYING
                                 }
                                 if (dogeDefeated) {
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_2_POST_KILL_DELAY,
-                                        stepTimerSec = 0f,
-                                        guideFacingRight = faceRight
+                                        stepTimerSec = 0f
                                     )
                                 } else {
-                                    tut = tut.copy(stepTimerSec = nextTimer, guideFacingRight = faceRight)
+                                    tut = tut.copy(stepTimerSec = nextTimer)
                                 }
                             }
 
                             TutorialStep.STEP_2_POST_KILL_DELAY -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 3.0f) {
                                     val baseOffsetWorld = (560f / worldToPixelScale).coerceAtLeast(540f)
                                     val firstDogeX = (playerWorldX + baseOffsetWorld).coerceIn(WORLD_MIN_X + 320f, WORLD_MAX_X - 460f)
@@ -1085,6 +1135,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_3_CAMERA_TO_3_DOGES -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 2.0f) {
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_3_CAMERA_RETURN,
@@ -1096,6 +1147,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_3_CAMERA_RETURN -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 0.78f) {
                                     tutorialState = tut
                                     openTutorialChatPages(
@@ -1111,13 +1163,11 @@ fun StoryGameScreen(
 
                             TutorialStep.STEP_3_DIALOGUE,
                             TutorialStep.STEP_3_SUMMON_AXE_CAT -> {
-                                tut = tut.copy(
-                                    stepTimerSec = nextTimer,
-                                    guideFacingRight = playerWorldX > tut.guideWorldX
-                                )
+                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_3_FIGHT_3_DOGES -> {
+                                tut = updateGuideCompanionPose(tut)
                                 val allThreeDogesDead = activeEnemies.none {
                                     it.currentHp > 0 && it.state != UnitCombatState.DYING
                                 }
@@ -1138,6 +1188,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_3_AXE_SUDDEN_DEATH_BEAT -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 0.85f) {
                                     tutorialState = tut
                                     openTutorialChatPages(
@@ -1152,10 +1203,11 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_3_AXE_DEATH_DIALOGUE -> {
-                                tut = tut.copy(stepTimerSec = nextTimer)
+                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_3_IDLE_5S -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 5.0f) {
                                     val npDropX = (playerWorldX + 125f).coerceIn(WORLD_MIN_X + 120f, WORLD_MAX_X - 120f)
                                     droppedNpItems.add(
@@ -1180,10 +1232,11 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_4_NP_DROP_DIALOGUE -> {
-                                tut = tut.copy(stepTimerSec = nextTimer)
+                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_4_COLLECT_NP -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (currentMatchNp >= 1) {
                                     touchMoveDirection = 0
                                     tut = tut.copy(
@@ -1197,10 +1250,11 @@ fun StoryGameScreen(
 
                             TutorialStep.STEP_4_CLICK_RED_BOOK,
                             TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK -> {
-                                tut = tut.copy(stepTimerSec = nextTimer)
+                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_4_RED_BOOK_COOLDOWN_3S -> {
+                                tut = updateGuideCompanionPose(tut)
                                 if (nextTimer >= 3.0f) {
                                     touchMoveDirection = 0
                                     tutorialState = tut
@@ -1216,11 +1270,11 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_4_EXPLANATION_DIALOGUE -> {
-                                tut = tut.copy(stepTimerSec = nextTimer)
+                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_4_UNIT089_EXIT -> {
-                                val nextX = tut.guideWorldX + 440f * simDt
+                                val nextX = tut.guideWorldX + 460f * simDt
                                 val visibleWorldWidth = if (viewportWidthPx > 0f && worldToPixelScale > 0f) {
                                     viewportWidthPx / worldToPixelScale
                                 } else {
@@ -2526,7 +2580,7 @@ fun StoryGameScreen(
             )
         }
 
-        // Chỉ số Cost riêng cho Bước 3 & 4 của Tutorial (khi 5 ô slot hiện ra với 400/1500 đứng yên)
+        // Chỉ số Cost riêng cho Bước 3 & 4 của Tutorial
         AnimatedVisibility(
             visible = showTutorialCostOnly,
             enter = fadeIn(tween(240)),
@@ -2545,7 +2599,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 2. HUD góc trên (chỉ hiện đầy đủ khi trận đánh thật bắt đầu)
+        // 2. HUD góc trên
         AnimatedVisibility(
             visible = showTopHud,
             enter = fadeIn(tween(260)),
@@ -2914,7 +2968,6 @@ fun StoryGameScreen(
                                             )
                                         )
 
-                                        // Khi gọi Axe Cat ở Bước 3: 3 con Doge đồng thời tiến về phía trước!
                                         if (isTutorialMode && tutorialState.step == TutorialStep.STEP_3_SUMMON_AXE_CAT) {
                                             tutorialStationaryEnemyIds.clear()
                                             tutorialState = tutorialState.copy(
@@ -3113,7 +3166,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 5. Lớp phủ UI của Tutorial (Chatbox ???, Nút SKIP, Bước 5 nhân vật "????", Cửa kéo đóng lại)
+        // 5. Lớp phủ UI của Tutorial
         if (isTutorialMode) {
             StoryTutorialOverlayLayer(
                 state = tutorialState,
