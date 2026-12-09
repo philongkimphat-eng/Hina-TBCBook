@@ -130,7 +130,7 @@ fun StoryTutorialOverlayLayer(
             )
         }
 
-        // 3. Bước 5: Màn hình đen + Textbox Visual Novel của nhân vật "????" (giống StoryVnScreen)
+        // 3. Bước 5: Màn hình đen + Textbox Visual Novel của nhân vật "????"
         val isStep5BlackPhase = state.step == TutorialStep.STEP_5_OUTRO_VN_TEXTBOX ||
             state.step == TutorialStep.STEP_5_BLACK_WAIT_5S ||
             state.step == TutorialStep.STEP_5_END_SFX_AND_DOOR
@@ -321,39 +321,26 @@ private fun TbcUnit089Chatbox(
                 .padding(3.dp)
                 .clip(RoundedCornerShape(11.dp))
                 .border(2.dp, TbcPalette.GoldMid, RoundedCornerShape(11.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Avatar bên trái: Icon chính thức của Unit 089 Form 2
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(62.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(TbcPalette.WoodMid, TbcPalette.WoodDark)
-                        )
-                    )
-                    .border(2.2.dp, TbcPalette.Ink, RoundedCornerShape(10.dp))
-                    .padding(4.dp)
-            ) {
-                if (guideIcon != null) {
-                    Image(
-                        bitmap = guideIcon,
-                        contentDescription = TUTORIAL_GUIDE_DISPLAY_NAME,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = TUTORIAL_GUIDE_DISPLAY_NAME,
-                        color = TbcPalette.GoldTop,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
+            // Icon trần trụi & phóng to, không đóng khung viền
+            if (guideIcon != null) {
+                Image(
+                    bitmap = guideIcon,
+                    contentDescription = TUTORIAL_GUIDE_DISPLAY_NAME,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(76.dp)
+                )
+            } else {
+                Text(
+                    text = TUTORIAL_GUIDE_DISPLAY_NAME,
+                    color = TbcPalette.Ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                )
             }
 
             Column(
@@ -396,7 +383,7 @@ private fun TbcUnit089Chatbox(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 46.dp)
+                        .heightIn(min = 48.dp)
                         .padding(end = 18.dp)
                 ) {
                     Text(
@@ -479,7 +466,6 @@ private fun TutorialOutroBlackAndTextbox(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Gradient đáy giống hệt StoryVnScreen
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -495,7 +481,6 @@ private fun TutorialOutroBlackAndTextbox(
                         )
                 )
 
-                // Textbox Visual Novel của nhân vật "????"
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
