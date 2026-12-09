@@ -264,7 +264,7 @@ fun StoryGameScreen(
     val floatingTexts = remember(battleAttemptSeed) { mutableStateListOf<FloatingCombatText>() }
     var nextInstanceId by remember(battleAttemptSeed) { mutableLongStateOf(100L) }
 
-    // Khởi tạo kẻ thù đầu trận: nếu không phải Tutorial thì spawn Boss ngay; Tutorial sẽ spawn ở cuối Bước 4
+    // Khởi tạo kẻ thù đầu trận: nếu không phải Tutorial thì spawn Boss ngay; Tutorial sẽ spawn ở cuối Bước 4 hoặc khi nhấn SKIP
     LaunchedEffect(battleAttemptSeed, stageRoster.bossStats, isTutorialMode) {
         activeEnemies.clear()
         tutorialStationaryEnemyIds.clear()
@@ -303,16 +303,16 @@ fun StoryGameScreen(
         }
     }
 
-    // Nạp animation của Unit 089 cho chế độ Tutorial
+    // Nạp animation Form 2 của nhân vật ??? (Unit 089) cho chế độ Tutorial
     var guide089Bundle by remember(animLoader, isTutorialMode) {
         mutableStateOf<UnitAnimBundle?>(null)
     }
     LaunchedEffect(animLoader, isTutorialMode) {
         if (!isTutorialMode || animLoader == null) return@LaunchedEffect
         guide089Bundle = withContext(Dispatchers.IO) {
-            animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, 0)
-                ?: animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, 1)
+            animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, TUTORIAL_GUIDE_FORM_INDEX)
                 ?: animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, 2)
+                ?: animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, 0)
         }
     }
 
@@ -354,6 +354,9 @@ fun StoryGameScreen(
     var bahamutForm2Icon by remember(iconLoader, animLoader, bahamutStats.unitId) {
         mutableStateOf<ImageBitmap?>(null)
     }
+    var guide089Form2Icon by remember(iconLoader, animLoader, isTutorialMode) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
     var bossIcon by remember(animLoader, stageRoster.bossStats.unitId) {
         mutableStateOf<ImageBitmap?>(null)
     }
@@ -361,9 +364,9 @@ fun StoryGameScreen(
         mutableStateOf<ImageBitmap?>(null)
     }
     val normalCatIcons = remember { mutableStateMapOf<Int, ImageBitmap>() }
-    LaunchedEffect(iconLoader, animLoader, bahamutStats.unitId, stageRoster.bossStats.unitId) {
+    LaunchedEffect(iconLoader, animLoader, bahamutStats.unitId, stageRoster.bossStats.unitId, isTutorialMode) {
         normalCatIcons.clear()
-        val (bIcon, eIcon, evaIcon, nIcons) = withContext(Dispatchers.IO) {
+        val (bIcon, gIcon, eIcon, evaIcon, nIcons) = withContext(Dispatchers.IO) {
             val b = StoryUnitStatsResolver.loadUnitIconBitmap(
                 context = context,
                 iconLoader = iconLoader,
@@ -371,6 +374,23 @@ fun StoryGameScreen(
                 catId = bahamutStats.unitId,
                 formIndex = bahamutStats.formIndex
             )
+            val g = if (isTutorialMode) {
+                StoryUnitStatsResolver.loadUnitIconBitmap(
+                    context = context,
+                    iconLoader = iconLoader,
+                    animLoader = animLoader,
+                    catId = TUTORIAL_GUIDE_CAT_ID,
+                    formIndex = TUTORIAL_GUIDE_FORM_INDEX
+                ) ?: StoryUnitStatsResolver.loadUnitIconBitmap(
+                    context = context,
+                    iconLoader = iconLoader,
+                    animLoader = animLoader,
+                    catId = TUTORIAL_GUIDE_CAT_ID,
+                    formIndex = 0
+                )
+            } else {
+                null
+            }
             val e = StoryUnitStatsResolver.loadEnemyIconBitmap(
                 context = context,
                 animLoader = animLoader,
@@ -394,9 +414,10 @@ fun StoryGameScreen(
                 )
                 if (ic != null) map[catId] = ic
             }
-            Quadruple(b, e, eva, map)
+            Quintuple(b, g, e, eva, map)
         }
         bahamutForm2Icon = bIcon
+        guide089Form2Icon = gIcon
         bossIcon = eIcon
         eva02Form1Icon = evaIcon
         normalCatIcons.putAll(nIcons)
@@ -426,11 +447,77 @@ fun StoryGameScreen(
         if (activeMoveDir < 0) facingRight = false
         if (activeMoveDir > 0) facingRight = true
         if (isTutorialMode && activeMoveDir != 0 && tutorialState.dismissChatOnMove && tutorialState.isChatboxVisible) {
-            tutorialState = tutorialState.copy(isChatboxVisible = false)
+            tutorialState = tutorialState.copy(
+                isChatboxVisible = false,
+                dimScreenActive = false,
+                guideVisible = false,
+                dismissChatOnMove = false
+            )
         }
     }
 
-    // Hàm mở chuỗi Chatbox của Unit 089
+    // Chuyển trực tiếp sang trận đấu thật với Boss Hippoe (khi kết thúc Bước 4 hoặc khi nhấn SKIP)
+    fun enterRealHippoeBattle(skipped: Boolean) {
+        touchMoveDirection = 0
+        isPaused = false
+        isRedBookOverlayOpen = false
+        skillState = StorySkillRuntimeState()
+        cooldownRemainingMap.clear()
+        summonedUnits.clear()
+        droppedNpItems.clear()
+        activeEnemies.clear()
+        tutorialStationaryEnemyIds.clear()
+
+        if (skipped) {
+            playerWorldX = WORLD_CENTER_X
+            playerEffectiveMaxHp = bahamutStats.maxHp
+            playerHp = bahamutStats.maxHp
+            playerRemainingKbs = bahamutStats.knockbacks
+            playerState = UnitCombatState.IDLE
+            facingRight = true
+            currentAnimFrame = 0f
+            playerTbaTimerFrames = 0f
+            playerFiredHits = emptySet()
+            currentWalletCostFloat = 150f
+            remainingMatchTimeSec = MATCH_TIME_LIMIT_SEC
+            currentMatchNp = 0
+            for (id in 0..4) {
+                catBattleLevels[id] = 1
+            }
+        }
+
+        val boss = stageRoster.bossStats
+        activeEnemies.add(
+            ActiveEnemyUnit(
+                instanceId = 1L,
+                stats = boss,
+                isBoss = true,
+                worldX = BOSS_SPAWN_RIGHT_X,
+                currentHp = boss.maxHp,
+                remainingKbs = boss.knockbacks,
+                state = UnitCombatState.WALK
+            )
+        )
+
+        tutorialState = TutorialRuntimeState(
+            step = TutorialStep.TUTORIAL_REAL_BATTLE,
+            stepTimerSec = 0f,
+            isSkipped = skipped,
+            guideVisible = false,
+            guideWalking = false
+        )
+    }
+
+    // Hiện banner cảnh báo Boss khi bước vào TUTORIAL_REAL_BATTLE
+    LaunchedEffect(isTutorialMode, tutorialState.step) {
+        if (isTutorialMode && tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
+            showBossIntroBanner = true
+            delay(2400L)
+            showBossIntroBanner = false
+        }
+    }
+
+    // Hàm mở chuỗi Chatbox của ??? (kèm hiện nhân vật ??? bên cạnh người chơi và làm tối mờ màn hình)
     fun openTutorialChatPages(
         pages: List<TutorialChatBoxPage>,
         nextStep: TutorialStep,
@@ -446,11 +533,16 @@ fun StoryGameScreen(
             storyAudio.playTutorialAlertSfx()
             shiverNonce += 1
         }
+        val spawnGuideX = (playerWorldX + 170f).coerceIn(WORLD_MIN_X + 80f, WORLD_MAX_X - 80f)
         tutorialTypewriterCarry = 0f
         tutorialState = tutorialState.copy(
             step = nextStep,
             stepTimerSec = 0f,
             dimScreenActive = dimScreen,
+            guideVisible = true,
+            guideWorldX = if (tutorialState.guideVisible) tutorialState.guideWorldX else spawnGuideX,
+            guideFacingRight = false,
+            guideWalking = false,
             isChatboxVisible = true,
             chatPages = pages,
             chatPageIndex = 0,
@@ -461,13 +553,12 @@ fun StoryGameScreen(
         )
     }
 
-    // Xử lý khi người chơi chạm vào Chatbox của Unit 089
+    // Xử lý khi người chơi chạm vào Chatbox của ???
     fun handleAdvanceTutorialChat() {
         val st = tutorialState
         val page = st.currentChatPage ?: return
         val currentSeg = page.segments.getOrNull(st.chatSegmentIndex).orEmpty()
 
-        // Nếu chữ đang chạy thì hiện đầy đủ đoạn hiện tại ngay lập tức
         if (st.revealedCharsInSegment < currentSeg.length) {
             tutorialTypewriterCarry = 0f
             tutorialState = st.copy(revealedCharsInSegment = currentSeg.length)
@@ -477,7 +568,6 @@ fun StoryGameScreen(
         storyAudio.playStoryTapSfx()
         tutorialTypewriterCarry = 0f
 
-        // Nếu còn đoạn tiếp theo trong cùng hộp chat
         if (st.chatSegmentIndex + 1 < page.segments.size) {
             tutorialState = st.copy(
                 chatSegmentIndex = st.chatSegmentIndex + 1,
@@ -486,7 +576,6 @@ fun StoryGameScreen(
             return
         }
 
-        // Nếu còn hộp chat tiếp theo trong chuỗi hội thoại
         if (st.chatPageIndex + 1 < st.chatPages.size) {
             val nextIdx = st.chatPageIndex + 1
             val nextPage = st.chatPages[nextIdx]
@@ -511,13 +600,13 @@ fun StoryGameScreen(
             return
         }
 
-        // Đã đọc xong toàn bộ hộp thoại của bước hiện tại -> chuyển sang giai đoạn hành động kế tiếp
         when (st.step) {
             TutorialStep.STEP_2_DIALOGUE -> {
                 tutorialState = st.copy(
                     step = TutorialStep.STEP_2_FIGHT_DOGE,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
+                    guideVisible = false,
                     isChatboxVisible = false,
                     chatPages = emptyList()
                 )
@@ -527,6 +616,7 @@ fun StoryGameScreen(
                     step = TutorialStep.STEP_3_SUMMON_AXE_CAT,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
+                    guideVisible = false,
                     isChatboxVisible = false,
                     chatPages = emptyList()
                 )
@@ -536,6 +626,7 @@ fun StoryGameScreen(
                     step = TutorialStep.STEP_3_IDLE_5S,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
+                    guideVisible = false,
                     isChatboxVisible = false,
                     chatPages = emptyList()
                 )
@@ -545,6 +636,7 @@ fun StoryGameScreen(
                     step = TutorialStep.STEP_4_COLLECT_NP,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
+                    guideVisible = false,
                     isChatboxVisible = false,
                     chatPages = emptyList()
                 )
@@ -554,6 +646,7 @@ fun StoryGameScreen(
                     step = TutorialStep.STEP_4_UNIT089_EXIT,
                     stepTimerSec = 0f,
                     dimScreenActive = false,
+                    guideVisible = true,
                     isChatboxVisible = false,
                     chatPages = emptyList(),
                     guideFacingRight = true,
@@ -563,6 +656,7 @@ fun StoryGameScreen(
             else -> {
                 tutorialState = st.copy(
                     dimScreenActive = false,
+                    guideVisible = false,
                     isChatboxVisible = false
                 )
             }
@@ -604,7 +698,6 @@ fun StoryGameScreen(
             return
         }
 
-        // Kết thúc toàn bộ thoại nhân vật "????" -> Màn hình đen tĩnh 5 giây
         tutorialState = st.copy(
             step = TutorialStep.STEP_5_BLACK_WAIT_5S,
             stepTimerSec = 0f,
@@ -685,7 +778,6 @@ fun StoryGameScreen(
             val ally = summonedUnits[index]
             if (ally.currentHp <= 0 || ally.state == UnitCombatState.KNOCKBACK) return
 
-            // Trong Bước 3, đảm bảo Axe Cat hạ gục trọn vẹn cả 3 Doge trước khi đột tử theo kịch bản
             val effectiveDmg = if (isTutorialMode && tutorialState.step == TutorialStep.STEP_3_FIGHT_3_DOGES) {
                 1
             } else {
@@ -801,7 +893,7 @@ fun StoryGameScreen(
                     }
                     val bodyBlockGapWorld = BOSS_BODY_BLOCK_GAP_PX / worldToPixelScale
 
-                    // Cập nhật hiệu ứng gõ chữ (Typewriter) cho Tutorial Chatbox & Outro Textbox
+                    // Cập nhật hiệu ứng gõ chữ (Typewriter)
                     if (isTutorialMode) {
                         val tut = tutorialState
                         if (tut.isChatboxVisible && tut.isCurrentChatSegmentTyping) {
@@ -831,7 +923,7 @@ fun StoryGameScreen(
                     }
 
                     // Cập nhật State Machine của Tutorial
-                    if (isTutorialMode && outcome == BattleOutcome.ONGOING && !tutorialState.isSkipped) {
+                    if (isTutorialMode && outcome == BattleOutcome.ONGOING) {
                         var tut = tutorialState
                         val nextTimer = tut.stepTimerSec + simDt
                         val nextGuideAnim = tut.guideAnimFrame + dtFrames
@@ -846,6 +938,7 @@ fun StoryGameScreen(
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_1_UNIT089_ENTER,
                                         stepTimerSec = 0f,
+                                        dimScreenActive = true,
                                         guideVisible = true,
                                         guideWorldX = playerWorldX + 540f,
                                         guideFacingRight = false,
@@ -869,7 +962,7 @@ fun StoryGameScreen(
                                     openTutorialChatPages(
                                         pages = StoryTutorialScript.step1MovementPages(resolvedPlayerName),
                                         nextStep = TutorialStep.STEP_1_MOVE_PRACTICE,
-                                        dimScreen = false,
+                                        dimScreen = true,
                                         dismissOnMove = true
                                     )
                                     tut = tutorialState
@@ -881,7 +974,6 @@ fun StoryGameScreen(
                             TutorialStep.STEP_1_MOVE_PRACTICE -> {
                                 val faceRight = playerWorldX > tut.guideWorldX
                                 if (nextTimer >= 15.0f) {
-                                    // Hết 15s -> Spawn 1 Doge ngoài tầm đánh 450 của Bahamut và lia camera sang 3s
                                     val safeOffsetWorld = (560f / worldToPixelScale).coerceAtLeast(540f)
                                     val dogeX = (playerWorldX + safeOffsetWorld).coerceIn(WORLD_MIN_X + 300f, WORLD_MAX_X - 300f)
                                     val dogeId = nextInstanceId++
@@ -902,6 +994,8 @@ fun StoryGameScreen(
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_2_CAMERA_TO_DOGE,
                                         stepTimerSec = 0f,
+                                        dimScreenActive = false,
+                                        guideVisible = false,
                                         isChatboxVisible = false,
                                         dismissChatOnMove = false,
                                         guideFacingRight = faceRight
@@ -961,7 +1055,6 @@ fun StoryGameScreen(
 
                             TutorialStep.STEP_2_POST_KILL_DELAY -> {
                                 if (nextTimer >= 3.0f) {
-                                    // Sau 3s -> Spawn 3 Doge xếp hàng và lia camera vào con ở giữa 2s
                                     val baseOffsetWorld = (560f / worldToPixelScale).coerceAtLeast(540f)
                                     val firstDogeX = (playerWorldX + baseOffsetWorld).coerceIn(WORLD_MIN_X + 320f, WORLD_MAX_X - 460f)
                                     val middleDogeX = firstDogeX + 76f
@@ -1029,7 +1122,6 @@ fun StoryGameScreen(
                                     it.currentHp > 0 && it.state != UnitCombatState.DYING
                                 }
                                 if (allThreeDogesDead) {
-                                    // Ngay khi hạ xong 3 Doge -> Axe Cat đột tử & slot tiếp tục khóa
                                     val axeUnit = summonedUnits.firstOrNull()
                                     if (axeUnit != null) {
                                         combatSfx.playPlayerKoSfx()
@@ -1065,7 +1157,6 @@ fun StoryGameScreen(
 
                             TutorialStep.STEP_3_IDLE_5S -> {
                                 if (nextTimer >= 5.0f) {
-                                    // Rơi 1 NP trên bản đồ để người chơi nhặt
                                     val npDropX = (playerWorldX + 125f).coerceIn(WORLD_MIN_X + 120f, WORLD_MAX_X - 120f)
                                     droppedNpItems.add(
                                         DroppedNpItem(
@@ -1129,29 +1220,17 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_4_UNIT089_EXIT -> {
-                                val nextX = tut.guideWorldX + 430f * simDt
-                                val exitLimit = cameraWorldX + (viewportWidthPx / worldToPixelScale).coerceAtLeast(1000f) + 260f
-                                if (nextX >= exitLimit || nextTimer >= 2.2f) {
-                                    // Unit 089 đã rời đi -> Mở toàn bộ HUD & thả Boss Hippoe vào trận đấu thật
-                                    tutorialStationaryEnemyIds.clear()
-                                    val boss = stageRoster.bossStats
-                                    activeEnemies.add(
-                                        ActiveEnemyUnit(
-                                            instanceId = 1L,
-                                            stats = boss,
-                                            isBoss = true,
-                                            worldX = BOSS_SPAWN_RIGHT_X,
-                                            currentHp = boss.maxHp,
-                                            remainingKbs = boss.knockbacks,
-                                            state = UnitCombatState.WALK
-                                        )
-                                    )
-                                    tut = tut.copy(
-                                        step = TutorialStep.TUTORIAL_REAL_BATTLE,
-                                        stepTimerSec = 0f,
-                                        guideVisible = false,
-                                        guideWalking = false
-                                    )
+                                val nextX = tut.guideWorldX + 440f * simDt
+                                val visibleWorldWidth = if (viewportWidthPx > 0f && worldToPixelScale > 0f) {
+                                    viewportWidthPx / worldToPixelScale
+                                } else {
+                                    1400f
+                                }
+                                val exitLimit = cameraWorldX + visibleWorldWidth + 320f
+                                if (nextX >= exitLimit || nextTimer >= 8.0f) {
+                                    tutorialState = tut
+                                    enterRealHippoeBattle(skipped = false)
+                                    tut = tutorialState
                                 } else {
                                     tut = tut.copy(
                                         guideWorldX = nextX,
@@ -1208,7 +1287,6 @@ fun StoryGameScreen(
                     val isRealCombatActive = !isTutorialMode || tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE
 
                     if (outcome == BattleOutcome.ONGOING) {
-                        // Cập nhật Sách Xanh Lam (chỉ chạy trong trận chiến thật)
                         if (isRealCombatActive) {
                             var curSkill = skillState
                             var skillChanged = false
@@ -1272,7 +1350,6 @@ fun StoryGameScreen(
                             }
                         }
 
-                        // Giảm cooldown 15s của Sách Đỏ
                         if (redBookCooldownRemainingSec > 0f) {
                             val nextRedCd = (redBookCooldownRemainingSec - simDt).coerceAtLeast(0f)
                             redBookCooldownRemainingSec = nextRedCd
@@ -1281,7 +1358,6 @@ fun StoryGameScreen(
                             }
                         }
 
-                        // Sinh NP rơi ngẫu nhiên trong trận chiến thật
                         if (isRealCombatActive) {
                             npSpawnTimerSec -= simDt
                             if (npSpawnTimerSec <= 0f) {
@@ -1329,7 +1405,6 @@ fun StoryGameScreen(
                             }
                         }
 
-                        // Đếm ngược thời gian trận 05:00 trong trận chiến thật
                         if (isRealCombatActive) {
                             val nextTime = (remainingMatchTimeSec - simDt).coerceAtLeast(0f)
                             remainingMatchTimeSec = nextTime
@@ -1339,13 +1414,11 @@ fun StoryGameScreen(
                             }
                         }
 
-                        // Hồi +50 cost/s khi được phép
                         if (!isTutorialMode || tutorialState.isCostRegenActive) {
                             currentWalletCostFloat = (currentWalletCostFloat + COST_REGEN_PER_SEC * simDt)
                                 .coerceIn(0f, MAX_WALLET_COST.toFloat())
                         }
 
-                        // Giảm cooldown của 5 slot Normal Cat
                         if (cooldownRemainingMap.isNotEmpty()) {
                             val keys = cooldownRemainingMap.keys.toList()
                             for (id in keys) {
@@ -1360,7 +1433,6 @@ fun StoryGameScreen(
                             }
                         }
 
-                        // Triệu hồi định kỳ quái nhỏ trong trận chiến thật
                         if (isRealCombatActive && stageRoster.mobPool.isNotEmpty()) {
                             mobSpawnTimerSec -= simDt
                             if (mobSpawnTimerSec <= 0f) {
@@ -1660,7 +1732,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 5. Cập nhật Boss & Quái nhỏ (bao gồm Doge đứng yên ở Bước 2 & Bước 3)
+                    // 5. Cập nhật Boss & Quái nhỏ
                     if (activeEnemies.isNotEmpty()) {
                         for (i in activeEnemies.indices.reversed()) {
                             if (i !in activeEnemies.indices) continue
@@ -1808,7 +1880,6 @@ fun StoryGameScreen(
                                     )
                                 }
                             } else if (isStationaryTutorialEnemy) {
-                                // Doge ở Bước 2 & Bước 3 đứng yên tại vị trí được triệu hồi
                                 activeEnemies[i] = enemy.copy(
                                     state = UnitCombatState.IDLE,
                                     animFrame = enemy.animFrame + dtFrames
@@ -1979,6 +2050,7 @@ fun StoryGameScreen(
             outcome == BattleOutcome.DEFEAT_TIMEOUT
 
     val showTopHud = !isCinematicOrEndOverlay && (!isTutorialMode || tutorialState.showTopHudBars)
+    val showTutorialCostOnly = !isCinematicOrEndOverlay && isTutorialMode && !tutorialState.showTopHudBars && tutorialState.showCostCounter
     val showBottomBar = !isCinematicOrEndOverlay && (!isTutorialMode ||
         tutorialState.showBottomCatSlots ||
         tutorialState.showBlueBook ||
@@ -2007,7 +2079,6 @@ fun StoryGameScreen(
                             return@awaitEachGesture
                         }
 
-                        // Kiểm tra chạm nhặt đồng xu NP
                         val baseScale = size.height / TBC_VIEW_HEIGHT_UNITS
                         val scale = baseScale * cameraZoom
                         val baseGroundY = size.height * 0.77f
@@ -2187,7 +2258,7 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Unit 089 hướng dẫn trên sân đấu (trong chế độ Tutorial)
+            // Vẽ ??? (Unit 089 Form 2) hướng dẫn trên sân đấu
             val gBundle = guide089Bundle
             val gMetrics = guide089Metrics
             if (isTutorialMode && tutorialState.guideVisible && gBundle != null && gMetrics != null) {
@@ -2455,7 +2526,26 @@ fun StoryGameScreen(
             )
         }
 
-        // 2. HUD góc trên (Chỉ hiện ở trận thường hoặc khi Tutorial bước vào giai đoạn đánh thật với Hippoe)
+        // Chỉ số Cost riêng cho Bước 3 & 4 của Tutorial (khi 5 ô slot hiện ra với 400/1500 đứng yên)
+        AnimatedVisibility(
+            visible = showTutorialCostOnly,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(240)),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 16.dp, top = 14.dp)
+        ) {
+            TbcOutlinedText(
+                text = "$currentCostInt / $MAX_WALLET_COST",
+                fontSize = 18.sp,
+                fillColor = Color(0xFFFFEA00),
+                outlineColor = TbcPalette.Ink,
+                strokeWidthDp = 3.dp,
+                textAlign = TextAlign.Start
+            )
+        }
+
+        // 2. HUD góc trên (chỉ hiện đầy đủ khi trận đánh thật bắt đầu)
         AnimatedVisibility(
             visible = showTopHud,
             enter = fadeIn(tween(260)),
@@ -2743,7 +2833,6 @@ fun StoryGameScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Cuốn sách Xanh Lam bên trái slot 1
                 if (!isTutorialMode || tutorialState.showBlueBook) {
                     NakedBlueBookSlot(
                         bookBitmap = skillAssets?.blueBookBitmap,
@@ -2768,7 +2857,6 @@ fun StoryGameScreen(
                     )
                 }
 
-                // 5 Slot Normal Cat
                 if (!isTutorialMode || tutorialState.showBottomCatSlots) {
                     normalCatSlots.forEach { baseCatStats ->
                         val currentLv = (catBattleLevels[baseCatStats.unitId] ?: 1).coerceIn(1, MAX_BATTLE_CAT_LEVEL)
@@ -2826,8 +2914,9 @@ fun StoryGameScreen(
                                             )
                                         )
 
-                                        // Ở Bước 3: ngay khi gọi Axe Cat xong, khóa toàn bộ slot & chuyển sang giai đoạn Axe Cat đánh 3 Doge
+                                        // Khi gọi Axe Cat ở Bước 3: 3 con Doge đồng thời tiến về phía trước!
                                         if (isTutorialMode && tutorialState.step == TutorialStep.STEP_3_SUMMON_AXE_CAT) {
+                                            tutorialStationaryEnemyIds.clear()
                                             tutorialState = tutorialState.copy(
                                                 step = TutorialStep.STEP_3_FIGHT_3_DOGES,
                                                 stepTimerSec = 0f
@@ -2853,39 +2942,60 @@ fun StoryGameScreen(
                                     strokeWidthDp = 1.8.dp
                                 )
                             }
+
+                            // Mũi tên gắn thẳng vào chính giữa phía trên Slot 3 (Axe Cat)
+                            if (isTutorialMode && tutorialState.showSlot3Arrow && leveledStats.unitId == 2) {
+                                TutorialBounceArrowBadge(
+                                    label = "GỌI MÈO RÌU!",
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .offset(y = (-64).dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                // Cuốn sách Đỏ bên phải slot 5
+                // Cuốn sách Đỏ bên phải slot 5 + Mũi tên gắn thẳng chính giữa Sách Đỏ
                 if (!isTutorialMode || tutorialState.showRedBook) {
-                    NakedRedBookSlot(
-                        bookBitmap = skillAssets?.redBookBitmap,
-                        cooldownRemainingSec = redBookCooldownRemainingSec,
-                        isOverlayOpen = isRedBookOverlayOpen,
-                        onOpenUpgradeOverlay = {
-                            if (outcome == BattleOutcome.ONGOING &&
-                                !isPaused &&
-                                redBookCooldownRemainingSec <= 0f &&
-                                !skillState.isOverlayOpen
-                            ) {
-                                touchMoveDirection = 0
-                                combatSfx.playSkillOpenSfx { storyAudio.playStoryTapSfx() }
-                                isRedBookOverlayOpen = true
-                                if (isTutorialMode && tutorialState.step == TutorialStep.STEP_4_CLICK_RED_BOOK) {
-                                    tutorialState = tutorialState.copy(
-                                        step = TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK,
-                                        stepTimerSec = 0f
-                                    )
+                    Box {
+                        NakedRedBookSlot(
+                            bookBitmap = skillAssets?.redBookBitmap,
+                            cooldownRemainingSec = redBookCooldownRemainingSec,
+                            isOverlayOpen = isRedBookOverlayOpen,
+                            onOpenUpgradeOverlay = {
+                                if (outcome == BattleOutcome.ONGOING &&
+                                    !isPaused &&
+                                    redBookCooldownRemainingSec <= 0f &&
+                                    !skillState.isOverlayOpen
+                                ) {
+                                    touchMoveDirection = 0
+                                    combatSfx.playSkillOpenSfx { storyAudio.playStoryTapSfx() }
+                                    isRedBookOverlayOpen = true
+                                    if (isTutorialMode && tutorialState.step == TutorialStep.STEP_4_CLICK_RED_BOOK) {
+                                        tutorialState = tutorialState.copy(
+                                            step = TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK,
+                                            stepTimerSec = 0f
+                                        )
+                                    }
+                                }
+                            },
+                            onLockedTap = {
+                                if (outcome == BattleOutcome.ONGOING && !isPaused) {
+                                    combatSfx.playCooldownLockedSfx()
                                 }
                             }
-                        },
-                        onLockedTap = {
-                            if (outcome == BattleOutcome.ONGOING && !isPaused) {
-                                combatSfx.playCooldownLockedSfx()
-                            }
+                        )
+
+                        if (isTutorialMode && tutorialState.showRedBookArrow) {
+                            TutorialBounceArrowBadge(
+                                label = "MỞ SÁCH ĐỎ!",
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .offset(y = (-64).dp)
+                            )
                         }
-                    )
+                    }
                 }
             }
         }
@@ -2976,7 +3086,6 @@ fun StoryGameScreen(
                         catBattleLevels[catId] = oldLv + actualGain
                         combatSfx.playSkillApplySfx { storyAudio.playStoryTapSfx() }
 
-                        // Trong Bước 4 Tutorial: sau khi nâng cấp 1 đồng minh -> tự động thoát bảng Sách Đỏ & đếm 3s cooldown
                         if (isTutorialMode && tutorialState.step == TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK) {
                             isRedBookOverlayOpen = false
                             redBookCooldownRemainingSec = RED_BOOK_COOLDOWN_DURATION_SEC
@@ -3004,30 +3113,18 @@ fun StoryGameScreen(
             )
         }
 
-        // 5. Lớp phủ UI của Tutorial (Chatbox Unit 089, Mũi tên Slot 3 / Book Đỏ, Nút SKIP, Bước 5 nhân vật "????", Cửa kéo đóng lại)
+        // 5. Lớp phủ UI của Tutorial (Chatbox ???, Nút SKIP, Bước 5 nhân vật "????", Cửa kéo đóng lại)
         if (isTutorialMode) {
             StoryTutorialOverlayLayer(
                 state = tutorialState,
                 username = resolvedPlayerName,
-                guideBundle = guide089Bundle,
+                guideIcon = guide089Form2Icon,
                 onAdvanceChatTap = { handleAdvanceTutorialChat() },
                 onAdvanceOutroTap = { handleAdvanceTutorialOutro() },
                 onSkipTutorial = {
-                    if (!tutorialState.isClosingDoorActive) {
+                    if (tutorialState.isSkipButtonVisible) {
                         storyAudio.playStoryTapSfx()
-                        touchMoveDirection = 0
-                        isPaused = false
-                        isRedBookOverlayOpen = false
-                        skillState = skillState.copy(isOverlayOpen = false)
-                        battleMusic.stopBattleBgm()
-                        battleMusic.stopOutcomeMusic()
-                        tutorialState = tutorialState.copy(
-                            isSkipped = true,
-                            isChatboxVisible = false,
-                            dimScreenActive = false,
-                            isOutroTextboxVisible = false,
-                            isClosingDoorActive = true
-                        )
+                        enterRealHippoeBattle(skipped = true)
                     }
                 },
                 onDoorClosedFinished = {
@@ -3109,7 +3206,6 @@ fun StoryGameScreen(
                 onConfirm = {
                     storyAudio.playStoryTapSfx()
                     if (isTutorialMode) {
-                        // Bước 5 Tutorial: chuyển sang màn hình đen + Textbox nhân vật "????"
                         battleMusic.stopOutcomeMusic()
                         outcome = BattleOutcome.ONGOING
                         tutorialTypewriterCarry = 0f
@@ -3300,11 +3396,12 @@ private fun findTargetsForHit(
     }
 }
 
-private data class Quadruple<A, B, C, D>(
+private data class Quintuple<A, B, C, D, E>(
     val first: A,
     val second: B,
     val third: C,
-    val fourth: D
+    val fourth: D,
+    val fifth: E
 )
 
 private fun loadBasicBattleBackground(context: Context): ImageBitmap? {
