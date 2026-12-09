@@ -50,21 +50,22 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.sin
 
 // ============================================================================
-// 1. NẠP 3 ẢNH PNG: SÁCH XANH LAM (book_blue), SÁCH ĐỎ (book_red), NP (np_icon)
+// 1. NẠP 3 ẢNH PNG TỪ ASSETS (SÁCH XANH LAM, SÁCH ĐỎ, ĐỒNG XU NP)
 // ============================================================================
 
-data class SkillPngAssetBundle(
+data class BattleSkillAssetBundle(
     val blueBookBitmap: ImageBitmap?,
     val redBookBitmap: ImageBitmap?,
     val npIconBitmap: ImageBitmap?
 )
 
-object SkillPngAssetLoader {
+object BattleSkillAssetLoader {
 
-    fun load(context: Context): SkillPngAssetBundle {
+    fun load(context: Context): BattleSkillAssetBundle {
         val blueBook = loadFirstBitmap(
             context,
             listOf(
@@ -89,11 +90,10 @@ object SkillPngAssetLoader {
                 "battle/skill/np_icon.png",
                 "skill/np_icon.png",
                 "icons/np_icon.png",
-                "icons/Talent_6.png",
                 "np_icon.png"
             )
         )
-        return SkillPngAssetBundle(
+        return BattleSkillAssetBundle(
             blueBookBitmap = blueBook,
             redBookBitmap = redBook,
             npIconBitmap = npIcon
@@ -101,9 +101,9 @@ object SkillPngAssetLoader {
     }
 
     private fun loadFirstBitmap(context: Context, paths: List<String>): ImageBitmap? {
-        for (path in paths) {
+        for (p in paths) {
             val bmp = runCatching {
-                context.assets.open(path).use { BitmapFactory.decodeStream(it) }
+                context.assets.open(p).use { BitmapFactory.decodeStream(it) }
             }.getOrNull()
             if (bmp != null) return bmp.asImageBitmap()
         }
@@ -112,20 +112,68 @@ object SkillPngAssetLoader {
 }
 
 // ============================================================================
-// 2. NÚT SÁCH TRẦN TRỤI (KHÔNG VIỀN, KHÔNG KHUNG) + COOLDOWN THANH TIẾN TRÌNH
+// 2. NÚT SÁCH XANH LAM (BÊN TRÁI SLOT 1) & SÁCH ĐỎ (BÊN PHẢI SLOT 5) TRẦN TRỤI
 // ============================================================================
 
 @Composable
-fun NakedPngBookSlot(
+fun NakedBlueBookSlot(
+    bookBitmap: ImageBitmap?,
+    cooldownRemainingSec: Float,
+    isSkillBuffActive: Boolean,
+    onOpenSkillOverlay: () -> Unit,
+    onLockedTap: () -> Unit
+) {
+    NakedBookPngButton(
+        bookBitmap = bookBitmap,
+        fallbackCoverColor = Color(0xFF00B8D4),
+        fallbackSpineColor = Color(0xFF006064),
+        contentDescription = "Sách Kỹ Năng Xanh Lam",
+        cooldownRemainingSec = cooldownRemainingSec,
+        totalCooldownSec = SKILL_COOLDOWN_DURATION_SEC,
+        activeGlow = isSkillBuffActive,
+        barGradientColors = listOf(Color(0xFF00B0FF), Color(0xFF00E5FF)),
+        showCooldownSecondsText = false,
+        onReadyClick = onOpenSkillOverlay,
+        onLockedClick = onLockedTap
+    )
+}
+
+@Composable
+fun NakedRedBookSlot(
+    bookBitmap: ImageBitmap?,
+    cooldownRemainingSec: Float,
+    isOverlayOpen: Boolean,
+    onOpenUpgradeOverlay: () -> Unit,
+    onLockedTap: () -> Unit
+) {
+    NakedBookPngButton(
+        bookBitmap = bookBitmap,
+        fallbackCoverColor = Color(0xFFFF1744),
+        fallbackSpineColor = Color(0xFF880E4F),
+        contentDescription = "Sách Nâng Cấp Đỏ",
+        cooldownRemainingSec = cooldownRemainingSec,
+        totalCooldownSec = RED_BOOK_COOLDOWN_DURATION_SEC,
+        activeGlow = isOverlayOpen,
+        barGradientColors = listOf(Color(0xFFFF5252), Color(0xFFFFD740)),
+        showCooldownSecondsText = true,
+        onReadyClick = onOpenUpgradeOverlay,
+        onLockedClick = onLockedTap
+    )
+}
+
+@Composable
+private fun NakedBookPngButton(
     bookBitmap: ImageBitmap?,
     fallbackCoverColor: Color,
-    fallbackTrimColor: Color,
+    fallbackSpineColor: Color,
     contentDescription: String,
     cooldownRemainingSec: Float,
-    cooldownDurationSec: Float,
-    isActiveHighlight: Boolean,
-    onOpenBook: () -> Unit,
-    onLockedTap: () -> Unit
+    totalCooldownSec: Float,
+    activeGlow: Boolean,
+    barGradientColors: List<Color>,
+    showCooldownSecondsText: Boolean,
+    onReadyClick: () -> Unit,
+    onLockedClick: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val interaction = remember { MutableInteractionSource() }
@@ -133,20 +181,20 @@ fun NakedPngBookSlot(
 
     val isCoolingDown = cooldownRemainingSec > 0f
     val chargeProgress = if (isCoolingDown) {
-        (1f - (cooldownRemainingSec / cooldownDurationSec.coerceAtLeast(0.1f))).coerceIn(0f, 1f)
+        (1f - (cooldownRemainingSec / totalCooldownSec.coerceAtLeast(1f))).coerceIn(0f, 1f)
     } else {
         1f
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "bookFloatAnim")
-    val bobOffsetDp by infiniteTransition.animateFloat(
+    val hoverOffsetY by infiniteTransition.animateFloat(
         initialValue = -1.8f,
         targetValue = 1.8f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "bookBob"
+        label = "bookHoverY"
     )
 
     val tapBounce = remember { Animatable(1f) }
@@ -166,12 +214,12 @@ fun NakedPngBookSlot(
 
     Box(
         modifier = Modifier
-            .size(width = 60.dp, height = 52.dp)
+            .size(width = 62.dp, height = 52.dp)
             .graphicsLayer {
-                val s = pressScale * tapBounce.value * (if (isActiveHighlight && !isCoolingDown) 1.06f else 1f)
+                val s = pressScale * tapBounce.value
                 scaleX = s
                 scaleY = s
-                translationY = if (isCoolingDown) 0f else bobOffsetDp.dp.toPx()
+                translationY = if (isCoolingDown) 0f else hoverOffsetY
             }
             .clickable(
                 interactionSource = interaction,
@@ -186,9 +234,9 @@ fun NakedPngBookSlot(
                                 spring(dampingRatio = 0.46f, stiffness = Spring.StiffnessMediumLow)
                             )
                         }
-                        onOpenBook()
+                        onReadyClick()
                     } else {
-                        onLockedTap()
+                        onLockedClick()
                     }
                 }
             ),
@@ -210,23 +258,45 @@ fun NakedPngBookSlot(
                     .fillMaxSize()
                     .padding(bottom = if (isCoolingDown) 6.dp else 0.dp)
             ) {
-                val alpha = if (isCoolingDown) 0.38f else 1f
+                val alpha = if (isCoolingDown) 0.42f else 1f
                 drawRoundRect(
-                    color = fallbackTrimColor.copy(alpha = alpha),
-                    topLeft = Offset(size.width * 0.14f, size.height * 0.10f),
-                    size = Size(size.width * 0.72f, size.height * 0.80f),
+                    color = fallbackCoverColor.copy(alpha = alpha),
+                    topLeft = Offset(size.width * 0.16f, size.height * 0.14f),
+                    size = Size(size.width * 0.68f, size.height * 0.72f),
                     cornerRadius = CornerRadius(6.dp.toPx())
                 )
                 drawRoundRect(
-                    color = fallbackCoverColor.copy(alpha = alpha),
-                    topLeft = Offset(size.width * 0.20f, size.height * 0.16f),
-                    size = Size(size.width * 0.60f, size.height * 0.68f),
+                    color = fallbackSpineColor.copy(alpha = alpha),
+                    topLeft = Offset(size.width * 0.22f, size.height * 0.20f),
+                    size = Size(size.width * 0.56f, size.height * 0.60f),
                     cornerRadius = CornerRadius(4.dp.toPx())
                 )
             }
         }
 
+        if (activeGlow && !isCoolingDown) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.22f),
+                    radius = size.minDimension * 0.46f,
+                    center = center
+                )
+            }
+        }
+
         if (isCoolingDown) {
+            if (showCooldownSecondsText) {
+                val secInt = ceil(cooldownRemainingSec).toInt().coerceAtLeast(1)
+                TbcOutlinedText(
+                    text = "${secInt}s",
+                    fontSize = 12.sp,
+                    fillColor = Color(0xFFFFEA00),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 2.5.dp,
+                    modifier = Modifier.padding(bottom = 5.dp)
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -240,11 +310,7 @@ fun NakedPngBookSlot(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(chargeProgress)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(Color(0xFFFF9100), Color(0xFFFFEA00))
-                            )
-                        )
+                        .background(Brush.horizontalGradient(colors = barGradientColors))
                 )
             }
         }
@@ -252,7 +318,7 @@ fun NakedPngBookSlot(
 }
 
 // ============================================================================
-// 3. MÀN HÌNH SÁCH XANH LAM (2 THANH KÉO TRẦN TRỤI ĐỐI NGHỊCH, 10s, CHẬM 0.5x)
+// 3. MÀN HÌNH ĐIỀU CHỈNH SÁCH XANH LAM (DAMAGE TỐI ĐA 150% = 1.5x, SLOW 0.5x)
 // ============================================================================
 
 @Composable
@@ -271,7 +337,7 @@ fun SkillAdjustmentOverlay(
         )
     }
 
-    val dmgPercent = StorySkillRuntimeState.computeDamagePercent(draftBalance)
+    val dmgTotalPercent = StorySkillRuntimeState.computeDamageTotalPercent(draftBalance)
     val hpPercentDisplay = StorySkillRuntimeState.computeHpPercentDisplay(draftBalance)
 
     val topSliderNormalized = ((draftBalance + 1f) * 0.5f).coerceIn(0f, 1f)
@@ -312,7 +378,7 @@ fun SkillAdjustmentOverlay(
                 strokeWidthDp = 2.6.dp
             )
 
-            // THANH KÉO TRÊN: DAMAGE (tối đa 150% tổng sát thương = 1.5x)
+            // THANH KÉO TRÊN: DAMAGE (100% -> 150% tổng sát thương = 1.5x)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -330,14 +396,14 @@ fun SkillAdjustmentOverlay(
                         strokeWidthDp = 2.6.dp
                     )
                     val dmgLabel = when {
-                        dmgPercent > 0 -> "${100 + dmgPercent}% DMG (Máu trừ dần xuống ${100 + hpPercentDisplay}% hiện tại)"
-                        dmgPercent < 0 -> "${100 + dmgPercent}% DMG"
+                        draftBalance > 0.01f -> "$dmgTotalPercent% DMG (Máu trừ dần xuống ${100 + hpPercentDisplay}% hiện tại)"
+                        draftBalance < -0.01f -> "${dmgTotalPercent - 100}% DMG"
                         else -> "100% (Mặc định)"
                     }
                     TbcOutlinedText(
                         text = dmgLabel,
                         fontSize = 13.sp,
-                        fillColor = if (dmgPercent > 0) Color(0xFFFFD54F) else if (dmgPercent < 0) Color(0xFFFF6E6E) else Color.White,
+                        fillColor = if (draftBalance > 0.01f) Color(0xFFFFD54F) else if (draftBalance < -0.01f) Color(0xFFFF6E6E) else Color.White,
                         outlineColor = TbcPalette.Ink,
                         strokeWidthDp = 2.4.dp
                     )
@@ -356,7 +422,7 @@ fun SkillAdjustmentOverlay(
                 )
             }
 
-            // THANH KÉO DƯỚI: HP (đối nghịch trực tiếp với Damage)
+            // THANH KÉO DƯỚI: HP
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -374,7 +440,7 @@ fun SkillAdjustmentOverlay(
                         strokeWidthDp = 2.6.dp
                     )
                     val hpLabel = when {
-                        hpPercentDisplay > 100 -> "$hpPercentDisplay% HP (Giảm thẳng ${-dmgPercent}% DMG)"
+                        hpPercentDisplay > 100 -> "$hpPercentDisplay% HP (Giảm thẳng ${100 - dmgTotalPercent}% DMG)"
                         hpPercentDisplay < 0 -> "Trừ dần ${-hpPercentDisplay}% HP hiện tại"
                         else -> "100% (Mặc định)"
                     }
@@ -526,322 +592,311 @@ private fun NakedOpposingSlider(
 }
 
 // ============================================================================
-// 4. BẢNG SÁCH ĐỎ (PHONG CÁCH THE BATTLE CATS): NÂNG CẤP 5 SLOT MÈO TRONG TRẬN
+// 4. BẢNG NÂNG CẤP SÁCH ĐỎ PHONG CÁCH THE BATTLE CATS (TỐI ĐA LV.30, DÙNG NP)
 // ============================================================================
 
 @Composable
 fun RedBookUpgradeOverlay(
-    catSlots: List<StoryUnitStats>,
+    baseCatSlots: List<StoryUnitStats>,
+    catLevels: Map<Int, Int>,
     catIcons: Map<Int, ImageBitmap>,
     npIcon: ImageBitmap?,
     currentNp: Int,
-    selectedShortcut: UpgradeShortcutStep,
-    onSelectShortcut: (UpgradeShortcutStep) -> Unit,
+    selectedStep: NpUpgradeStep,
+    onSelectStep: (NpUpgradeStep) -> Unit,
     onUpgradeCat: (catId: Int, levelsToAdd: Int) -> Unit,
-    onConfirmClose: () -> Unit
+    onConfirmAndClose: () -> Unit
 ) {
     val enterProgress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         enterProgress.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium)
+            animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium)
         )
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f * enterProgress.value))
+            .background(Color.Black.copy(alpha = 0.62f * enterProgress.value))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onConfirmClose
+                onClick = onConfirmAndClose
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Khung bảng phong cách The Battle Cats (viền mực đen dày + vàng hổ phách + nền gỗ tối ấm)
+        // Khung bảng vàng cam cổ điển The Battle Cats
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .widthIn(max = 760.dp)
+                .wrapContentHeight()
                 .graphicsLayer {
                     alpha = enterProgress.value
-                    scaleX = 0.90f + 0.10f * enterProgress.value
-                    scaleY = 0.90f + 0.10f * enterProgress.value
+                    scaleX = 0.92f + 0.08f * enterProgress.value
+                    scaleY = 0.92f + 0.08f * enterProgress.value
                 }
                 .clip(RoundedCornerShape(14.dp))
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xFF3E2411), Color(0xFF241308))
+                        listOf(
+                            Color(0xFFFFD859),
+                            Color(0xFFF3B229),
+                            Color(0xFFD98719)
+                        )
                     )
                 )
                 .border(3.dp, TbcPalette.Ink, RoundedCornerShape(14.dp))
-                .padding(3.dp)
-                .border(2.dp, Color(0xFFFFCA28), RoundedCornerShape(11.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Thanh tiêu đề TBC + Số dư NP + Phím tắt mức nâng cấp (+1 / +5 / +10 / ALL)
+            // HÀNG TRÊN: TIÊU ĐỀ + SỐ NP HIỆN CÓ + PHÍM TẮT (+1 / +5 / +10 / ALL)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(Color(0xFF5D3416), Color(0xFF7A441B), Color(0xFF5D3416))
-                        )
-                    )
-                    .border(1.5.dp, Color(0xFFFFB300), RoundedCornerShape(9.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column {
                     TbcOutlinedText(
-                        text = "NÂNG CẤP ĐỘI HÌNH (TRẬN NÀY)",
-                        fontSize = 13.5.sp,
-                        fillColor = Color(0xFFFFEA00),
+                        text = "NÂNG CẤP ĐỘI HÌNH",
+                        fontSize = 14.5.sp,
+                        fillColor = Color.White,
                         outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.6.dp,
-                        textAlign = TextAlign.Start
+                        strokeWidthDp = 2.8.dp
                     )
                     TbcOutlinedText(
-                        text = "Tối đa Lv.30  •  1 NP = +1 Cấp",
-                        fontSize = 10.5.sp,
-                        fillColor = Color(0xFFFFE082),
+                        text = "Chỉ hiệu lực trong trận này • Tối đa Lv.$MAX_BATTLE_CAT_LEVEL",
+                        fontSize = 9.5.sp,
+                        fillColor = Color(0xFFFFF59D),
                         outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.0.dp,
-                        textAlign = TextAlign.Start
+                        strokeWidthDp = 2.1.dp
                     )
                 }
 
-                // Cụm phím tắt tự chọn (+1 / +5 / +10 / ALL) + Quỹ NP hiện có
+                // Hiển thị số lượng NP hiện có
                 Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xCC2A1405))
+                        .border(2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    NpCoinBadge(npIcon = npIcon, sizeDp = 20)
                     TbcOutlinedText(
-                        text = "PHÍM TẮT:",
-                        fontSize = 10.sp,
-                        fillColor = Color(0xFFFFD54F),
+                        text = "NP: $currentNp",
+                        fontSize = 13.5.sp,
+                        fillColor = Color(0xFFFFEA00),
                         outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.0.dp
+                        strokeWidthDp = 2.5.dp
                     )
+                }
 
-                    UpgradeShortcutStep.entries.forEach { step ->
-                        val isSelected = selectedShortcut == step
+                // Phím tắt mức nâng cấp (+1 / +5 / +10 / ALL)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TbcOutlinedText(
+                        text = "MỨC:",
+                        fontSize = 10.sp,
+                        fillColor = Color.White,
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.2.dp
+                    )
+                    NpUpgradeStep.entries.forEach { step ->
+                        val isSelected = selectedStep == step
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(
                                     if (isSelected) {
                                         Brush.verticalGradient(
-                                            listOf(Color(0xFFFFEA00), Color(0xFFFF9800))
+                                            listOf(Color(0xFFFF5252), Color(0xFFD50000))
                                         )
                                     } else {
                                         Brush.verticalGradient(
-                                            listOf(Color(0xFF3A2314), Color(0xFF26160B))
+                                            listOf(Color(0xFF5D4037), Color(0xFF3E2723))
                                         )
                                     }
                                 )
                                 .border(
-                                    width = 1.5.dp,
-                                    color = if (isSelected) TbcPalette.Ink else Color(0xFF8D6E63),
-                                    shape = RoundedCornerShape(6.dp)
+                                    width = if (isSelected) 2.dp else 1.5.dp,
+                                    color = if (isSelected) Color(0xFFFFEA00) else TbcPalette.Ink,
+                                    shape = RoundedCornerShape(7.dp)
                                 )
-                                .clickable { onSelectShortcut(step) }
+                                .clickable { onSelectStep(step) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             TbcOutlinedText(
                                 text = step.label,
                                 fontSize = 11.sp,
-                                fillColor = if (isSelected) Color.White else Color(0xFFCFD8DC),
+                                fillColor = if (isSelected) Color(0xFFFFEA00) else Color.White,
                                 outlineColor = TbcPalette.Ink,
                                 strokeWidthDp = 2.2.dp
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.width(4.dp))
-
-                    // Khung hiển thị NP hiện có
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xCC180C05))
-                            .border(1.5.dp, Color(0xFFFFCA28), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        NpCoinGraphic(npIcon = npIcon, sizeDp = 18)
-                        TbcOutlinedText(
-                            text = "$currentNp NP",
-                            fontSize = 12.5.sp,
-                            fillColor = Color(0xFFFFEA00),
-                            outlineColor = TbcPalette.Ink,
-                            strokeWidthDp = 2.4.dp
-                        )
-                    }
                 }
             }
 
-            // Hàng 5 thẻ Slot Mèo để nâng cấp
+            // HÀNG GIỮA: 5 SLOT MÈO NÂNG CẤP
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                catSlots.forEach { cat ->
-                    val remainingToMax = (MAX_IN_MATCH_CAT_LEVEL - cat.level).coerceAtLeast(0)
-                    val desiredAdd = when (selectedShortcut) {
-                        UpgradeShortcutStep.ALL -> remainingToMax
-                        else -> selectedShortcut.stepAmount
-                    }
-                    val actualAdd = minOf(desiredAdd, remainingToMax, currentNp.coerceAtLeast(0))
-                    val isMaxLevel = cat.level >= MAX_IN_MATCH_CAT_LEVEL
-                    val canUpgrade = !isMaxLevel && actualAdd > 0
+                baseCatSlots.forEach { baseStats ->
+                    val currentLv = (catLevels[baseStats.unitId] ?: 1).coerceIn(1, MAX_BATTLE_CAT_LEVEL)
+                    val isMax = currentLv >= MAX_BATTLE_CAT_LEVEL
+                    val remainToMax = (MAX_BATTLE_CAT_LEVEL - currentLv).coerceAtLeast(0)
+                    val affordableLevels = minOf(selectedStep.amount, remainToMax, currentNp).coerceAtLeast(0)
+                    val canUpgrade = !isMax && affordableLevels > 0
+
+                    val curStats = baseStats.atBattleLevel(currentLv)
+                    val previewLv = if (canUpgrade) currentLv + affordableLevels else currentLv
+                    val nextStats = baseStats.atBattleLevel(previewLv)
 
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color(0xFF53331A), Color(0xFF331D0D))
-                                )
-                            )
-                            .border(
-                                width = 2.dp,
-                                color = if (isMaxLevel) Color(0xFF00E5FF) else Color(0xFFFFB300),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                            .background(Color(0xFFFFF7E0))
+                            .border(2.dp, TbcPalette.Ink, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 5.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        // Cấp độ hiện tại (Lv.1 .. Lv.30)
-                        TbcOutlinedText(
-                            text = if (isMaxLevel) "LV.30 MAX" else "LV.${cat.level} / 30",
-                            fontSize = 11.5.sp,
-                            fillColor = if (isMaxLevel) Color(0xFF40C4FF) else Color(0xFFFFEA00),
-                            outlineColor = TbcPalette.Ink,
-                            strokeWidthDp = 2.3.dp
-                        )
-
-                        // Khung Icon Mèo chuẩn TBC
+                        // Nhãn Level hiện tại
                         Box(
                             modifier = Modifier
-                                .size(width = 74.dp, height = 56.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xFF1F130B))
-                                .border(1.5.dp, TbcPalette.Ink, RoundedCornerShape(7.dp)),
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (isMax) Color(0xFFD50000) else Color(0xFF3E2723))
+                                .padding(vertical = 2.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            val icon = catIcons[cat.unitId]
-                            if (icon != null) {
-                                Image(
-                                    bitmap = icon,
-                                    contentDescription = cat.displayName,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(3.dp)
-                                )
-                            } else {
-                                TbcOutlinedText(
-                                    text = cat.displayName,
-                                    fontSize = 10.sp,
-                                    fillColor = Color.White,
-                                    outlineColor = TbcPalette.Ink,
-                                    strokeWidthDp = 2.dp
-                                )
-                            }
+                            TbcOutlinedText(
+                                text = if (isMax) "Lv.$currentLv (MAX)" else "Lv.$currentLv / $MAX_BATTLE_CAT_LEVEL",
+                                fontSize = 10.sp,
+                                fillColor = if (isMax) Color(0xFFFFEA00) else Color.White,
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 2.0.dp
+                            )
                         }
 
-                        // Tên mèo & Chỉ số HP / ATK sau khi tính level
+                        // Icon mèo
+                        val icon = catIcons[baseStats.unitId]
+                        if (icon != null) {
+                            Image(
+                                bitmap = icon,
+                                contentDescription = baseStats.displayName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(width = 58.dp, height = 42.dp)
+                            )
+                        } else {
+                            Box(modifier = Modifier.size(width = 58.dp, height = 42.dp))
+                        }
+
+                        // Tên mèo
                         TbcOutlinedText(
-                            text = cat.displayName,
-                            fontSize = 10.5.sp,
+                            text = baseStats.displayName,
+                            fontSize = 10.sp,
                             fillColor = Color.White,
                             outlineColor = TbcPalette.Ink,
-                            strokeWidthDp = 2.0.dp
+                            strokeWidthDp = 2.1.dp,
+                            textAlign = TextAlign.Center
                         )
 
+                        // Chỉ số HP & ATK
                         Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color(0xFFE7D3A3))
+                                .padding(horizontal = 4.dp, vertical = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
+                            val hpText = if (canUpgrade) {
+                                "HP ${curStats.maxHp}→${nextStats.maxHp}"
+                            } else {
+                                "HP ${curStats.maxHp}"
+                            }
+                            val atkText = if (canUpgrade) {
+                                "ATK ${curStats.primaryDamage}→${nextStats.primaryDamage}"
+                            } else {
+                                "ATK ${curStats.primaryDamage}"
+                            }
                             TbcOutlinedText(
-                                text = "HP: ${cat.maxHp}",
-                                fontSize = 9.5.sp,
+                                text = hpText,
+                                fontSize = 8.5.sp,
                                 fillColor = Color(0xFF69F0AE),
                                 outlineColor = TbcPalette.Ink,
                                 strokeWidthDp = 1.9.dp
                             )
                             TbcOutlinedText(
-                                text = "ATK: ${cat.primaryDamage}",
-                                fontSize = 9.5.sp,
-                                fillColor = Color(0xFFFF8A65),
+                                text = atkText,
+                                fontSize = 8.5.sp,
+                                fillColor = Color(0xFFFFD54F),
                                 outlineColor = TbcPalette.Ink,
                                 strokeWidthDp = 1.9.dp
                             )
                         }
 
-                        // Nút bấm nâng cấp theo phím tắt đã chọn
-                        val btnLabel = when {
-                            isMaxLevel -> "TỐI ĐA"
-                            actualAdd <= 0 -> "+1 (1 NP)"
-                            else -> "+$actualAdd LV ($actualAdd NP)"
-                        }
-                        Box(
+                        // Nút nâng cấp tiêu tốn NP
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(30.dp)
                                 .clip(RoundedCornerShape(7.dp))
                                 .background(
                                     if (canUpgrade) {
                                         Brush.verticalGradient(
-                                            listOf(Color(0xFFFFD54F), Color(0xFFFF8F00))
+                                            listOf(Color(0xFFFFEE58), Color(0xFFFFA000))
                                         )
                                     } else {
                                         Brush.verticalGradient(
-                                            listOf(Color(0xFF453A32), Color(0xFF2B231E))
+                                            listOf(Color(0xFF78909C), Color(0xFF455A64))
                                         )
                                     }
                                 )
-                                .border(
-                                    width = 1.6.dp,
-                                    color = if (canUpgrade) TbcPalette.Ink else Color(0xFF6D5D52),
-                                    shape = RoundedCornerShape(7.dp)
-                                )
+                                .border(2.dp, TbcPalette.Ink, RoundedCornerShape(7.dp))
                                 .clickable(enabled = canUpgrade) {
-                                    if (canUpgrade) {
-                                        onUpgradeCat(cat.unitId, actualAdd)
-                                    }
+                                    onUpgradeCat(baseStats.unitId, affordableLevels)
                                 }
-                                .padding(vertical = 5.dp, horizontal = 3.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                if (!isMaxLevel) {
-                                    NpCoinGraphic(npIcon = npIcon, sizeDp = 13)
-                                }
+                            if (isMax) {
                                 TbcOutlinedText(
-                                    text = btnLabel,
-                                    fontSize = 10.sp,
-                                    fillColor = if (canUpgrade) Color.White else Color(0xFF9E9E9E),
+                                    text = "ĐẠT TỐI ĐA",
+                                    fontSize = 9.5.sp,
+                                    fillColor = Color(0xFFCFD8DC),
                                     outlineColor = TbcPalette.Ink,
                                     strokeWidthDp = 2.0.dp
+                                )
+                            } else {
+                                val displayGain = if (affordableLevels > 0) {
+                                    affordableLevels
+                                } else {
+                                    minOf(selectedStep.amount, remainToMax).coerceAtLeast(1)
+                                }
+                                NpCoinBadge(npIcon = npIcon, sizeDp = 14)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                TbcOutlinedText(
+                                    text = "+${displayGain}Lv ($displayGain)",
+                                    fontSize = 9.5.sp,
+                                    fillColor = if (canUpgrade) Color.White else Color(0xFFFF8A80),
+                                    outlineColor = TbcPalette.Ink,
+                                    strokeWidthDp = 2.1.dp
                                 )
                             }
                         }
@@ -849,37 +904,40 @@ fun RedBookUpgradeOverlay(
                 }
             }
 
-            // Nút XÁC NHẬN quay lại giao diện trận đấu (kích hoạt cooldown 15s cho Sách Đỏ)
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFFFFEE58), Color(0xFFFF9100))
-                        )
-                    )
-                    .border(2.2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
-                    .clickable(onClick = onConfirmClose)
-                    .padding(horizontal = 32.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center
+            // HÀNG DƯỚI: NÚT XÁC NHẬN QUAY LẠI TRẬN ĐẤU (KÍCH HOẠT COOLDOWN 15s)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TbcOutlinedText(
-                    text = "XÁC NHẬN",
-                    fontSize = 15.sp,
-                    fillColor = Color.White,
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 2.8.dp
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF69F0AE), Color(0xFF00C853))
+                            )
+                        )
+                        .border(2.5.dp, TbcPalette.Ink, RoundedCornerShape(10.dp))
+                        .clickable { onConfirmAndClose() }
+                        .padding(horizontal = 28.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TbcOutlinedText(
+                        text = "XÁC NHẬN",
+                        fontSize = 15.sp,
+                        fillColor = Color.White,
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.8.dp
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-fun NpCoinGraphic(
-    npIcon: ImageBitmap?,
-    sizeDp: Int
-) {
+private fun NpCoinBadge(npIcon: ImageBitmap?, sizeDp: Int) {
     if (npIcon != null) {
         Image(
             bitmap = npIcon,
@@ -889,9 +947,8 @@ fun NpCoinGraphic(
         )
     } else {
         Canvas(modifier = Modifier.size(sizeDp.dp)) {
-            drawCircle(color = Color(0xFF1E120A), radius = size.minDimension * 0.50f)
-            drawCircle(color = Color(0xFFFFD54F), radius = size.minDimension * 0.43f)
-            drawCircle(color = Color(0xFFE53935), radius = size.minDimension * 0.31f)
+            drawCircle(color = Color(0xFFFFD600))
+            drawCircle(color = Color(0xFFE53935), radius = size.minDimension * 0.34f)
         }
     }
 }
