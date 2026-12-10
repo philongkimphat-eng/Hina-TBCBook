@@ -39,6 +39,7 @@ import com.hina.tbcbook.ui.catarmy.CatArmyListScreen
 import com.hina.tbcbook.ui.catarmy.CatDetailScreen
 import com.hina.tbcbook.ui.components.BattleDoorTransitionHost
 import com.hina.tbcbook.ui.components.rememberBattleDoorController
+import com.hina.tbcbook.ui.lobby.CatFormationScreen
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.lobby.MainLobbyScreen
 import com.hina.tbcbook.ui.lobby.SplashIntroScreen
@@ -46,6 +47,7 @@ import com.hina.tbcbook.ui.story.BahamutStoryChapter
 import com.hina.tbcbook.ui.story.StoryBattleSession
 import com.hina.tbcbook.ui.story.StoryGameScreen
 import com.hina.tbcbook.ui.story.StoryModeScreen
+import com.hina.tbcbook.ui.story.StoryProgressionManager
 import com.hina.tbcbook.ui.story.StoryScriptRegistry
 import com.hina.tbcbook.ui.story.StoryStageNode
 import com.hina.tbcbook.ui.story.StoryVnScreen
@@ -58,6 +60,7 @@ private enum class AppStage {
     SPLASH,
     ANIM_DOWNLOAD,
     LOBBY,
+    FORMATION,
     CAT_ARMY_LIST,
     CAT_DETAIL,
     CAT_SOLOS,
@@ -69,7 +72,8 @@ private enum class AppStage {
 private enum class ActiveAudioZone {
     NONE,
     LOBBY,
-    CAT_ARMY
+    CAT_ARMY,
+    FORMATION
 }
 
 private data class LoadedAppCore(
@@ -215,6 +219,13 @@ private fun HinaTbcBookRoot(
     }
     var lobbyVisitTrigger by remember { mutableIntStateOf(0) }
 
+    var playerXp by remember {
+        mutableLongStateOf(StoryProgressionManager.getXp(context))
+    }
+    var equippedCount by remember {
+        mutableIntStateOf(StoryProgressionManager.getFormation(context).count { it != null })
+    }
+
     var activeCatList by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
     var selectedCatIndex by remember { mutableIntStateOf(0) }
 
@@ -226,6 +237,11 @@ private fun HinaTbcBookRoot(
         val next = !isMuted
         isMuted = next
         lobbyMedia.isMuted = next
+    }
+
+    LaunchedEffect(lobbyVisitTrigger) {
+        playerXp = StoryProgressionManager.getXp(context)
+        equippedCount = StoryProgressionManager.getFormation(context).count { it != null }
     }
 
     LaunchedEffect(Unit) {
@@ -288,6 +304,12 @@ private fun HinaTbcBookRoot(
             AppStage.LOBBY, AppStage.CAT_SOLOS -> {
                 onAudioZoneChanged(ActiveAudioZone.LOBBY)
             }
+            AppStage.FORMATION -> {
+                onAudioZoneChanged(ActiveAudioZone.FORMATION)
+                withContext(Dispatchers.IO) {
+                    runCatching { lobbyMedia.startFormationBgm() }
+                }
+            }
             AppStage.CAT_ARMY_LIST, AppStage.CAT_DETAIL -> {
                 onAudioZoneChanged(ActiveAudioZone.CAT_ARMY)
                 withContext(Dispatchers.IO) {
@@ -311,6 +333,7 @@ private fun HinaTbcBookRoot(
         enabled = !doorController.isTransitioning &&
             (stage == AppStage.CAT_DETAIL ||
                 stage == AppStage.CAT_ARMY_LIST ||
+                stage == AppStage.FORMATION ||
                 stage == AppStage.CAT_SOLOS ||
                 stage == AppStage.STORY_MODE)
     ) {
@@ -320,7 +343,10 @@ private fun HinaTbcBookRoot(
                     stage = AppStage.CAT_ARMY_LIST
                 }
             }
-            AppStage.CAT_ARMY_LIST, AppStage.CAT_SOLOS, AppStage.STORY_MODE -> {
+            AppStage.CAT_ARMY_LIST,
+            AppStage.FORMATION,
+            AppStage.CAT_SOLOS,
+            AppStage.STORY_MODE -> {
                 doorController.navigate(isTargetLoading = { isCoreLoading }) {
                     lobbyVisitTrigger++
                     stage = AppStage.LOBBY
@@ -399,6 +425,8 @@ private fun HinaTbcBookRoot(
                     lobbyMedia = lobbyMedia,
                     hasFullAnimPacks = hasFullPacks,
                     visitTrigger = lobbyVisitTrigger,
+                    currentXp = playerXp,
+                    equippedCount = equippedCount,
                     onOpenDownloads = {
                         doorController.navigate {
                             stage = AppStage.ANIM_DOWNLOAD
@@ -407,6 +435,11 @@ private fun HinaTbcBookRoot(
                     onOpenCatArmy = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
                             stage = AppStage.CAT_ARMY_LIST
+                        }
+                    },
+                    onOpenFormation = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            stage = AppStage.FORMATION
                         }
                     },
                     onOpenCatSolos = {
@@ -420,6 +453,33 @@ private fun HinaTbcBookRoot(
                             returnToChapterSelect = false
                             lobbyVisitTrigger++
                             stage = AppStage.STORY_MODE
+                        }
+                    }
+                )
+            }
+
+            AppStage.FORMATION -> {
+                CatFormationScreen(
+                    catGroups = catGroups,
+                    animLoader = animLoader,
+                    iconLoader = iconLoader,
+                    currencyIcons = currencyIcons,
+                    isMuted = isMuted,
+                    onToggleMute = toggleMute,
+                    onProgressionChanged = { newXp, newEquippedCount ->
+                        playerXp = newXp
+                        equippedCount = newEquippedCount
+                    },
+                    onBack = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
+                        }
+                    },
+                    onHome = {
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            lobbyVisitTrigger++
+                            stage = AppStage.LOBBY
                         }
                     }
                 )
@@ -533,8 +593,11 @@ private fun HinaTbcBookRoot(
                         iconLoader = iconLoader,
                         isMuted = isMuted,
                         onToggleMute = toggleMute,
+                        onXpUpdated = { newXp -> playerXp = newXp },
                         onExitToStoryMode = {
                             doorController.navigate {
+                                playerXp = StoryProgressionManager.getXp(context)
+                                equippedCount = StoryProgressionManager.getFormation(context).count { it != null }
                                 returnToChapterSelect = true
                                 stage = AppStage.STORY_MODE
                             }
