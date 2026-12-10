@@ -39,7 +39,8 @@ import com.hina.tbcbook.ui.catarmy.CatArmyListScreen
 import com.hina.tbcbook.ui.catarmy.CatDetailScreen
 import com.hina.tbcbook.ui.components.BattleDoorTransitionHost
 import com.hina.tbcbook.ui.components.rememberBattleDoorController
-import com.hina.tbcbook.ui.lobby.CatFormationScreen
+import com.hina.tbcbook.ui.formation.FormationRepository
+import com.hina.tbcbook.ui.formation.FormationScreen
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.lobby.MainLobbyScreen
 import com.hina.tbcbook.ui.lobby.SplashIntroScreen
@@ -47,7 +48,6 @@ import com.hina.tbcbook.ui.story.BahamutStoryChapter
 import com.hina.tbcbook.ui.story.StoryBattleSession
 import com.hina.tbcbook.ui.story.StoryGameScreen
 import com.hina.tbcbook.ui.story.StoryModeScreen
-import com.hina.tbcbook.ui.story.StoryProgressionManager
 import com.hina.tbcbook.ui.story.StoryScriptRegistry
 import com.hina.tbcbook.ui.story.StoryStageNode
 import com.hina.tbcbook.ui.story.StoryVnScreen
@@ -201,6 +201,7 @@ private fun HinaTbcBookRoot(
 ) {
     val context = LocalContext.current
     val animPackManager = remember { AnimPackManager(context) }
+    val formationRepo = remember(context) { FormationRepository(context) }
     val doorController = rememberBattleDoorController()
 
     var crashLog by remember { mutableStateOf(initialCrashLog) }
@@ -218,13 +219,18 @@ private fun HinaTbcBookRoot(
         mutableStateOf(runCatching { animPackManager.hasCompleteLocalPacks() }.getOrDefault(false))
     }
     var lobbyVisitTrigger by remember { mutableIntStateOf(0) }
+    var storyModeRefreshTrigger by remember { mutableIntStateOf(0) }
 
+    val initialSnapshot = remember { formationRepo.loadSnapshot() }
     var playerXp by remember {
-        mutableLongStateOf(StoryProgressionManager.getXp(context))
+        mutableLongStateOf(initialSnapshot.totalXp.toLong())
     }
     var equippedCount by remember {
-        mutableIntStateOf(StoryProgressionManager.getFormation(context).count { it != null })
+        mutableIntStateOf(initialSnapshot.equippedCatCount)
     }
+
+    // Cờ điều hướng: bấm Story Mode trong menu BATTLE -> mở FormationScreen trước khi vào StoryModeScreen
+    var openStoryModeAfterFormation by remember { mutableStateOf(false) }
 
     var activeCatList by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
     var selectedCatIndex by remember { mutableIntStateOf(0) }
@@ -239,9 +245,14 @@ private fun HinaTbcBookRoot(
         lobbyMedia.isMuted = next
     }
 
-    LaunchedEffect(lobbyVisitTrigger) {
-        playerXp = StoryProgressionManager.getXp(context)
-        equippedCount = StoryProgressionManager.getFormation(context).count { it != null }
+    fun refreshProgressionFromRepo() {
+        val snap = formationRepo.loadSnapshot(catGroups)
+        playerXp = snap.totalXp.toLong()
+        equippedCount = snap.equippedCatCount
+    }
+
+    LaunchedEffect(lobbyVisitTrigger, isCoreLoading) {
+        refreshProgressionFromRepo()
     }
 
     LaunchedEffect(Unit) {
@@ -292,6 +303,7 @@ private fun HinaTbcBookRoot(
         currencyIcons = loaded.currencyIcons
         hasFullPacks = loaded.hasFullPacks
         isCoreLoading = false
+        refreshProgressionFromRepo()
     }
 
     LaunchedEffect(stage, crashLog) {
@@ -348,6 +360,8 @@ private fun HinaTbcBookRoot(
             AppStage.CAT_SOLOS,
             AppStage.STORY_MODE -> {
                 doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                    openStoryModeAfterFormation = false
+                    returnToChapterSelect = false
                     lobbyVisitTrigger++
                     stage = AppStage.LOBBY
                 }
@@ -439,6 +453,7 @@ private fun HinaTbcBookRoot(
                     },
                     onOpenFormation = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            openStoryModeAfterFormation = false
                             stage = AppStage.FORMATION
                         }
                     },
@@ -449,37 +464,51 @@ private fun HinaTbcBookRoot(
                         }
                     },
                     onOpenStoryMode = {
-                        doorController.navigate {
-                            returnToChapterSelect = false
-                            lobbyVisitTrigger++
-                            stage = AppStage.STORY_MODE
+                        // Nút Story Mode trong menu BATTLE mở FormationScreen trước khi vào chọn chương/ải
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            openStoryModeAfterFormation = true
+                            stage = AppStage.FORMATION
                         }
                     }
                 )
             }
 
             AppStage.FORMATION -> {
-                CatFormationScreen(
+                FormationScreen(
                     catGroups = catGroups,
                     animLoader = animLoader,
                     iconLoader = iconLoader,
-                    currencyIcons = currencyIcons,
+                    wikiIconLoader = wikiIconLoader,
                     isMuted = isMuted,
                     onToggleMute = toggleMute,
-                    onProgressionChanged = { newXp, newEquippedCount ->
-                        playerXp = newXp
-                        equippedCount = newEquippedCount
-                    },
                     onBack = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            openStoryModeAfterFormation = false
                             lobbyVisitTrigger++
                             stage = AppStage.LOBBY
                         }
                     },
                     onHome = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            openStoryModeAfterFormation = false
                             lobbyVisitTrigger++
                             stage = AppStage.LOBBY
+                        }
+                    },
+                    onConfirmProceed = {
+                        refreshProgressionFromRepo()
+                        if (openStoryModeAfterFormation) {
+                            doorController.navigate {
+                                openStoryModeAfterFormation = false
+                                returnToChapterSelect = false
+                                storyModeRefreshTrigger++
+                                stage = AppStage.STORY_MODE
+                            }
+                        } else {
+                            doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                                lobbyVisitTrigger++
+                                stage = AppStage.LOBBY
+                            }
                         }
                     }
                 )
@@ -513,6 +542,7 @@ private fun HinaTbcBookRoot(
                 StoryModeScreen(
                     doorController = doorController,
                     startInChapterSelect = returnToChapterSelect,
+                    refreshTrigger = storyModeRefreshTrigger,
                     isMuted = isMuted,
                     onToggleMute = toggleMute,
                     onLaunchStage = { chapter: BahamutStoryChapter, stageNode: StoryStageNode ->
@@ -596,8 +626,8 @@ private fun HinaTbcBookRoot(
                         onXpUpdated = { newXp -> playerXp = newXp },
                         onExitToStoryMode = {
                             doorController.navigate {
-                                playerXp = StoryProgressionManager.getXp(context)
-                                equippedCount = StoryProgressionManager.getFormation(context).count { it != null }
+                                refreshProgressionFromRepo()
+                                storyModeRefreshTrigger++
                                 returnToChapterSelect = true
                                 stage = AppStage.STORY_MODE
                             }
