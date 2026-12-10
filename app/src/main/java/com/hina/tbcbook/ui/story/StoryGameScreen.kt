@@ -1,4 +1,997 @@
-1400f
+package com.hina.tbcbook.ui.story
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hina.tbcbook.core.anim.AnimPackLoader
+import com.hina.tbcbook.core.anim.AnimType
+import com.hina.tbcbook.core.anim.UnitAnimBundle
+import com.hina.tbcbook.core.anim.UnitAnimRenderer
+import com.hina.tbcbook.core.assets.IconPackLoader
+import com.hina.tbcbook.core.parser.TbcTsvParser
+import com.hina.tbcbook.core.stats.AttackHit
+import com.hina.tbcbook.core.stats.CatGroup
+import com.hina.tbcbook.core.stats.EnemyUnit
+import com.hina.tbcbook.ui.common.TbcOutlinedText
+import com.hina.tbcbook.ui.common.TbcPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+private const val WORLD_WIDTH_UNITS = 7600f
+private const val WORLD_CENTER_X = WORLD_WIDTH_UNITS * 0.5f // 3800f
+private const val WORLD_SPAWN_LEFT_X = 140f
+private const val WORLD_MIN_X = 180f
+private const val WORLD_MAX_X = WORLD_WIDTH_UNITS - 180f
+private const val BOSS_SPAWN_RIGHT_X = 6300f
+private const val MOB_SPAWN_RIGHT_X = 6650f
+
+private const val BOSS_BODY_BLOCK_GAP_PX = 76f
+private const val TBC_VIEW_HEIGHT_UNITS = 540f
+private const val KNOCKBACK_DURATION_FRAMES = 12f
+private const val KNOCKBACK_SPEED_UNITS_PER_SEC = 340f
+private const val PLAYER_FATAL_LAUNCH_SPEED_PER_SEC = 1080f
+private const val ENEMY_DYING_DURATION_SEC = 2.0f
+
+private const val MAX_WALLET_COST = 1500
+private const val COST_REGEN_PER_SEC = 50f
+private const val MATCH_TIME_LIMIT_SEC = 300f
+
+private const val BOSS_DEATH_SLOWMO_FACTOR = 0.62f
+private const val BLUE_BOOK_OVERLAY_SLOWMO_FACTOR = 0.50f
+private const val RED_BOOK_OVERLAY_SLOWMO_FACTOR = 0.25f
+private const val BOSS_DEATH_TARGET_ZOOM = 1.58f
+
+private const val TUTORIAL_TYPEWRITER_CHARS_PER_SEC = 38f
+
+private enum class BattleOutcome {
+    ONGOING,
+    BOSS_DYING_CINEMATIC,
+    PLAYER_DYING_CINEMATIC,
+    VICTORY,
+    DEFEAT_HP,
+    DEFEAT_TIMEOUT
+}
+
+@Composable
+fun StoryGameScreen(
+    session: StoryBattleSession,
+    catGroups: List<CatGroup>,
+    enemyUnits: List<EnemyUnit>,
+    animLoader: AnimPackLoader?,
+    iconLoader: IconPackLoader?,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
+    onXpUpdated: (Long) -> Unit = {},
+    onExitToStoryMode: () -> Unit,
+    playerUsername: String = ""
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val isTutorialMode = session.isTutorial
+
+    val storyAudio = remember { StoryAudioManager(context) }
+    val combatSfx = remember { StoryCombatSfxPlayer(context) }
+    val battleMusic = remember { StoryBattleMusicPlayer(context) }
+
+    LaunchedEffect(isMuted) {
+        storyAudio.isMuted = isMuted
+        combatSfx.isMuted = isMuted
+        battleMusic.isMuted = isMuted
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            storyAudio.release()
+            combatSfx.release()
+            battleMusic.release()
+        }
+    }
+
+    val resolvedPlayerName = remember(context, playerUsername) {
+        StoryUnitStatsResolver.resolvePlayerDisplayName(context, playerUsername)
+    }
+
+    var fallbackEnemies by remember { mutableStateOf<List<EnemyUnit>>(emptyList()) }
+    LaunchedEffect(enemyUnits.isEmpty()) {
+        if (enemyUnits.isEmpty()) {
+            fallbackEnemies = withContext(Dispatchers.IO) {
+                runCatching {
+                    val eTsv = context.assets.open("data/enemy.tsv").bufferedReader().use { it.readText() }
+                    val tTsv = context.assets.open("data/tenemy.tsv").bufferedReader().use { it.readText() }
+                    TbcTsvParser.parseEnemyDatabase(eTsv, tTsv)
+                }.getOrDefault(emptyList())
+            }
+        }
+    }
+    val effectiveEnemies = enemyUnits.ifEmpty { fallbackEnemies }
+
+    val bahamutStats = remember(catGroups) {
+        StoryUnitStatsResolver.resolveBahamutForm2Stats(catGroups)
+    }
+    val normalCatSlots = remember(context, catGroups, isTutorialMode) {
+        if (isTutorialMode) {
+            StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
+        } else {
+            StoryProgressionManager.resolveActiveBattleSquad(context, catGroups)
+        }
+    }
+    val stageRoster = remember(session, effectiveEnemies) {
+        StoryUnitStatsResolver.resolveStageRoster(session, effectiveEnemies)
+    }
+    val eva02Stats = remember(catGroups) {
+        StoryUnitStatsResolver.resolveEva02Form1Stats(catGroups)
+    }
+    val tutorialDogeStats = remember(effectiveEnemies) {
+        StoryUnitStatsResolver.resolveEnemyStats(effectiveEnemies, 0)
+    }
+
+    var skillAssets by remember { mutableStateOf<BattleSkillAssetBundle?>(null) }
+    LaunchedEffect(Unit) {
+        skillAssets = withContext(Dispatchers.IO) {
+            BattleSkillAssetLoader.load(context)
+        }
+    }
+
+    var battleAttemptSeed by remember { mutableIntStateOf(0) }
+    var outcome by remember(battleAttemptSeed) { mutableStateOf(BattleOutcome.ONGOING) }
+    var isPaused by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var showExitConfirmDialog by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var showBossIntroBanner by remember(battleAttemptSeed) { mutableStateOf(!isTutorialMode) }
+    var isExitingWithBlackout by remember { mutableStateOf(false) }
+
+    // Trạng thái riêng cho chế độ Tutorial
+    var tutorialState by remember(battleAttemptSeed, isTutorialMode) {
+        mutableStateOf(
+            if (isTutorialMode) {
+                TutorialRuntimeState(step = TutorialStep.STEP_1_INTRO_DELAY)
+            } else {
+                TutorialRuntimeState(step = TutorialStep.COMPLETED)
+            }
+        )
+    }
+    var tutorialCameraFocusX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
+    var tutorialTypewriterCarry by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var tutorialEndCueStarted by remember(battleAttemptSeed) { mutableStateOf(false) }
+    val tutorialStationaryEnemyIds = remember(battleAttemptSeed) { mutableSetOf<Long>() }
+
+    LaunchedEffect(battleAttemptSeed, isTutorialMode) {
+        battleMusic.startBattleBgm()
+        if (!isTutorialMode) {
+            showBossIntroBanner = true
+            delay(2400L)
+            showBossIntroBanner = false
+        } else {
+            showBossIntroBanner = false
+        }
+    }
+
+    LaunchedEffect(isPaused, outcome) {
+        if (outcome == BattleOutcome.ONGOING) {
+            battleMusic.setBattleBgmPaused(isPaused)
+        }
+    }
+
+    var currentWalletCostFloat by remember(battleAttemptSeed, isTutorialMode) {
+        mutableFloatStateOf(if (isTutorialMode) 0f else 150f)
+    }
+    var remainingMatchTimeSec by remember(battleAttemptSeed) { mutableFloatStateOf(MATCH_TIME_LIMIT_SEC) }
+    var elapsedVisualSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+
+    // Trạng thái Sách Xanh Lam
+    var skillState by remember(battleAttemptSeed) { mutableStateOf(StorySkillRuntimeState()) }
+
+    // Trạng thái Sách Đỏ
+    var isRedBookOverlayOpen by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var redBookCooldownRemainingSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var currentMatchNp by remember(battleAttemptSeed) { mutableIntStateOf(0) }
+    var selectedNpStep by remember(battleAttemptSeed) { mutableStateOf(NpUpgradeStep.PLUS_1) }
+    val catBattleLevels = remember(battleAttemptSeed, normalCatSlots) {
+        mutableStateMapOf<Int, Int>().apply {
+            normalCatSlots.forEach { slot ->
+                put(slot.unitId, slot.level.coerceIn(1, MAX_BATTLE_CAT_LEVEL))
+            }
+        }
+    }
+    val droppedNpItems = remember(battleAttemptSeed) { mutableStateListOf<DroppedNpItem>() }
+
+    // Trạng thái chiến đấu của Bahamut Form 2
+    var playerEffectiveMaxHp by remember(battleAttemptSeed, bahamutStats.maxHp) {
+        mutableIntStateOf(bahamutStats.maxHp)
+    }
+    var playerHp by remember(battleAttemptSeed, bahamutStats.maxHp) {
+        mutableIntStateOf(bahamutStats.maxHp)
+    }
+    var playerRemainingKbs by remember(battleAttemptSeed, bahamutStats.knockbacks) {
+        mutableIntStateOf(bahamutStats.knockbacks)
+    }
+    var playerState by remember(battleAttemptSeed) {
+        mutableStateOf(UnitCombatState.IDLE)
+    }
+    var playerWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
+    var cameraWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X - 480f) }
+    var cameraZoom by remember(battleAttemptSeed) { mutableFloatStateOf(1.0f) }
+    var velocityX by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var facingRight by remember(battleAttemptSeed) { mutableStateOf(true) }
+    var currentAnimFrame by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var playerTbaTimerFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var playerFiredHits by remember(battleAttemptSeed) { mutableStateOf<Set<Int>>(emptySet()) }
+    var playerKbTimerFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var playerHitFlashFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var playerKoReachedEdge by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var playerKoDarkenProgress by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+
+    val cooldownRemainingMap = remember(battleAttemptSeed) { mutableStateMapOf<Int, Float>() }
+    val summonedUnits = remember(battleAttemptSeed) { mutableStateListOf<SummonedStoryUnit>() }
+    val activeEnemies = remember(battleAttemptSeed) { mutableStateListOf<ActiveEnemyUnit>() }
+    val floatingTexts = remember(battleAttemptSeed) { mutableStateListOf<FloatingCombatText>() }
+    var nextInstanceId by remember(battleAttemptSeed) { mutableLongStateOf(100L) }
+
+    LaunchedEffect(battleAttemptSeed, stageRoster.bossStats, isTutorialMode) {
+        activeEnemies.clear()
+        tutorialStationaryEnemyIds.clear()
+        if (!isTutorialMode) {
+            val boss = stageRoster.bossStats
+            activeEnemies.add(
+                ActiveEnemyUnit(
+                    instanceId = 1L,
+                    stats = boss,
+                    isBoss = true,
+                    worldX = BOSS_SPAWN_RIGHT_X,
+                    currentHp = boss.maxHp,
+                    remainingKbs = boss.knockbacks,
+                    state = UnitCombatState.WALK
+                )
+            )
+        }
+    }
+
+    var basicBgBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(Unit) {
+        basicBgBitmap = withContext(Dispatchers.IO) {
+            loadBasicBattleBackground(context)
+        }
+    }
+
+    var bahamutBundle by remember(animLoader, bahamutStats.unitId, bahamutStats.formIndex) {
+        mutableStateOf<UnitAnimBundle?>(null)
+    }
+    LaunchedEffect(animLoader, bahamutStats.unitId, bahamutStats.formIndex) {
+        if (animLoader == null) return@LaunchedEffect
+        bahamutBundle = withContext(Dispatchers.IO) {
+            animLoader.loadCatAnim(bahamutStats.unitId, bahamutStats.formIndex)
+                ?: animLoader.loadCatAnim(bahamutStats.unitId, 1)
+                ?: animLoader.loadCatAnim(bahamutStats.unitId, 0)
+        }
+    }
+
+    // Nạp animation Form 2 của nhân vật ??? (Unit 089) cho chế độ Tutorial
+    var guide089Bundle by remember(animLoader, isTutorialMode) {
+        mutableStateOf<UnitAnimBundle?>(null)
+    }
+    LaunchedEffect(animLoader, isTutorialMode) {
+        if (!isTutorialMode || animLoader == null) return@LaunchedEffect
+        guide089Bundle = withContext(Dispatchers.IO) {
+            animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, TUTORIAL_GUIDE_FORM_INDEX)
+                ?: animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, 2)
+                ?: animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, 0)
+        }
+    }
+
+    val normalCatBundles = remember { mutableStateMapOf<Int, UnitAnimBundle>() }
+    LaunchedEffect(animLoader, normalCatSlots) {
+        normalCatBundles.clear()
+        if (animLoader == null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            val map = mutableMapOf<Int, UnitAnimBundle>()
+            for (slot in normalCatSlots) {
+                val bundle = animLoader.loadCatAnim(slot.unitId, slot.formIndex)
+                    ?: animLoader.loadCatAnim(slot.unitId, 0)
+                if (bundle != null) map[slot.unitId] = bundle
+            }
+            map
+        }
+        normalCatBundles.putAll(loaded)
+    }
+
+    val enemyBundles = remember { mutableStateMapOf<Int, UnitAnimBundle>() }
+    LaunchedEffect(animLoader, stageRoster) {
+        enemyBundles.clear()
+        if (animLoader == null) return@LaunchedEffect
+        val idsToLoad = buildSet {
+            add(0)
+            add(stageRoster.bossStats.unitId)
+            stageRoster.mobPool.forEach { add(it.unitId) }
+        }
+        val loaded = withContext(Dispatchers.IO) {
+            val map = mutableMapOf<Int, UnitAnimBundle>()
+            for (eid in idsToLoad) {
+                val bundle = animLoader.loadEnemyAnim(eid)
+                if (bundle != null) map[eid] = bundle
+            }
+            map
+        }
+        enemyBundles.putAll(loaded)
+    }
+
+    var bahamutForm2Icon by remember(iconLoader, animLoader, bahamutStats.unitId) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    var guide089Form2Icon by remember(iconLoader, animLoader, isTutorialMode) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    var bossIcon by remember(animLoader, stageRoster.bossStats.unitId) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    var eva02Form1Icon by remember(iconLoader, animLoader) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    val normalCatIcons = remember { mutableStateMapOf<Int, ImageBitmap>() }
+    LaunchedEffect(iconLoader, animLoader, bahamutStats.unitId, stageRoster.bossStats.unitId, isTutorialMode, normalCatSlots) {
+        normalCatIcons.clear()
+        val (bIcon, gIcon, eIcon, evaIcon, nIcons) = withContext(Dispatchers.IO) {
+            val b = StoryUnitStatsResolver.loadUnitIconBitmap(
+                context = context,
+                iconLoader = iconLoader,
+                animLoader = animLoader,
+                catId = bahamutStats.unitId,
+                formIndex = bahamutStats.formIndex
+            )
+            val g = if (isTutorialMode) {
+                StoryUnitStatsResolver.loadUnitIconBitmap(
+                    context = context,
+                    iconLoader = iconLoader,
+                    animLoader = animLoader,
+                    catId = TUTORIAL_GUIDE_CAT_ID,
+                    formIndex = TUTORIAL_GUIDE_FORM_INDEX
+                ) ?: StoryUnitStatsResolver.loadUnitIconBitmap(
+                    context = context,
+                    iconLoader = iconLoader,
+                    animLoader = animLoader,
+                    catId = TUTORIAL_GUIDE_CAT_ID,
+                    formIndex = 0
+                )
+            } else {
+                null
+            }
+            val e = StoryUnitStatsResolver.loadEnemyIconBitmap(
+                context = context,
+                animLoader = animLoader,
+                enemyId = stageRoster.bossStats.unitId
+            )
+            val eva = StoryUnitStatsResolver.loadUnitIconBitmap(
+                context = context,
+                iconLoader = iconLoader,
+                animLoader = animLoader,
+                catId = StoryUnitStatsResolver.EVA_02_CAT_ID,
+                formIndex = StoryUnitStatsResolver.EVA_02_FORM_1_INDEX
+            )
+            val map = mutableMapOf<Int, ImageBitmap>()
+            for (slot in normalCatSlots) {
+                val ic = StoryUnitStatsResolver.loadUnitIconBitmap(
+                    context = context,
+                    iconLoader = iconLoader,
+                    animLoader = animLoader,
+                    catId = slot.unitId,
+                    formIndex = slot.formIndex
+                )
+                if (ic != null) map[slot.unitId] = ic
+            }
+            Quintuple(b, g, e, eva, map)
+        }
+        bahamutForm2Icon = bIcon
+        guide089Form2Icon = gIcon
+        bossIcon = eIcon
+        eva02Form1Icon = evaIcon
+        normalCatIcons.putAll(nIcons)
+    }
+
+    var touchMoveDirection by remember(battleAttemptSeed) { mutableIntStateOf(0) }
+
+    val anyBookOverlayOpen = skillState.isOverlayOpen || isRedBookOverlayOpen
+    val tutorialCanMove = !isTutorialMode || tutorialState.canPlayerMove
+    val activeMoveDir = if (
+        outcome == BattleOutcome.ONGOING &&
+        !isPaused &&
+        !anyBookOverlayOpen &&
+        tutorialCanMove
+    ) {
+        touchMoveDirection
+    } else {
+        0
+    }
+    val currentMoveDirState by rememberUpdatedState(activeMoveDir)
+    val isPausedState by rememberUpdatedState(isPaused)
+
+    var viewportWidthPx by remember { mutableFloatStateOf(0f) }
+    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(activeMoveDir) {
+        if (activeMoveDir < 0) facingRight = false
+        if (activeMoveDir > 0) facingRight = true
+        if (isTutorialMode && activeMoveDir != 0 && tutorialState.dismissChatOnMove && tutorialState.isChatboxVisible) {
+            tutorialState = tutorialState.copy(
+                isChatboxVisible = false,
+                dimScreenActive = false,
+                guideVisible = true,
+                dismissChatOnMove = false
+            )
+        }
+    }
+
+    // Chuyển trực tiếp sang trận đấu thật với Boss Hippoe
+    fun enterRealHippoeBattle(skipped: Boolean) {
+        touchMoveDirection = 0
+        isPaused = false
+        isRedBookOverlayOpen = false
+        skillState = StorySkillRuntimeState()
+        cooldownRemainingMap.clear()
+        summonedUnits.clear()
+        droppedNpItems.clear()
+        activeEnemies.clear()
+        tutorialStationaryEnemyIds.clear()
+
+        if (skipped) {
+            playerWorldX = WORLD_CENTER_X
+            playerEffectiveMaxHp = bahamutStats.maxHp
+            playerHp = bahamutStats.maxHp
+            playerRemainingKbs = bahamutStats.knockbacks
+            playerState = UnitCombatState.IDLE
+            facingRight = true
+            currentAnimFrame = 0f
+            playerTbaTimerFrames = 0f
+            playerFiredHits = emptySet()
+            currentWalletCostFloat = 150f
+            remainingMatchTimeSec = MATCH_TIME_LIMIT_SEC
+            currentMatchNp = 0
+            normalCatSlots.forEach { slot ->
+                catBattleLevels[slot.unitId] = slot.level.coerceIn(1, MAX_BATTLE_CAT_LEVEL)
+            }
+        }
+
+        val boss = stageRoster.bossStats
+        activeEnemies.add(
+            ActiveEnemyUnit(
+                instanceId = 1L,
+                stats = boss,
+                isBoss = true,
+                worldX = BOSS_SPAWN_RIGHT_X,
+                currentHp = boss.maxHp,
+                remainingKbs = boss.knockbacks,
+                state = UnitCombatState.WALK
+            )
+        )
+
+        tutorialState = TutorialRuntimeState(
+            step = TutorialStep.TUTORIAL_REAL_BATTLE,
+            stepTimerSec = 0f,
+            isSkipped = skipped,
+            guideVisible = false,
+            guideWalking = false
+        )
+    }
+
+    LaunchedEffect(isTutorialMode, tutorialState.step) {
+        if (isTutorialMode && tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
+            showBossIntroBanner = true
+            delay(2400L)
+            showBossIntroBanner = false
+        }
+    }
+
+    // Mở chuỗi Chatbox của ??? (giữ nguyên vị trí hiện tại của ??? nếu đã xuất hiện, và quay mặt 2 nhân vật về phía nhau)
+    fun openTutorialChatPages(
+        pages: List<TutorialChatBoxPage>,
+        nextStep: TutorialStep,
+        dimScreen: Boolean,
+        dismissOnMove: Boolean = false
+    ) {
+        val firstAction = pages.firstOrNull()?.actionOnEnter ?: TutorialChatAction.NONE
+        var shiverNonce = tutorialState.guideShiverNonce
+        if (firstAction == TutorialChatAction.GRANT_SLOTS_AND_400_COST) {
+            storyAudio.playTutorialPowerGrantSfx()
+            currentWalletCostFloat = 400f
+        } else if (firstAction == TutorialChatAction.TRIGGER_UNIT089_ALERT_SHIVER) {
+            storyAudio.playTutorialAlertSfx()
+            shiverNonce += 1
+        }
+        val guideX = if (tutorialState.guideVisible) {
+            tutorialState.guideWorldX
+        } else {
+            (playerWorldX + 170f).coerceIn(WORLD_MIN_X + 80f, WORLD_MAX_X - 80f)
+        }
+        facingRight = guideX >= playerWorldX
+        tutorialTypewriterCarry = 0f
+        tutorialState = tutorialState.copy(
+            step = nextStep,
+            stepTimerSec = 0f,
+            dimScreenActive = dimScreen,
+            guideVisible = true,
+            guideWorldX = guideX,
+            guideFacingRight = playerWorldX > guideX,
+            guideWalking = false,
+            isChatboxVisible = true,
+            chatPages = pages,
+            chatPageIndex = 0,
+            chatSegmentIndex = 0,
+            revealedCharsInSegment = 0,
+            dismissChatOnMove = dismissOnMove,
+            guideShiverNonce = shiverNonce
+        )
+    }
+
+    // Xử lý khi người chơi chạm vào Chatbox của ???
+    fun handleAdvanceTutorialChat() {
+        val st = tutorialState
+        val page = st.currentChatPage ?: return
+        val currentSeg = page.segments.getOrNull(st.chatSegmentIndex).orEmpty()
+
+        if (st.revealedCharsInSegment < currentSeg.length) {
+            tutorialTypewriterCarry = 0f
+            tutorialState = st.copy(revealedCharsInSegment = currentSeg.length)
+            return
+        }
+
+        storyAudio.playStoryTapSfx()
+        tutorialTypewriterCarry = 0f
+
+        if (st.chatSegmentIndex + 1 < page.segments.size) {
+            tutorialState = st.copy(
+                chatSegmentIndex = st.chatSegmentIndex + 1,
+                revealedCharsInSegment = 0
+            )
+            return
+        }
+
+        if (st.chatPageIndex + 1 < st.chatPages.size) {
+            val nextIdx = st.chatPageIndex + 1
+            val nextPage = st.chatPages[nextIdx]
+            var shiverNonce = st.guideShiverNonce
+            when (nextPage.actionOnEnter) {
+                TutorialChatAction.GRANT_SLOTS_AND_400_COST -> {
+                    storyAudio.playTutorialPowerGrantSfx()
+                    currentWalletCostFloat = 400f
+                }
+                TutorialChatAction.TRIGGER_UNIT089_ALERT_SHIVER -> {
+                    storyAudio.playTutorialAlertSfx()
+                    shiverNonce += 1
+                }
+                TutorialChatAction.NONE -> Unit
+            }
+            tutorialState = st.copy(
+                chatPageIndex = nextIdx,
+                chatSegmentIndex = 0,
+                revealedCharsInSegment = 0,
+                guideShiverNonce = shiverNonce
+            )
+            return
+        }
+
+        // Kết thúc hội thoại -> chuyển sang bước thực hành nhưng GIỮ NGUYÊN ??? đi theo sau nhân vật chính
+        when (st.step) {
+            TutorialStep.STEP_2_DIALOGUE -> {
+                tutorialState = st.copy(
+                    step = TutorialStep.STEP_2_FIGHT_DOGE,
+                    stepTimerSec = 0f,
+                    dimScreenActive = false,
+                    guideVisible = true,
+                    isChatboxVisible = false,
+                    chatPages = emptyList()
+                )
+            }
+            TutorialStep.STEP_3_DIALOGUE -> {
+                tutorialState = st.copy(
+                    step = TutorialStep.STEP_3_SUMMON_AXE_CAT,
+                    stepTimerSec = 0f,
+                    dimScreenActive = false,
+                    guideVisible = true,
+                    isChatboxVisible = false,
+                    chatPages = emptyList()
+                )
+            }
+            TutorialStep.STEP_3_AXE_DEATH_DIALOGUE -> {
+                tutorialState = st.copy(
+                    step = TutorialStep.STEP_3_IDLE_5S,
+                    stepTimerSec = 0f,
+                    dimScreenActive = false,
+                    guideVisible = true,
+                    isChatboxVisible = false,
+                    chatPages = emptyList()
+                )
+            }
+            TutorialStep.STEP_4_NP_DROP_DIALOGUE -> {
+                tutorialState = st.copy(
+                    step = TutorialStep.STEP_4_COLLECT_NP,
+                    stepTimerSec = 0f,
+                    dimScreenActive = false,
+                    guideVisible = true,
+                    isChatboxVisible = false,
+                    chatPages = emptyList()
+                )
+            }
+            TutorialStep.STEP_4_EXPLANATION_DIALOGUE -> {
+                tutorialState = st.copy(
+                    step = TutorialStep.STEP_4_UNIT089_EXIT,
+                    stepTimerSec = 0f,
+                    dimScreenActive = false,
+                    guideVisible = true,
+                    isChatboxVisible = false,
+                    chatPages = emptyList(),
+                    guideFacingRight = true,
+                    guideWalking = true
+                )
+            }
+            else -> {
+                tutorialState = st.copy(
+                    dimScreenActive = false,
+                    isChatboxVisible = false
+                )
+            }
+        }
+    }
+
+    // Xử lý khi người chơi chạm vào Textbox của nhân vật "????" ở Bước 5
+    fun handleAdvanceTutorialOutro() {
+        val st = tutorialState
+        if (st.step != TutorialStep.STEP_5_OUTRO_VN_TEXTBOX || !st.isOutroTextboxVisible) return
+
+        val pages = StoryTutorialScript.step5OutroPages(resolvedPlayerName)
+        val pageSegments = pages.getOrNull(st.outroPageIndex).orEmpty()
+        val currentSeg = pageSegments.getOrNull(st.outroSegmentIndex).orEmpty()
+
+        if (st.outroRevealedChars < currentSeg.length) {
+            tutorialTypewriterCarry = 0f
+            tutorialState = st.copy(outroRevealedChars = currentSeg.length)
+            return
+        }
+
+        storyAudio.playStoryTapSfx()
+        tutorialTypewriterCarry = 0f
+
+        if (st.outroSegmentIndex + 1 < pageSegments.size) {
+            tutorialState = st.copy(
+                outroSegmentIndex = st.outroSegmentIndex + 1,
+                outroRevealedChars = 0
+            )
+            return
+        }
+
+        if (st.outroPageIndex + 1 < pages.size) {
+            tutorialState = st.copy(
+                outroPageIndex = st.outroPageIndex + 1,
+                outroSegmentIndex = 0,
+                outroRevealedChars = 0
+            )
+            return
+        }
+
+        tutorialState = st.copy(
+            step = TutorialStep.STEP_5_BLACK_WAIT_5S,
+            stepTimerSec = 0f,
+            isOutroTextboxVisible = false
+        )
+    }
+
+    val animatedFacingSign by animateFloatAsState(
+        targetValue = if (facingRight) 1f else -1f,
+        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+        label = "bahamutFacingSign"
+    )
+
+    // Vòng lặp mô phỏng trận chiến + State Machine của Tutorial
+    LaunchedEffect(battleAttemptSeed, bahamutStats, stageRoster, isTutorialMode) {
+        var lastNanos = 0L
+        var mobSpawnTimerSec = 2.6f
+        var mobCycleIndex = 0
+        var npSpawnTimerSec = NP_SPAWN_INTERVAL_SEC
+        val playerCruiseSpeed = bahamutStats.moveSpeed * 15f
+
+        fun spawnFloating(text: String, worldX: Float, offsetY: Float, colorArgb: Int) {
+            floatingTexts.add(
+                FloatingCombatText(
+                    id = nextInstanceId++,
+                    text = text,
+                    worldX = worldX,
+                    offsetY = offsetY,
+                    colorArgb = colorArgb
+                )
+            )
+            if (floatingTexts.size > 28) {
+                floatingTexts.removeAt(0)
+            }
+        }
+
+        fun applyDamageToPlayer(dmg: Int) {
+            if (dmg <= 0 || playerHp <= 0 || playerState == UnitCombatState.KNOCKBACK || playerState == UnitCombatState.DYING) {
+                return
+            }
+            combatSfx.playRandomHitSfx()
+            val minHpFloor = if (isTutorialMode && tutorialState.step != TutorialStep.TUTORIAL_REAL_BATTLE) 1 else 0
+            val nextHp = (playerHp - dmg).coerceAtLeast(minHpFloor)
+            playerHp = nextHp
+            playerHitFlashFrames = 5f
+            spawnFloating("-$dmg", playerWorldX, -110f, android.graphics.Color.rgb(255, 75, 75))
+
+            if (nextHp <= 0) {
+                combatSfx.playPlayerKoSfx()
+                playerState = UnitCombatState.DYING
+                facingRight = true
+                touchMoveDirection = 0
+                currentAnimFrame = 0f
+                playerFiredHits = emptySet()
+                playerKoReachedEdge = false
+                playerKoDarkenProgress = 0f
+                isRedBookOverlayOpen = false
+                skillState = skillState.copy(isOverlayOpen = false, activeRemainingSec = 0f, activeBalance = 0f)
+                outcome = BattleOutcome.PLAYER_DYING_CINEMATIC
+                battleMusic.stopBattleBgm()
+                return
+            }
+
+            val totalKbs = bahamutStats.knockbacks.coerceAtLeast(1)
+            val thresholdHp = ((playerRemainingKbs - 1).toFloat() / totalKbs.toFloat()) * playerEffectiveMaxHp
+            if (playerRemainingKbs > 1 && nextHp <= thresholdHp) {
+                playerRemainingKbs -= 1
+                playerState = UnitCombatState.KNOCKBACK
+                playerKbTimerFrames = KNOCKBACK_DURATION_FRAMES
+                currentAnimFrame = 0f
+                playerFiredHits = emptySet()
+                spawnFloating("KB!", playerWorldX, -142f, android.graphics.Color.rgb(255, 224, 90))
+            }
+        }
+
+        fun applyDamageToAllyCat(index: Int, dmg: Int) {
+            if (index !in summonedUnits.indices || dmg <= 0) return
+            val ally = summonedUnits[index]
+            if (ally.currentHp <= 0 || ally.state == UnitCombatState.KNOCKBACK) return
+
+            val effectiveDmg = if (isTutorialMode && tutorialState.step == TutorialStep.STEP_3_FIGHT_3_DOGES) {
+                1
+            } else {
+                dmg
+            }
+
+            combatSfx.playRandomHitSfx()
+            val nextHp = (ally.currentHp - effectiveDmg).coerceAtLeast(0)
+            spawnFloating("-$effectiveDmg", ally.worldX, -76f, android.graphics.Color.rgb(255, 110, 90))
+
+            if (nextHp <= 0) {
+                summonedUnits.removeAt(index)
+                return
+            }
+
+            val totalKbs = ally.stats.knockbacks.coerceAtLeast(1)
+            val thresholdHp = ((ally.remainingKbs - 1).toFloat() / totalKbs.toFloat()) * ally.stats.maxHp
+            if (ally.remainingKbs > 1 && nextHp <= thresholdHp) {
+                summonedUnits[index] = ally.copy(
+                    currentHp = nextHp,
+                    remainingKbs = ally.remainingKbs - 1,
+                    state = UnitCombatState.KNOCKBACK,
+                    animFrame = 0f,
+                    firedHitIndices = emptySet(),
+                    knockbackTimerFrames = KNOCKBACK_DURATION_FRAMES,
+                    hitFlashFrames = 5f
+                )
+            } else {
+                summonedUnits[index] = ally.copy(
+                    currentHp = nextHp,
+                    hitFlashFrames = 5f
+                )
+            }
+        }
+
+        fun applyDamageToEnemy(index: Int, dmg: Int) {
+            if (index !in activeEnemies.indices || dmg <= 0) return
+            val enemy = activeEnemies[index]
+            if (enemy.currentHp <= 0 || enemy.state == UnitCombatState.KNOCKBACK || enemy.state == UnitCombatState.DYING) {
+                return
+            }
+
+            combatSfx.playRandomHitSfx()
+            val nextHp = (enemy.currentHp - dmg).coerceAtLeast(0)
+            val textColor = if (enemy.isBoss) {
+                android.graphics.Color.rgb(255, 215, 64)
+            } else {
+                android.graphics.Color.WHITE
+            }
+            spawnFloating("-$dmg", enemy.worldX, if (enemy.isBoss) -128f else -78f, textColor)
+
+            if (nextHp <= 0) {
+                activeEnemies[index] = enemy.copy(
+                    currentHp = 0,
+                    state = UnitCombatState.DYING,
+                    animFrame = 0f,
+                    firedHitIndices = emptySet(),
+                    knockbackTimerFrames = 0f,
+                    hitFlashFrames = 4f,
+                    dyingElapsedSec = 0f
+                )
+                if (enemy.isBoss && outcome == BattleOutcome.ONGOING) {
+                    outcome = BattleOutcome.BOSS_DYING_CINEMATIC
+                    touchMoveDirection = 0
+                    isRedBookOverlayOpen = false
+                    skillState = skillState.copy(isOverlayOpen = false)
+                    battleMusic.stopBattleBgm()
+                }
+                return
+            }
+
+            val totalKbs = enemy.stats.knockbacks.coerceAtLeast(1)
+            val thresholdHp = ((enemy.remainingKbs - 1).toFloat() / totalKbs.toFloat()) * enemy.stats.maxHp
+            if (enemy.remainingKbs > 1 && nextHp <= thresholdHp) {
+                activeEnemies[index] = enemy.copy(
+                    currentHp = nextHp,
+                    remainingKbs = enemy.remainingKbs - 1,
+                    state = UnitCombatState.KNOCKBACK,
+                    animFrame = 0f,
+                    firedHitIndices = emptySet(),
+                    knockbackTimerFrames = KNOCKBACK_DURATION_FRAMES,
+                    hitFlashFrames = 5f
+                )
+                if (enemy.isBoss) {
+                    spawnFloating("BOSS KB!", enemy.worldX, -158f, android.graphics.Color.rgb(100, 235, 255))
+                }
+            } else {
+                activeEnemies[index] = enemy.copy(
+                    currentHp = nextHp,
+                    hitFlashFrames = 5f
+                )
+            }
+        }
+
+        while (true) {
+            withFrameNanos { now ->
+                if (lastNanos != 0L && !isPausedState) {
+                    val rawDt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    elapsedVisualSec += rawDt
+
+                    val speedFactor = when {
+                        outcome == BattleOutcome.BOSS_DYING_CINEMATIC -> BOSS_DEATH_SLOWMO_FACTOR
+                        isRedBookOverlayOpen -> RED_BOOK_OVERLAY_SLOWMO_FACTOR
+                        skillState.isOverlayOpen -> BLUE_BOOK_OVERLAY_SLOWMO_FACTOR
+                        else -> 1.0f
+                    }
+                    val simDt = rawDt * speedFactor
+                    val dtFrames = simDt * 30f
+                    val worldToPixelScale = if (viewportHeightPx > 0f) {
+                        (viewportHeightPx / TBC_VIEW_HEIGHT_UNITS).coerceAtLeast(0.5f)
+                    } else {
+                        1f
+                    }
+                    val bodyBlockGapWorld = BOSS_BODY_BLOCK_GAP_PX / worldToPixelScale
+
+                    // Cập nhật hiệu ứng gõ chữ (Typewriter)
+                    if (isTutorialMode) {
+                        val tut = tutorialState
+                        if (tut.isChatboxVisible && tut.isCurrentChatSegmentTyping) {
+                            tutorialTypewriterCarry += rawDt * TUTORIAL_TYPEWRITER_CHARS_PER_SEC
+                            val addChars = tutorialTypewriterCarry.toInt()
+                            if (addChars > 0) {
+                                tutorialTypewriterCarry -= addChars
+                                val maxLen = tut.currentChatSegmentText.length
+                                tutorialState = tut.copy(
+                                    revealedCharsInSegment = (tut.revealedCharsInSegment + addChars).coerceAtMost(maxLen)
+                                )
+                            }
+                        } else if (tut.isOutroTextboxVisible) {
+                            val pages = StoryTutorialScript.step5OutroPages(resolvedPlayerName)
+                            val segText = pages.getOrNull(tut.outroPageIndex)?.getOrNull(tut.outroSegmentIndex).orEmpty()
+                            if (tut.outroRevealedChars < segText.length) {
+                                tutorialTypewriterCarry += rawDt * TUTORIAL_TYPEWRITER_CHARS_PER_SEC
+                                val addChars = tutorialTypewriterCarry.toInt()
+                                if (addChars > 0) {
+                                    tutorialTypewriterCarry -= addChars
+                                    tutorialState = tut.copy(
+                                        outroRevealedChars = (tut.outroRevealedChars + addChars).coerceAtMost(segText.length)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Cập nhật State Machine của Tutorial
+                    if (isTutorialMode && outcome == BattleOutcome.ONGOING) {
+                        var tut = tutorialState
+                        val nextTimer = tut.stepTimerSec + simDt
+                        val nextGuideAnim = tut.guideAnimFrame + dtFrames
+
+                        if (tut.guideVisible) {
+                            tut = tut.copy(guideAnimFrame = nextGuideAnim)
+                        }
+
+                        // Hành vi chung của ??? khi đang hiện trên sân đấu (từ Bước 1 đến hết Bước 4):
+                        // - Lúc đang mở chatbox: đứng yên & quay mặt về phía nhân vật chính, đồng thời nhân vật chính cũng quay mặt về phía ???
+                        // - Lúc thực hành / di chuyển / chiến đấu: chạy theo sau nhân vật chính
+                        fun updateGuideCompanionPose(current: TutorialRuntimeState): TutorialRuntimeState {
+                            if (!current.guideVisible) return current
+                            if (current.isChatboxVisible) {
+                                facingRight = current.guideWorldX >= playerWorldX
+                                return current.copy(
+                                    guideWalking = false,
+                                    guideFacingRight = playerWorldX > current.guideWorldX
+                                )
+                            }
+                            val behindOffset = if (facingRight) -155f else 155f
+                            val rawTargetX = playerWorldX + behindOffset
+                            val desiredFollowX = when {
+                                rawTargetX < WORLD_MIN_X + 40f -> (playerWorldX + 155f).coerceAtMost(WORLD_MAX_X - 40f)
+                                rawTargetX > WORLD_MAX_X - 40f -> (playerWorldX - 155f).coerceAtLeast(WORLD_MIN_X + 40f)
+                                else -> rawTargetX
+                            }
+                            val dx = desiredFollowX - current.guideWorldX
+                            val absDx = abs(dx)
+                            return if (absDx > 12f) {
+                                val dirSign = if (dx >= 0f) 1f else -1f
+                                val followSpeed = (playerCruiseSpeed * 0.96f).coerceAtLeast(240f)
+                                val rawStep = dirSign * followSpeed * simDt
+                                val stepMove = if (abs(rawStep) > absDx) dx else rawStep
+                                current.copy(
+                                    guideWorldX = current.guideWorldX + stepMove,
+                                    guideFacingRight = dx >= 0f,
+                                    guideWalking = true
+                                )
+                            } else {
+                                current.copy(
+                                    guideWalking = false,
+                                    guideFacingRight = facingRight
+                                )
+                            }
+                        }
+
+                        when (tut.step) {
+                            TutorialStep.STEP_1_INTRO_DELAY -> {
+                                if (nextTimer >= 3.0f) {
+                                    // Xuất hiện từ khuất hẳn ngoài mép phải màn hình
+                                    val visibleWorldWidth = if (viewportWidthPx > 0f && worldToPixelScale > 0f) {
+                                        viewportWidthPx / worldToPixelScale
+                                    } else {
+                                        1400f
                                     }
                                     val offscreenRightX = (cameraWorldX + visibleWorldWidth + 260f)
                                         .coerceIn(playerWorldX + 760f, WORLD_MAX_X - 20f)
