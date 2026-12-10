@@ -19,6 +19,8 @@ import com.hina.tbcbook.core.stats.AttackHit
 import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.EnemyUnit
 import com.hina.tbcbook.core.stats.StatCalculator
+import com.hina.tbcbook.ui.formation.FormationRepository
+import com.hina.tbcbook.ui.formation.FormationRules
 import java.io.File
 import java.util.Locale
 import kotlin.math.min
@@ -40,7 +42,8 @@ data class StoryBattleSession(
     val chapterTitle: String,
     val stageCode: String,
     val stageTitle: String,
-    val isTutorial: Boolean
+    val isTutorial: Boolean,
+    val isChapter2Final: Boolean = false
 )
 
 enum class UnitCombatState {
@@ -99,6 +102,9 @@ data class StoryUnitStats(
     val slotKey: String
         get() = "${unitId}_${formIndex}"
 
+    /**
+     * Chỉ dùng tạm thời bên trong trận đấu khi nâng cấp bằng NP qua Sách Đỏ
+     */
     fun atBattleLevel(targetLevel: Int): StoryUnitStats {
         val clampedLv = targetLevel.coerceIn(1, MAX_BATTLE_CAT_LEVEL)
         if (clampedLv == level) return this
@@ -119,6 +125,11 @@ data class StoryUnitStats(
         )
     }
 }
+
+data class ActiveHeroSquad(
+    val captainStats: StoryUnitStats,
+    val supportStats: StoryUnitStats?
+)
 
 data class SummonedStoryUnit(
     val instanceId: Long,
@@ -167,12 +178,6 @@ data class FloatingCombatText(
     val durationSec: Float = 0.72f
 )
 
-/**
- * Trạng thái runtime của Sách Xanh Lam (Blue Skill Book):
- * - balance in [-1f, +1f]:
- *   + balance > 0: Damage đạt tối đa 150% (1.50x), trừ dần HP hiện tại xuống 50%.
- *   + balance < 0: HP đạt tối đa 200% (2.00x), giảm thẳng Damage tối đa -60% (0.40x).
- */
 data class StorySkillRuntimeState(
     val isOverlayOpen: Boolean = false,
     val overlayRemainingSec: Float = 0f,
@@ -892,9 +897,10 @@ object StoryUnitStatsResolver {
     }
 
     fun resolveEva02Form1Stats(catGroups: List<CatGroup>): StoryUnitStats {
+        val evaId = FormationRules.resolveEva02Id(catGroups)
         return resolveCatLevel1Stats(
             catGroups = catGroups,
-            catId = EVA_02_CAT_ID,
+            catId = evaId,
             formIndex = EVA_02_FORM_1_INDEX
         )
     }
@@ -1248,7 +1254,6 @@ object StoryUnitStatsResolver {
     }
 }
 
-
 data class EquippedCatSlot(
     val catId: Int,
     val formIndex: Int
@@ -1258,266 +1263,150 @@ data class EquippedCatSlot(
 }
 
 /**
- * Lưu trữ bền vững cho hệ thống XP, mở khóa mèo, cấp độ mèo (Lv.1..30)
- * và Đội hình ra trận 5 ô (Formation) dùng chung giữa Sảnh, Formation và Story Mode.
+ * Cầu nối đồng bộ giữa hệ thống chiến đấu và FormationRepository:
+ * - Toàn bộ nhân vật & mèo ngoài trận dùng Level 1 gốc theo Form.
+ * - Đồng bộ XP thật, Catfood, trạng thái hoàn thành Tutorial & Chap 2.
  */
 object StoryProgressionManager {
-    const val MAX_FORMATION_SLOTS = 5
+    const val MAX_FORMATION_SLOTS = FormationRules.CAT_SLOT_COUNT
     const val DEFAULT_STARTING_XP = 5000L
 
-    private const val PREFS_NAME = "hina_tbc_progression_prefs"
-    private const val KEY_PLAYER_XP = "player_total_xp"
-    private const val KEY_UNLOCKED_IDS = "unlocked_cat_ids"
-    private const val KEY_FORMATION_SLOTS = "equipped_formation_slots_v1"
-    private const val KEY_CAT_LEVEL_PREFIX = "cat_saved_level_"
-    private const val KEY_CAT_FORM_PREFIX = "cat_preferred_form_"
+    private fun repo(context: Context): FormationRepository =
+        FormationRepository(context.applicationContext)
 
-    val DEFAULT_UNLOCKED_CAT_IDS: Set<Int> = setOf(0, 1, 2, 3, 4)
-
-    private val DEFAULT_FORMATION: List<EquippedCatSlot?> = listOf(
-        EquippedCatSlot(0, 0),
-        EquippedCatSlot(1, 0),
-        EquippedCatSlot(2, 0),
-        EquippedCatSlot(3, 0),
-        EquippedCatSlot(4, 0)
-    )
-
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    fun getXp(context: Context): Long {
-        val p = prefs(context)
-        if (!p.contains(KEY_PLAYER_XP)) {
-            p.edit().putLong(KEY_PLAYER_XP, DEFAULT_STARTING_XP).apply()
-            return DEFAULT_STARTING_XP
-        }
-        return p.getLong(KEY_PLAYER_XP, DEFAULT_STARTING_XP).coerceAtLeast(0L)
-    }
+    fun getXp(context: Context): Long =
+        repo(context).loadSnapshot().totalXp.toLong().coerceAtLeast(0L)
 
     fun setXp(context: Context, value: Long): Long {
-        val clamped = value.coerceAtLeast(0L)
-        prefs(context).edit().putLong(KEY_PLAYER_XP, clamped).apply()
-        return clamped
+        val safe = value.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        return repo(context).setTotalXp(safe).totalXp.toLong()
     }
 
     fun addXp(context: Context, delta: Long): Long {
         if (delta <= 0L) return getXp(context)
-        val next = (getXp(context) + delta).coerceAtMost(999_999_999L)
-        prefs(context).edit().putLong(KEY_PLAYER_XP, next).apply()
-        return next
+        val safeDelta = delta.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        return repo(context).addXp(safeDelta).totalXp.toLong()
     }
 
     fun spendXp(context: Context, cost: Long): Boolean {
         if (cost <= 0L) return true
         val current = getXp(context)
         if (current < cost) return false
-        prefs(context).edit().putLong(KEY_PLAYER_XP, current - cost).apply()
+        setXp(context, current - cost)
         return true
     }
 
-    fun xpCostForNextLevel(currentLevel: Int): Long {
-        val lv = currentLevel.coerceIn(1, MAX_BATTLE_CAT_LEVEL - 1)
-        return 400L * lv.toLong()
+    fun getCatfood(context: Context): Int =
+        repo(context).loadSnapshot().catfood
+
+    fun setCatfood(context: Context, value: Int): Int =
+        repo(context).setCatfood(value).catfood
+
+    fun addCatfood(context: Context, delta: Int): Int =
+        repo(context).addCatfood(delta).catfood
+
+    fun isChapter2Clear(context: Context): Boolean =
+        repo(context).loadSnapshot().isChapter2Clear
+
+    fun setChapter2Clear(context: Context, cleared: Boolean = true) {
+        repo(context).markChapter2Clear(cleared)
     }
+
+    fun isTutorialCompleted(context: Context): Boolean =
+        repo(context).loadSnapshot().tutorialRewardClaimed
 
     /**
-     * Tính số cấp tối đa có thể nâng (tối đa `requestedSteps` và không vượt quá Lv.30 / XP hiện có)
-     * cùng tổng lượng XP tiêu tốn.
+     * Chỉ số ngoài trận luôn cố định Level 1 gốc
      */
-    fun previewXpUpgrade(
-        currentLevel: Int,
-        requestedSteps: Int,
-        availableXp: Long
-    ): Pair<Int, Long> {
-        var simLv = currentLevel.coerceIn(1, MAX_BATTLE_CAT_LEVEL)
-        var remXp = availableXp.coerceAtLeast(0L)
-        var gained = 0
-        var totalCost = 0L
+    fun getCatLevel(context: Context, catId: Int): Int = 1
 
-        while (gained < requestedSteps && simLv < MAX_BATTLE_CAT_LEVEL) {
-            val stepCost = xpCostForNextLevel(simLv)
-            if (remXp < stepCost) break
-            remXp -= stepCost
-            totalCost += stepCost
-            simLv += 1
-            gained += 1
-        }
-        return gained to totalCost
-    }
+    fun getUnlockedCatIds(context: Context): Set<Int> =
+        repo(context).loadSnapshot().unlockedCatIds
 
-    fun getCatLevel(context: Context, catId: Int): Int {
-        return prefs(context)
-            .getInt("$KEY_CAT_LEVEL_PREFIX$catId", 1)
-            .coerceIn(1, MAX_BATTLE_CAT_LEVEL)
-    }
+    fun isCatUnlocked(context: Context, catId: Int): Boolean =
+        catId in getUnlockedCatIds(context)
 
-    fun upgradeCatWithXp(context: Context, catId: Int, requestedSteps: Int): Int {
-        val currentLv = getCatLevel(context, catId)
-        val currentXp = getXp(context)
-        val (gainable, totalCost) = previewXpUpgrade(currentLv, requestedSteps, currentXp)
-        if (gainable <= 0 || totalCost <= 0L) return 0
-        if (!spendXp(context, totalCost)) return 0
-        val newLv = (currentLv + gainable).coerceIn(1, MAX_BATTLE_CAT_LEVEL)
-        prefs(context).edit().putInt("$KEY_CAT_LEVEL_PREFIX$catId", newLv).apply()
-        return gainable
-    }
-
-    fun getUnlockedCatIds(context: Context): Set<Int> {
-        val raw = prefs(context).getStringSet(KEY_UNLOCKED_IDS, null)
-        if (raw.isNullOrEmpty()) {
-            val defaultStrings = DEFAULT_UNLOCKED_CAT_IDS.map { it.toString() }.toSet()
-            prefs(context).edit().putStringSet(KEY_UNLOCKED_IDS, defaultStrings).apply()
-            return DEFAULT_UNLOCKED_CAT_IDS
-        }
-        val parsed = raw.mapNotNull { it.toIntOrNull() }.toSet()
-        return DEFAULT_UNLOCKED_CAT_IDS + parsed
-    }
-
-    fun isCatUnlocked(context: Context, catId: Int): Boolean {
-        return catId in getUnlockedCatIds(context)
-    }
-
-    fun unlockCat(context: Context, catId: Int) {
-        val current = getUnlockedCatIds(context).toMutableSet()
-        if (current.add(catId)) {
-            prefs(context).edit()
-                .putStringSet(KEY_UNLOCKED_IDS, current.map { it.toString() }.toSet())
-                .apply()
-        }
-    }
-
-    fun getUnlockXpCost(rarity: Int): Long = when (rarity) {
-        0 -> 500L
-        1 -> 1200L
-        2 -> 2000L
-        3 -> 3500L
-        4 -> 6000L
-        5 -> 10000L
-        else -> 2500L
-    }
-
-    fun unlockCatWithXp(context: Context, catId: Int, rarity: Int): Boolean {
-        if (isCatUnlocked(context, catId)) return true
-        val cost = getUnlockXpCost(rarity)
-        if (!spendXp(context, cost)) return false
-        unlockCat(context, catId)
-        return true
-    }
-
-    fun getPreferredForm(context: Context, catId: Int, maxFormIndex: Int): Int {
-        val safeMax = maxFormIndex.coerceAtLeast(0)
-        return prefs(context)
-            .getInt("$KEY_CAT_FORM_PREFIX$catId", 0)
-            .coerceIn(0, safeMax)
-    }
-
-    fun setPreferredForm(context: Context, catId: Int, formIndex: Int) {
-        prefs(context).edit()
-            .putInt("$KEY_CAT_FORM_PREFIX$catId", formIndex.coerceAtLeast(0))
-            .apply()
+    fun unlockCat(context: Context, catId: Int, allCatGroups: List<CatGroup> = emptyList()) {
+        val eva02Id = FormationRules.resolveEva02Id(allCatGroups)
+        val isTutorialGrant = (catId == eva02Id || catId == 414 || catId == 415)
+        repo(context).claimBattleVictoryReward(
+            earnedXp = 0,
+            rewardCatId = catId,
+            isTutorialStage = isTutorialGrant,
+            allCatGroups = allCatGroups
+        )
     }
 
     fun getFormation(context: Context): List<EquippedCatSlot?> {
-        val raw = prefs(context).getString(KEY_FORMATION_SLOTS, null)
-        if (raw.isNullOrBlank()) {
-            saveFormation(context, DEFAULT_FORMATION)
-            return DEFAULT_FORMATION
-        }
-        val tokens = raw.split(",")
-        val parsed = MutableList<EquippedCatSlot?>(MAX_FORMATION_SLOTS) { idx ->
-            val token = tokens.getOrNull(idx)?.trim().orEmpty()
-            if (token.isEmpty() || token == "empty") {
-                null
+        val snapshot = repo(context).loadSnapshot()
+        return (0 until MAX_FORMATION_SLOTS).map { idx ->
+            val slot = snapshot.catSlots.firstOrNull { it.slotIndex == idx }
+            if (slot != null && slot.catId >= 0) {
+                EquippedCatSlot(slot.catId, slot.formIndex)
             } else {
-                val parts = token.split(":")
-                val id = parts.getOrNull(0)?.toIntOrNull()
-                val form = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                if (id != null) EquippedCatSlot(id, form.coerceAtLeast(0)) else null
+                null
             }
         }
-        if (parsed.all { it == null }) {
-            saveFormation(context, DEFAULT_FORMATION)
-            return DEFAULT_FORMATION
-        }
-        return parsed
-    }
-
-    fun saveFormation(context: Context, slots: List<EquippedCatSlot?>) {
-        val normalized = List(MAX_FORMATION_SLOTS) { idx -> slots.getOrNull(idx) }
-        val encoded = normalized.joinToString(",") { slot ->
-            if (slot == null) "empty" else "${slot.catId}:${slot.formIndex}"
-        }
-        prefs(context).edit().putString(KEY_FORMATION_SLOTS, encoded).apply()
-    }
-
-    fun equipCatToSlot(
-        context: Context,
-        targetSlotIndex: Int,
-        catId: Int,
-        formIndex: Int
-    ): List<EquippedCatSlot?> {
-        val safeIdx = targetSlotIndex.coerceIn(0, MAX_FORMATION_SLOTS - 1)
-        val current = getFormation(context).toMutableList()
-        val existingIdx = current.indexOfFirst { it?.catId == catId }
-        val incoming = EquippedCatSlot(catId, formIndex.coerceAtLeast(0))
-
-        if (existingIdx >= 0 && existingIdx != safeIdx) {
-            val displaced = current[safeIdx]
-            current[safeIdx] = incoming
-            current[existingIdx] = displaced
-        } else {
-            current[safeIdx] = incoming
-        }
-        setPreferredForm(context, catId, formIndex)
-        saveFormation(context, current)
-        return current
-    }
-
-    fun updateEquippedFormIfPresent(
-        context: Context,
-        catId: Int,
-        newFormIndex: Int
-    ): List<EquippedCatSlot?> {
-        setPreferredForm(context, catId, newFormIndex)
-        val current = getFormation(context).toMutableList()
-        val idx = current.indexOfFirst { it?.catId == catId }
-        if (idx >= 0) {
-            current[idx] = EquippedCatSlot(catId, newFormIndex.coerceAtLeast(0))
-            saveFormation(context, current)
-        }
-        return current
-    }
-
-    fun removeSlot(context: Context, slotIndex: Int): List<EquippedCatSlot?> {
-        val safeIdx = slotIndex.coerceIn(0, MAX_FORMATION_SLOTS - 1)
-        val current = getFormation(context).toMutableList()
-        val occupiedCount = current.count { it != null }
-        if (occupiedCount <= 1 && current[safeIdx] != null) {
-            return current
-        }
-        current[safeIdx] = null
-        saveFormation(context, current)
-        return current
     }
 
     /**
-     * Trả về danh sách unit trong đội hình ra trận (đã áp dụng Form được chọn và Cấp độ nâng bằng XP).
+     * Trả về Đội trưởng ở ô giữa (slotIndex = 1) và Đồng hành hỗ trợ ở ô trái (slotIndex = 0)
+     * ở Level 1 gốc theo Form đã chọn.
+     */
+    fun resolveActiveHeroSquad(
+        context: Context,
+        catGroups: List<CatGroup>
+    ): ActiveHeroSquad {
+        val snapshot = repo(context).loadSnapshot(catGroups)
+        val center = snapshot.centerHeroSlot
+        val captainStats = if (center.catId >= 0) {
+            StoryUnitStatsResolver.resolveCatLevel1Stats(
+                catGroups = catGroups,
+                catId = center.catId,
+                formIndex = center.formIndex
+            )
+        } else {
+            StoryUnitStatsResolver.resolveBahamutForm2Stats(catGroups)
+        }
+
+        val left = snapshot.leftHeroSlot
+        val supportStats = if (snapshot.isLeftHeroSlotUnlocked && left.catId >= 0 && left.catId != center.catId) {
+            StoryUnitStatsResolver.resolveCatLevel1Stats(
+                catGroups = catGroups,
+                catId = left.catId,
+                formIndex = left.formIndex
+            )
+        } else {
+            null
+        }
+
+        return ActiveHeroSquad(
+            captainStats = captainStats,
+            supportStats = supportStats
+        )
+    }
+
+    /**
+     * Trả về danh sách tối đa 5 mèo ra trận ở Level 1 gốc theo Form
      */
     fun resolveActiveBattleSquad(
         context: Context,
         catGroups: List<CatGroup>
     ): List<StoryUnitStats> {
-        val slots = getFormation(context).filterNotNull()
-        if (slots.isEmpty()) {
+        val snapshot = repo(context).loadSnapshot(catGroups)
+        val equipped = snapshot.catSlots
+            .sortedBy { it.slotIndex }
+            .filter { it.catId >= 0 }
+
+        if (equipped.isEmpty()) {
             return StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
         }
-        return slots.map { slot ->
-            val savedLv = getCatLevel(context, slot.catId)
-            StoryUnitStatsResolver.resolveCatAtLevel(
+
+        return equipped.map { slot ->
+            StoryUnitStatsResolver.resolveCatLevel1Stats(
                 catGroups = catGroups,
                 catId = slot.catId,
-                formIndex = slot.formIndex,
-                level = savedLv
+                formIndex = slot.formIndex
             )
         }
     }
