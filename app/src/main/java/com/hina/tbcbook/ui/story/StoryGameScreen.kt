@@ -52,6 +52,8 @@ import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.EnemyUnit
 import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
+import com.hina.tbcbook.ui.formation.FormationRepository
+import com.hina.tbcbook.ui.formation.FormationRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -90,6 +92,7 @@ private const val RED_BOOK_OVERLAY_SLOWMO_FACTOR = 0.25f
 private const val BOSS_DEATH_TARGET_ZOOM = 1.58f
 
 private const val TUTORIAL_TYPEWRITER_CHARS_PER_SEC = 38f
+private const val SUPPORT_HERO_ESCORT_OFFSET = 135f
 
 private enum class BattleOutcome {
     ONGOING,
@@ -116,6 +119,7 @@ fun StoryGameScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val isTutorialMode = session.isTutorial
+    val formationRepo = remember(context) { FormationRepository(context) }
 
     val storyAudio = remember { StoryAudioManager(context) }
     val combatSfx = remember { StoryCombatSfxPlayer(context) }
@@ -152,21 +156,81 @@ fun StoryGameScreen(
     }
     val effectiveEnemies = enemyUnits.ifEmpty { fallbackEnemies }
 
-    val bahamutStats = remember(catGroups) {
-        StoryUnitStatsResolver.resolveBahamutForm2Stats(catGroups)
+    var battleAttemptSeed by remember { mutableIntStateOf(0) }
+
+    // Nạp đội hình hiện tại từ FormationRepository (3 ô đứng + 5 slot mèo ở Level 1 gốc)
+    val formationSnapshot = remember(context, catGroups, battleAttemptSeed) {
+        formationRepo.loadSnapshot(catGroups)
     }
-    val normalCatSlots = remember(context, catGroups, isTutorialMode) {
+
+    // Nhân vật chính ở Ô Giữa (Đội trưởng — Level 1 gốc theo Form đã chọn)
+    val captainHeroStats = remember(catGroups, formationSnapshot.centerHeroSlot, isTutorialMode) {
+        if (isTutorialMode) {
+            StoryUnitStatsResolver.resolveBahamutForm2Stats(catGroups)
+        } else {
+            val center = formationSnapshot.centerHeroSlot
+            StoryUnitStatsResolver.resolveCatLevel1Stats(
+                catGroups = catGroups,
+                catId = center.catId,
+                formIndex = center.formIndex
+            )
+        }
+    }
+
+    // Nhân vật hỗ trợ ở Ô Trái (nếu đã mở khóa sau Tutorial và đã lắp nhân vật — Level 1 gốc)
+    val leftSupportHeroStats = remember(
+        catGroups,
+        formationSnapshot.leftHeroSlot,
+        formationSnapshot.isLeftHeroSlotUnlocked,
+        isTutorialMode
+    ) {
+        if (!isTutorialMode &&
+            formationSnapshot.isLeftHeroSlotUnlocked &&
+            formationSnapshot.leftHeroSlot.isOccupied
+        ) {
+            val left = formationSnapshot.leftHeroSlot
+            StoryUnitStatsResolver.resolveCatLevel1Stats(
+                catGroups = catGroups,
+                catId = left.catId,
+                formIndex = left.formIndex
+            )
+        } else {
+            null
+        }
+    }
+
+    // 5 Slot Mèo phía dưới (luôn giữ Level 1 gốc ngoài trận; nâng cấp tạm thời trong trận qua Sách Đỏ)
+    val normalCatSlots = remember(catGroups, formationSnapshot.catSlots, isTutorialMode) {
         if (isTutorialMode) {
             StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
         } else {
-            StoryProgressionManager.resolveActiveBattleSquad(context, catGroups)
+            val equippedCats = formationSnapshot.catSlots
+                .filter { it.isOccupied }
+                .map { slot ->
+                    StoryUnitStatsResolver.resolveCatLevel1Stats(
+                        catGroups = catGroups,
+                        catId = slot.catId,
+                        formIndex = slot.formIndex
+                    )
+                }
+            equippedCats.ifEmpty {
+                StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
+            }
         }
     }
+
     val stageRoster = remember(session, effectiveEnemies) {
         StoryUnitStatsResolver.resolveStageRoster(session, effectiveEnemies)
     }
-    val eva02Stats = remember(catGroups) {
-        StoryUnitStatsResolver.resolveEva02Form1Stats(catGroups)
+    val eva02RewardId = remember(catGroups) {
+        FormationRules.resolveEva02Id(catGroups)
+    }
+    val eva02Stats = remember(catGroups, eva02RewardId) {
+        StoryUnitStatsResolver.resolveCatLevel1Stats(
+            catGroups = catGroups,
+            catId = eva02RewardId,
+            formIndex = StoryUnitStatsResolver.EVA_02_FORM_1_INDEX
+        )
     }
     val tutorialDogeStats = remember(effectiveEnemies) {
         StoryUnitStatsResolver.resolveEnemyStats(effectiveEnemies, 0)
@@ -179,7 +243,6 @@ fun StoryGameScreen(
         }
     }
 
-    var battleAttemptSeed by remember { mutableIntStateOf(0) }
     var outcome by remember(battleAttemptSeed) { mutableStateOf(BattleOutcome.ONGOING) }
     var isPaused by remember(battleAttemptSeed) { mutableStateOf(false) }
     var showExitConfirmDialog by remember(battleAttemptSeed) { mutableStateOf(false) }
@@ -235,21 +298,21 @@ fun StoryGameScreen(
     val catBattleLevels = remember(battleAttemptSeed, normalCatSlots) {
         mutableStateMapOf<Int, Int>().apply {
             normalCatSlots.forEach { slot ->
-                put(slot.unitId, slot.level.coerceIn(1, MAX_BATTLE_CAT_LEVEL))
+                put(slot.unitId, 1)
             }
         }
     }
     val droppedNpItems = remember(battleAttemptSeed) { mutableStateListOf<DroppedNpItem>() }
 
-    // Trạng thái chiến đấu của Bahamut Form 2
-    var playerEffectiveMaxHp by remember(battleAttemptSeed, bahamutStats.maxHp) {
-        mutableIntStateOf(bahamutStats.maxHp)
+    // Trạng thái chiến đấu của Đội trưởng (Ô giữa)
+    var playerEffectiveMaxHp by remember(battleAttemptSeed, captainHeroStats.maxHp) {
+        mutableIntStateOf(captainHeroStats.maxHp)
     }
-    var playerHp by remember(battleAttemptSeed, bahamutStats.maxHp) {
-        mutableIntStateOf(bahamutStats.maxHp)
+    var playerHp by remember(battleAttemptSeed, captainHeroStats.maxHp) {
+        mutableIntStateOf(captainHeroStats.maxHp)
     }
-    var playerRemainingKbs by remember(battleAttemptSeed, bahamutStats.knockbacks) {
-        mutableIntStateOf(bahamutStats.knockbacks)
+    var playerRemainingKbs by remember(battleAttemptSeed, captainHeroStats.knockbacks) {
+        mutableIntStateOf(captainHeroStats.knockbacks)
     }
     var playerState by remember(battleAttemptSeed) {
         mutableStateOf(UnitCombatState.IDLE)
@@ -266,6 +329,27 @@ fun StoryGameScreen(
     var playerHitFlashFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
     var playerKoReachedEdge by remember(battleAttemptSeed) { mutableStateOf(false) }
     var playerKoDarkenProgress by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+
+    // Trạng thái chiến đấu của Nhân vật hỗ trợ (Ô trái)
+    var supportHp by remember(battleAttemptSeed, leftSupportHeroStats?.maxHp) {
+        mutableIntStateOf(leftSupportHeroStats?.maxHp ?: 0)
+    }
+    var supportRemainingKbs by remember(battleAttemptSeed, leftSupportHeroStats?.knockbacks) {
+        mutableIntStateOf(leftSupportHeroStats?.knockbacks ?: 0)
+    }
+    var supportState by remember(battleAttemptSeed) {
+        mutableStateOf(UnitCombatState.IDLE)
+    }
+    var supportWorldX by remember(battleAttemptSeed) {
+        mutableFloatStateOf(WORLD_CENTER_X - SUPPORT_HERO_ESCORT_OFFSET)
+    }
+    var supportFacingRight by remember(battleAttemptSeed) { mutableStateOf(true) }
+    var supportAnimFrame by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var supportTbaTimerFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var supportFiredHits by remember(battleAttemptSeed) { mutableStateOf<Set<Int>>(emptySet()) }
+    var supportKbTimerFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var supportHitFlashFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+    var supportDyingElapsedSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
 
     val cooldownRemainingMap = remember(battleAttemptSeed) { mutableStateMapOf<Int, Float>() }
     val summonedUnits = remember(battleAttemptSeed) { mutableStateListOf<SummonedStoryUnit>() }
@@ -299,15 +383,30 @@ fun StoryGameScreen(
         }
     }
 
-    var bahamutBundle by remember(animLoader, bahamutStats.unitId, bahamutStats.formIndex) {
+    var captainBundle by remember(animLoader, captainHeroStats.unitId, captainHeroStats.formIndex) {
         mutableStateOf<UnitAnimBundle?>(null)
     }
-    LaunchedEffect(animLoader, bahamutStats.unitId, bahamutStats.formIndex) {
+    LaunchedEffect(animLoader, captainHeroStats.unitId, captainHeroStats.formIndex) {
         if (animLoader == null) return@LaunchedEffect
-        bahamutBundle = withContext(Dispatchers.IO) {
-            animLoader.loadCatAnim(bahamutStats.unitId, bahamutStats.formIndex)
-                ?: animLoader.loadCatAnim(bahamutStats.unitId, 1)
-                ?: animLoader.loadCatAnim(bahamutStats.unitId, 0)
+        captainBundle = withContext(Dispatchers.IO) {
+            animLoader.loadCatAnim(captainHeroStats.unitId, captainHeroStats.formIndex)
+                ?: animLoader.loadCatAnim(captainHeroStats.unitId, 1)
+                ?: animLoader.loadCatAnim(captainHeroStats.unitId, 0)
+        }
+    }
+
+    var leftSupportBundle by remember(animLoader, leftSupportHeroStats?.unitId, leftSupportHeroStats?.formIndex) {
+        mutableStateOf<UnitAnimBundle?>(null)
+    }
+    LaunchedEffect(animLoader, leftSupportHeroStats?.unitId, leftSupportHeroStats?.formIndex) {
+        val st = leftSupportHeroStats
+        if (animLoader == null || st == null) {
+            leftSupportBundle = null
+            return@LaunchedEffect
+        }
+        leftSupportBundle = withContext(Dispatchers.IO) {
+            animLoader.loadCatAnim(st.unitId, st.formIndex)
+                ?: animLoader.loadCatAnim(st.unitId, 0)
         }
     }
 
@@ -360,7 +459,7 @@ fun StoryGameScreen(
         enemyBundles.putAll(loaded)
     }
 
-    var bahamutForm2Icon by remember(iconLoader, animLoader, bahamutStats.unitId) {
+    var captainHeroIcon by remember(iconLoader, animLoader, captainHeroStats.unitId, captainHeroStats.formIndex) {
         mutableStateOf<ImageBitmap?>(null)
     }
     var guide089Form2Icon by remember(iconLoader, animLoader, isTutorialMode) {
@@ -369,19 +468,28 @@ fun StoryGameScreen(
     var bossIcon by remember(animLoader, stageRoster.bossStats.unitId) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    var eva02Form1Icon by remember(iconLoader, animLoader) {
+    var eva02Form1Icon by remember(iconLoader, animLoader, eva02Stats.unitId) {
         mutableStateOf<ImageBitmap?>(null)
     }
     val normalCatIcons = remember { mutableStateMapOf<Int, ImageBitmap>() }
-    LaunchedEffect(iconLoader, animLoader, bahamutStats.unitId, stageRoster.bossStats.unitId, isTutorialMode, normalCatSlots) {
+    LaunchedEffect(
+        iconLoader,
+        animLoader,
+        captainHeroStats.unitId,
+        captainHeroStats.formIndex,
+        stageRoster.bossStats.unitId,
+        eva02Stats.unitId,
+        isTutorialMode,
+        normalCatSlots
+    ) {
         normalCatIcons.clear()
         val (bIcon, gIcon, eIcon, evaIcon, nIcons) = withContext(Dispatchers.IO) {
             val b = StoryUnitStatsResolver.loadUnitIconBitmap(
                 context = context,
                 iconLoader = iconLoader,
                 animLoader = animLoader,
-                catId = bahamutStats.unitId,
-                formIndex = bahamutStats.formIndex
+                catId = captainHeroStats.unitId,
+                formIndex = captainHeroStats.formIndex
             )
             val g = if (isTutorialMode) {
                 StoryUnitStatsResolver.loadUnitIconBitmap(
@@ -409,8 +517,8 @@ fun StoryGameScreen(
                 context = context,
                 iconLoader = iconLoader,
                 animLoader = animLoader,
-                catId = StoryUnitStatsResolver.EVA_02_CAT_ID,
-                formIndex = StoryUnitStatsResolver.EVA_02_FORM_1_INDEX
+                catId = eva02Stats.unitId,
+                formIndex = eva02Stats.formIndex
             )
             val map = mutableMapOf<Int, ImageBitmap>()
             for (slot in normalCatSlots) {
@@ -425,7 +533,7 @@ fun StoryGameScreen(
             }
             Quintuple(b, g, e, eva, map)
         }
-        bahamutForm2Icon = bIcon
+        captainHeroIcon = bIcon
         guide089Form2Icon = gIcon
         bossIcon = eIcon
         eva02Form1Icon = evaIcon
@@ -479,9 +587,9 @@ fun StoryGameScreen(
 
         if (skipped) {
             playerWorldX = WORLD_CENTER_X
-            playerEffectiveMaxHp = bahamutStats.maxHp
-            playerHp = bahamutStats.maxHp
-            playerRemainingKbs = bahamutStats.knockbacks
+            playerEffectiveMaxHp = captainHeroStats.maxHp
+            playerHp = captainHeroStats.maxHp
+            playerRemainingKbs = captainHeroStats.knockbacks
             playerState = UnitCombatState.IDLE
             facingRight = true
             currentAnimFrame = 0f
@@ -491,7 +599,7 @@ fun StoryGameScreen(
             remainingMatchTimeSec = MATCH_TIME_LIMIT_SEC
             currentMatchNp = 0
             normalCatSlots.forEach { slot ->
-                catBattleLevels[slot.unitId] = slot.level.coerceIn(1, MAX_BATTLE_CAT_LEVEL)
+                catBattleLevels[slot.unitId] = 1
             }
         }
 
@@ -525,7 +633,7 @@ fun StoryGameScreen(
         }
     }
 
-    // Mở chuỗi Chatbox của ??? (giữ nguyên vị trí hiện tại của ??? nếu đã xuất hiện, và quay mặt 2 nhân vật về phía nhau)
+    // Mở chuỗi Chatbox của ???
     fun openTutorialChatPages(
         pages: List<TutorialChatBoxPage>,
         nextStep: TutorialStep,
@@ -613,7 +721,6 @@ fun StoryGameScreen(
             return
         }
 
-        // Kết thúc hội thoại -> chuyển sang bước thực hành nhưng GIỮ NGUYÊN ??? đi theo sau nhân vật chính
         when (st.step) {
             TutorialStep.STEP_2_DIALOGUE -> {
                 tutorialState = st.copy(
@@ -721,16 +828,16 @@ fun StoryGameScreen(
     val animatedFacingSign by animateFloatAsState(
         targetValue = if (facingRight) 1f else -1f,
         animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-        label = "bahamutFacingSign"
+        label = "captainFacingSign"
     )
 
     // Vòng lặp mô phỏng trận chiến + State Machine của Tutorial
-    LaunchedEffect(battleAttemptSeed, bahamutStats, stageRoster, isTutorialMode) {
+    LaunchedEffect(battleAttemptSeed, captainHeroStats, leftSupportHeroStats, stageRoster, isTutorialMode) {
         var lastNanos = 0L
         var mobSpawnTimerSec = 2.6f
         var mobCycleIndex = 0
         var npSpawnTimerSec = NP_SPAWN_INTERVAL_SEC
-        val playerCruiseSpeed = bahamutStats.moveSpeed * 15f
+        val playerCruiseSpeed = captainHeroStats.moveSpeed * 15f
 
         fun spawnFloating(text: String, worldX: Float, offsetY: Float, colorArgb: Int) {
             floatingTexts.add(
@@ -774,7 +881,7 @@ fun StoryGameScreen(
                 return
             }
 
-            val totalKbs = bahamutStats.knockbacks.coerceAtLeast(1)
+            val totalKbs = captainHeroStats.knockbacks.coerceAtLeast(1)
             val thresholdHp = ((playerRemainingKbs - 1).toFloat() / totalKbs.toFloat()) * playerEffectiveMaxHp
             if (playerRemainingKbs > 1 && nextHp <= thresholdHp) {
                 playerRemainingKbs -= 1
@@ -783,6 +890,39 @@ fun StoryGameScreen(
                 currentAnimFrame = 0f
                 playerFiredHits = emptySet()
                 spawnFloating("KB!", playerWorldX, -142f, android.graphics.Color.rgb(255, 224, 90))
+            }
+        }
+
+        fun applyDamageToSupportHero(dmg: Int) {
+            val supStats = leftSupportHeroStats ?: return
+            if (dmg <= 0 || supportHp <= 0 || supportState == UnitCombatState.KNOCKBACK || supportState == UnitCombatState.DYING) {
+                return
+            }
+            combatSfx.playRandomHitSfx()
+            val nextHp = (supportHp - dmg).coerceAtLeast(0)
+            supportHp = nextHp
+            supportHitFlashFrames = 5f
+            spawnFloating("-$dmg", supportWorldX, -104f, android.graphics.Color.rgb(255, 130, 90))
+
+            if (nextHp <= 0) {
+                combatSfx.playPlayerKoSfx()
+                supportState = UnitCombatState.DYING
+                supportAnimFrame = 0f
+                supportFiredHits = emptySet()
+                supportDyingElapsedSec = 0f
+                spawnFloating("K.O!", supportWorldX, -134f, android.graphics.Color.rgb(255, 82, 82))
+                return
+            }
+
+            val totalKbs = supStats.knockbacks.coerceAtLeast(1)
+            val thresholdHp = ((supportRemainingKbs - 1).toFloat() / totalKbs.toFloat()) * supStats.maxHp
+            if (supportRemainingKbs > 1 && nextHp <= thresholdHp) {
+                supportRemainingKbs -= 1
+                supportState = UnitCombatState.KNOCKBACK
+                supportKbTimerFrames = KNOCKBACK_DURATION_FRAMES
+                supportAnimFrame = 0f
+                supportFiredHits = emptySet()
+                spawnFloating("KB!", supportWorldX, -134f, android.graphics.Color.rgb(255, 224, 90))
             }
         }
 
@@ -945,9 +1085,6 @@ fun StoryGameScreen(
                             tut = tut.copy(guideAnimFrame = nextGuideAnim)
                         }
 
-                        // Hành vi chung của ??? khi đang hiện trên sân đấu (từ Bước 1 đến hết Bước 4):
-                        // - Lúc đang mở chatbox: đứng yên & quay mặt về phía nhân vật chính, đồng thời nhân vật chính cũng quay mặt về phía ???
-                        // - Lúc thực hành / di chuyển / chiến đấu: chạy theo sau nhân vật chính
                         fun updateGuideCompanionPose(current: TutorialRuntimeState): TutorialRuntimeState {
                             if (!current.guideVisible) return current
                             if (current.isChatboxVisible) {
@@ -987,7 +1124,6 @@ fun StoryGameScreen(
                         when (tut.step) {
                             TutorialStep.STEP_1_INTRO_DELAY -> {
                                 if (nextTimer >= 3.0f) {
-                                    // Xuất hiện từ khuất hẳn ngoài mép phải màn hình
                                     val visibleWorldWidth = if (viewportWidthPx > 0f && worldToPixelScale > 0f) {
                                         viewportWidthPx / worldToPixelScale
                                     } else {
@@ -1390,11 +1526,11 @@ fun StoryGameScreen(
                                 if (nextActive <= 0f) {
                                     if (curSkill.activeHpMultiplier > 1f) {
                                         val mult = curSkill.activeHpMultiplier
-                                        playerEffectiveMaxHp = bahamutStats.maxHp
-                                        playerHp = (playerHp / mult).roundToInt().coerceIn(1, bahamutStats.maxHp)
+                                        playerEffectiveMaxHp = captainHeroStats.maxHp
+                                        playerHp = (playerHp / mult).roundToInt().coerceIn(1, captainHeroStats.maxHp)
                                     } else {
-                                        playerEffectiveMaxHp = bahamutStats.maxHp
-                                        playerHp = playerHp.coerceAtMost(bahamutStats.maxHp)
+                                        playerEffectiveMaxHp = captainHeroStats.maxHp
+                                        playerHp = playerHp.coerceAtMost(captainHeroStats.maxHp)
                                     }
                                     curSkill = curSkill.copy(
                                         activeBalance = 0f,
@@ -1455,10 +1591,12 @@ fun StoryGameScreen(
                                     isRealCombatActive
 
                                 val touchedByHero = canCollectNow && playerHp > 0 && abs(playerWorldX - np.worldX) <= 72f
+                                val touchedBySupport = canCollectNow && leftSupportHeroStats != null &&
+                                    supportHp > 0 && abs(supportWorldX - np.worldX) <= 68f
                                 val touchedByCat = canCollectNow && summonedUnits.any { u ->
                                     u.currentHp > 0 && abs(u.worldX - np.worldX) <= 58f
                                 }
-                                if (touchedByHero || touchedByCat) {
+                                if (touchedByHero || touchedBySupport || touchedByCat) {
                                     droppedNpItems.removeAt(i)
                                     currentMatchNp += 1
                                     combatSfx.playXpStampSfx()
@@ -1527,7 +1665,7 @@ fun StoryGameScreen(
                         WORLD_MAX_X
                     }
 
-                    // 3. Cập nhật Bahamut Form 2
+                    // 3A. Cập nhật Đội trưởng (Ô đứng giữa)
                     if (playerHitFlashFrames > 0f) {
                         playerHitFlashFrames = (playerHitFlashFrames - dtFrames).coerceAtLeast(0f)
                     }
@@ -1605,18 +1743,18 @@ fun StoryGameScreen(
                                         attackerX = playerWorldX,
                                         targetX = e.worldX,
                                         facingRight = facingRight,
-                                        stats = bahamutStats,
+                                        stats = captainHeroStats,
                                         worldToPixelScale = worldToPixelScale,
                                         bidirectional = true
                                     )
                             }
 
                             if (playerState == UnitCombatState.ATTACK) {
-                                val atkAnim = bahamutBundle?.animations?.get(AnimType.ATTACK)
+                                val atkAnim = captainBundle?.animations?.get(AnimType.ATTACK)
                                 val totalAtkFrames = (atkAnim?.totalFrames ?: 145).coerceAtLeast(1)
                                 currentAnimFrame += dtFrames
 
-                                bahamutStats.hits.forEachIndexed { hitIdx, hit ->
+                                captainHeroStats.hits.forEachIndexed { hitIdx, hit ->
                                     if (hitIdx !in playerFiredHits && currentAnimFrame >= hit.hitFrame) {
                                         playerFiredHits = playerFiredHits + hitIdx
                                         val aliveTargets = activeEnemies.indices.filter {
@@ -1626,7 +1764,7 @@ fun StoryGameScreen(
                                         val targets = findTargetsForHit(
                                             attackerX = playerWorldX,
                                             facingRight = facingRight,
-                                            stats = bahamutStats,
+                                            stats = captainHeroStats,
                                             hit = hit,
                                             worldToPixelScale = worldToPixelScale,
                                             candidateIndices = aliveTargets,
@@ -1645,7 +1783,7 @@ fun StoryGameScreen(
                                     playerState = UnitCombatState.IDLE
                                     currentAnimFrame = 0f
                                     playerFiredHits = emptySet()
-                                    playerTbaTimerFrames = bahamutStats.tbaFrames.toFloat()
+                                    playerTbaTimerFrames = captainHeroStats.tbaFrames.toFloat()
                                 }
                             } else if (enemiesInRange.isNotEmpty()) {
                                 val nearestIdx = enemiesInRange.minByOrNull { idx ->
@@ -1672,6 +1810,150 @@ fun StoryGameScreen(
                                     currentAnimFrame = 0f
                                 }
                                 currentAnimFrame += dtFrames
+                            }
+                        }
+                    }
+
+                    // 3B. Cập nhật Nhân vật hỗ trợ (Ô đứng bên trái — nếu đã lắp)
+                    val supStats = leftSupportHeroStats
+                    if (supStats != null && (supportHp > 0 || supportState == UnitCombatState.DYING)) {
+                        if (supportHitFlashFrames > 0f) {
+                            supportHitFlashFrames = (supportHitFlashFrames - dtFrames).coerceAtLeast(0f)
+                        }
+                        if (supportTbaTimerFrames > 0f) {
+                            supportTbaTimerFrames = (supportTbaTimerFrames - dtFrames).coerceAtLeast(0f)
+                        }
+
+                        when {
+                            supportState == UnitCombatState.DYING -> {
+                                supportDyingElapsedSec += simDt
+                                supportWorldX = (supportWorldX - 240f * simDt).coerceAtLeast(WORLD_SPAWN_LEFT_X)
+                                supportAnimFrame += dtFrames
+                            }
+
+                            supportState == UnitCombatState.KNOCKBACK -> {
+                                supportWorldX = (supportWorldX - KNOCKBACK_SPEED_UNITS_PER_SEC * simDt)
+                                    .coerceIn(WORLD_MIN_X, maxAllowedPlayerX)
+                                supportAnimFrame += dtFrames
+                                supportKbTimerFrames -= dtFrames
+                                if (supportKbTimerFrames <= 0f && outcome == BattleOutcome.ONGOING) {
+                                    supportState = UnitCombatState.IDLE
+                                    supportAnimFrame = 0f
+                                }
+                            }
+
+                            outcome != BattleOutcome.ONGOING -> {
+                                if (supportState != UnitCombatState.IDLE) {
+                                    supportState = UnitCombatState.IDLE
+                                    supportAnimFrame = 0f
+                                }
+                                supportAnimFrame += dtFrames
+                            }
+
+                            else -> {
+                                val enemiesInSupRange = activeEnemies.indices.filter { idx ->
+                                    val e = activeEnemies[idx]
+                                    e.currentHp > 0 &&
+                                        e.state != UnitCombatState.DYING &&
+                                        isTargetInAttackRange(
+                                            attackerX = supportWorldX,
+                                            targetX = e.worldX,
+                                            facingRight = supportFacingRight,
+                                            stats = supStats,
+                                            worldToPixelScale = worldToPixelScale,
+                                            bidirectional = true
+                                        )
+                                }
+
+                                if (supportState == UnitCombatState.ATTACK) {
+                                    val supAtkAnim = leftSupportBundle?.animations?.get(AnimType.ATTACK)
+                                    val totalSupAtkFrames = (supAtkAnim?.totalFrames ?: 36).coerceAtLeast(1)
+                                    supportAnimFrame += dtFrames
+
+                                    supStats.hits.forEachIndexed { hitIdx, hit ->
+                                        if (hitIdx !in supportFiredHits && supportAnimFrame >= hit.hitFrame) {
+                                            supportFiredHits = supportFiredHits + hitIdx
+                                            val aliveTargets = activeEnemies.indices.filter {
+                                                activeEnemies[it].currentHp > 0 &&
+                                                    activeEnemies[it].state != UnitCombatState.DYING
+                                            }
+                                            val targets = findTargetsForHit(
+                                                attackerX = supportWorldX,
+                                                facingRight = supportFacingRight,
+                                                stats = supStats,
+                                                hit = hit,
+                                                worldToPixelScale = worldToPixelScale,
+                                                candidateIndices = aliveTargets,
+                                                targetXProvider = { idx -> activeEnemies[idx].worldX }
+                                            )
+                                            for (tIdx in targets.sortedDescending()) {
+                                                applyDamageToEnemy(tIdx, hit.baseDamage)
+                                            }
+                                        }
+                                    }
+
+                                    if (supportAnimFrame >= totalSupAtkFrames) {
+                                        supportState = UnitCombatState.IDLE
+                                        supportAnimFrame = 0f
+                                        supportFiredHits = emptySet()
+                                        supportTbaTimerFrames = supStats.tbaFrames.toFloat()
+                                    }
+                                } else if (enemiesInSupRange.isNotEmpty() && moveDir == 0) {
+                                    val nearestIdx = enemiesInSupRange.minByOrNull { idx ->
+                                        abs(activeEnemies[idx].worldX - supportWorldX)
+                                    }
+                                    if (nearestIdx != null) {
+                                        supportFacingRight = activeEnemies[nearestIdx].worldX >= supportWorldX
+                                    }
+
+                                    if (supportTbaTimerFrames <= 0f) {
+                                        supportState = UnitCombatState.ATTACK
+                                        supportAnimFrame = 0f
+                                        supportFiredHits = emptySet()
+                                    } else {
+                                        if (supportState != UnitCombatState.IDLE) {
+                                            supportState = UnitCombatState.IDLE
+                                            supportAnimFrame = 0f
+                                        }
+                                        supportAnimFrame += dtFrames
+                                    }
+                                } else {
+                                    // Hộ tống ngay phía sau Đội trưởng
+                                    val behindOffset = if (facingRight) -SUPPORT_HERO_ESCORT_OFFSET else SUPPORT_HERO_ESCORT_OFFSET
+                                    val rawDesiredX = playerWorldX + behindOffset
+                                    val desiredX = when {
+                                        rawDesiredX < WORLD_MIN_X + 24f ->
+                                            (playerWorldX + SUPPORT_HERO_ESCORT_OFFSET).coerceAtMost(maxAllowedPlayerX)
+                                        rawDesiredX > maxAllowedPlayerX ->
+                                            (playerWorldX - SUPPORT_HERO_ESCORT_OFFSET).coerceAtLeast(WORLD_MIN_X)
+                                        else -> rawDesiredX
+                                    }
+                                    val dx = desiredX - supportWorldX
+                                    val absDx = abs(dx)
+                                    if (absDx > 16f) {
+                                        supportFacingRight = dx >= 0f
+                                        val followSpeed = maxOf(supStats.moveSpeed * 15f, playerCruiseSpeed * 1.04f)
+                                        val step = (if (dx >= 0f) 1f else -1f) * followSpeed * simDt
+                                        supportWorldX = if (abs(step) >= absDx) {
+                                            desiredX
+                                        } else {
+                                            (supportWorldX + step).coerceIn(WORLD_MIN_X, maxAllowedPlayerX)
+                                        }
+                                        if (supportState != UnitCombatState.WALK) {
+                                            supportState = UnitCombatState.WALK
+                                            supportAnimFrame = 0f
+                                        } else {
+                                            supportAnimFrame += dtFrames
+                                        }
+                                    } else {
+                                        supportFacingRight = facingRight
+                                        if (supportState != UnitCombatState.IDLE) {
+                                            supportState = UnitCombatState.IDLE
+                                            supportAnimFrame = 0f
+                                        }
+                                        supportAnimFrame += dtFrames
+                                    }
+                                }
                             }
                         }
                     }
@@ -1869,6 +2151,16 @@ fun StoryGameScreen(
                                 stats = enemy.stats,
                                 worldToPixelScale = worldToPixelScale
                             )
+                            val supportInRange = leftSupportHeroStats != null &&
+                                supportHp > 0 &&
+                                supportState != UnitCombatState.DYING &&
+                                isTargetInAttackRange(
+                                    attackerX = enemy.worldX,
+                                    targetX = supportWorldX,
+                                    facingRight = false,
+                                    stats = enemy.stats,
+                                    worldToPixelScale = worldToPixelScale
+                                )
                             val anyAllyCatInRange = summonedUnits.any { ally ->
                                 ally.currentHp > 0 && isTargetInAttackRange(
                                     attackerX = enemy.worldX,
@@ -1878,7 +2170,7 @@ fun StoryGameScreen(
                                     worldToPixelScale = worldToPixelScale
                                 )
                             }
-                            val hasAllyInRange = playerInRange || anyAllyCatInRange
+                            val hasAllyInRange = playerInRange || supportInRange || anyAllyCatInRange
 
                             if (enemy.state == UnitCombatState.ATTACK) {
                                 val eBundle = enemyBundles[enemy.stats.unitId]
@@ -1892,6 +2184,9 @@ fun StoryGameScreen(
                                         fired = fired + hitIdx
                                         val candidateKeys = buildList {
                                             if (playerHp > 0) add(-1)
+                                            if (leftSupportHeroStats != null && supportHp > 0 && supportState != UnitCombatState.DYING) {
+                                                add(-2)
+                                            }
                                             summonedUnits.indices.forEach { idx ->
                                                 if (summonedUnits[idx].currentHp > 0) add(idx)
                                             }
@@ -1904,14 +2199,18 @@ fun StoryGameScreen(
                                             worldToPixelScale = worldToPixelScale,
                                             candidateIndices = candidateKeys,
                                             targetXProvider = { key ->
-                                                if (key == -1) playerWorldX else summonedUnits[key].worldX
+                                                when (key) {
+                                                    -1 -> playerWorldX
+                                                    -2 -> supportWorldX
+                                                    else -> summonedUnits[key].worldX
+                                                }
                                             }
                                         )
                                         for (key in hitTargets.sortedDescending()) {
-                                            if (key == -1) {
-                                                applyDamageToPlayer(hit.baseDamage)
-                                            } else {
-                                                applyDamageToAllyCat(key, hit.baseDamage)
+                                            when (key) {
+                                                -1 -> applyDamageToPlayer(hit.baseDamage)
+                                                -2 -> applyDamageToSupportHero(hit.baseDamage)
+                                                else -> applyDamageToAllyCat(key, hit.baseDamage)
                                             }
                                         }
                                     }
@@ -1965,7 +2264,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 6. Camera bám theo Bahamut / Boss / Điểm lia camera Tutorial
+                    // 6. Camera bám theo Đội trưởng / Boss / Điểm lia camera Tutorial
                     if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
                         val isTutorialPanningToTarget = isTutorialMode &&
                             (tutorialState.step == TutorialStep.STEP_2_CAMERA_TO_DOGE ||
@@ -2080,8 +2379,11 @@ fun StoryGameScreen(
         }
     }
 
-    val bahamutMetrics = remember(bahamutBundle?.key) {
-        bahamutBundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
+    val captainMetrics = remember(captainBundle?.key) {
+        captainBundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
+    }
+    val leftSupportMetrics = remember(leftSupportBundle?.key) {
+        leftSupportBundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
     }
     val guide089Metrics = remember(guide089Bundle?.key) {
         guide089Bundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
@@ -2408,9 +2710,74 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Bahamut Form 2
-            val bBundle = bahamutBundle
-            val bMetrics = bahamutMetrics
+            // Vẽ Nhân vật hỗ trợ ở Ô Trái (nếu đã mở khóa và lắp trong Formation)
+            val supStatsDraw = leftSupportHeroStats
+            val sBundle = leftSupportBundle
+            val sMetrics = leftSupportMetrics
+            if (supStatsDraw != null && sBundle != null && sMetrics != null &&
+                (supportHp > 0 || (supportState == UnitCombatState.DYING && supportDyingElapsedSec < 1.2f))
+            ) {
+                val sScreenX = (supportWorldX - cameraWorldX) * scale
+                val sAnim = resolveBundleAnimation(sBundle, supportState)
+                val totalF = (sAnim?.totalFrames ?: 1).coerceAtLeast(1)
+                val renderFrame = if (supportState == UnitCombatState.ATTACK) {
+                    supportAnimFrame.coerceIn(0f, (totalF - 0.01f).coerceAtLeast(0f))
+                } else {
+                    supportAnimFrame % totalF
+                }
+
+                val kbJumpY = when (supportState) {
+                    UnitCombatState.KNOCKBACK -> {
+                        val p = (1f - (supportKbTimerFrames / KNOCKBACK_DURATION_FRAMES)).coerceIn(0f, 1f)
+                        sin(p * Math.PI).toFloat() * 38f * scale
+                    }
+                    UnitCombatState.DYING -> 28f * scale
+                    else -> 0f
+                }
+
+                val sOriginX = if (supportFacingRight) {
+                    sScreenX + sMetrics.anchorOffsetX * spriteScale
+                } else {
+                    sScreenX - sMetrics.anchorOffsetX * spriteScale
+                }
+                val sOriginY = gY - sMetrics.bodyBounds.bottom * spriteScale - kbJumpY
+
+                drawIntoCanvas { composeCanvas ->
+                    UnitAnimRenderer.drawUnitFrame(
+                        canvas = composeCanvas.nativeCanvas,
+                        bundle = sBundle,
+                        anim = sAnim,
+                        frame = renderFrame,
+                        originX = sOriginX,
+                        originY = sOriginY,
+                        renderScale = spriteScale,
+                        flipHorizontal = supportFacingRight,
+                        paint = if (supportHitFlashFrames > 0f) flashPaint else unitPaint
+                    )
+                }
+
+                // Thanh HP mini trên đầu Nhân vật hỗ trợ
+                if (supportHp > 0) {
+                    val barW = 54f * scale
+                    val barH = 5.5f * scale
+                    val headY = gY - sMetrics.bodyBounds.height() * spriteScale - kbJumpY - 12f * scale
+                    val hpFrac = (supportHp.toFloat() / supStatsDraw.maxHp.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                    drawRect(
+                        color = Color(0xCC101820),
+                        topLeft = Offset(sScreenX - barW * 0.5f - 1.5f, headY - 1.5f),
+                        size = androidx.compose.ui.geometry.Size(barW + 3f, barH + 3f)
+                    )
+                    drawRect(
+                        color = Color(0xFF00E5FF),
+                        topLeft = Offset(sScreenX - barW * 0.5f, headY),
+                        size = androidx.compose.ui.geometry.Size(barW * hpFrac, barH)
+                    )
+                }
+            }
+
+            // Vẽ Đội trưởng (Ô đứng giữa — mặc định Bahamut Form 2)
+            val bBundle = captainBundle
+            val bMetrics = captainMetrics
             if (bBundle != null && bMetrics != null) {
                 val pScreenX = (playerWorldX - cameraWorldX) * scale
                 val activeAnim = resolveBundleAnimation(bBundle, playerState)
@@ -2628,7 +2995,7 @@ fun StoryGameScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val icon = bahamutForm2Icon
+                        val icon = captainHeroIcon
                         if (icon != null) {
                             Image(
                                 bitmap = icon,
@@ -2641,15 +3008,29 @@ fun StoryGameScreen(
                         val hpRatio = (playerHp.toFloat() / playerEffectiveMaxHp.coerceAtLeast(1).toFloat())
                             .coerceIn(0f, 1f)
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            TbcOutlinedText(
-                                text = resolvedPlayerName,
-                                fontSize = 13.5.sp,
-                                fillColor = Color.White,
-                                outlineColor = TbcPalette.Ink,
-                                strokeWidthDp = 2.6.dp,
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier.padding(start = 3.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TbcOutlinedText(
+                                    text = resolvedPlayerName,
+                                    fontSize = 13.5.sp,
+                                    fillColor = Color.White,
+                                    outlineColor = TbcPalette.Ink,
+                                    strokeWidthDp = 2.6.dp,
+                                    textAlign = TextAlign.Start,
+                                    modifier = Modifier.padding(start = 3.dp)
+                                )
+                                if (leftSupportHeroStats != null) {
+                                    TbcOutlinedText(
+                                        text = if (supportHp > 0) "+${leftSupportHeroStats.displayName}" else "SUP K.O",
+                                        fontSize = 9.5.sp,
+                                        fillColor = if (supportHp > 0) Color(0xFF00E5FF) else Color(0xFFFF6E6E),
+                                        outlineColor = TbcPalette.Ink,
+                                        strokeWidthDp = 2.dp
+                                    )
+                                }
+                            }
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2923,7 +3304,7 @@ fun StoryGameScreen(
 
                 if (!isTutorialMode || tutorialState.showBottomCatSlots) {
                     normalCatSlots.forEach { baseCatStats ->
-                        val currentLv = (catBattleLevels[baseCatStats.unitId] ?: baseCatStats.level).coerceIn(1, MAX_BATTLE_CAT_LEVEL)
+                        val currentLv = (catBattleLevels[baseCatStats.unitId] ?: 1).coerceIn(1, MAX_BATTLE_CAT_LEVEL)
                         val leveledStats = baseCatStats.atBattleLevel(currentLv)
                         val rawRemainingSec = cooldownRemainingMap[leveledStats.unitId] ?: 0f
 
@@ -3006,7 +3387,6 @@ fun StoryGameScreen(
                                 )
                             }
 
-                            // Mũi tên gắn thẳng vào chính giữa phía trên Slot 3 (Axe Cat)
                             if (isTutorialMode && tutorialState.showSlot3Arrow && leveledStats.unitId == 2) {
                                 TutorialBounceArrowBadge(
                                     label = "GỌI MÈO RÌU!",
@@ -3019,7 +3399,7 @@ fun StoryGameScreen(
                     }
                 }
 
-                // Cuốn sách Đỏ bên phải slot 5 + Mũi tên gắn thẳng chính giữa Sách Đỏ
+                // Cuốn sách Đỏ bên phải slot 5
                 if (!isTutorialMode || tutorialState.showRedBook) {
                     Box {
                         NakedRedBookSlot(
@@ -3094,7 +3474,7 @@ fun StoryGameScreen(
                             val startHp = playerHp
                             val targetHp = (startHp * (1f - 0.50f * chosen)).roundToInt().coerceAtLeast(1)
                             val drainRate = ((startHp - targetHp).coerceAtLeast(0)) / SKILL_ACTIVE_DURATION_SEC
-                            playerEffectiveMaxHp = bahamutStats.maxHp
+                            playerEffectiveMaxHp = captainHeroStats.maxHp
                             skillState = StorySkillRuntimeState(
                                 isOverlayOpen = false,
                                 overlayRemainingSec = 0f,
@@ -3108,7 +3488,7 @@ fun StoryGameScreen(
                             )
                         } else {
                             val hpMult = 1f + 1.0f * (-chosen)
-                            val boostedMax = (bahamutStats.maxHp * hpMult).roundToInt()
+                            val boostedMax = (captainHeroStats.maxHp * hpMult).roundToInt()
                             playerEffectiveMaxHp = boostedMax
                             playerHp = (playerHp * hpMult).roundToInt().coerceIn(1, boostedMax)
                             skillState = StorySkillRuntimeState(
@@ -3128,7 +3508,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 4B. Bảng nâng cấp Sách Đỏ
+        // 4B. Bảng nâng cấp Sách Đỏ (Nâng cấp tạm thời trong trận bằng NP)
         if (isRedBookOverlayOpen && outcome == BattleOutcome.ONGOING && !isPaused) {
             RedBookUpgradeOverlay(
                 baseCatSlots = normalCatSlots,
@@ -3246,11 +3626,11 @@ fun StoryGameScreen(
 
         // 8. Giao diện Chiến thắng WIN
         if (outcome == BattleOutcome.VICTORY) {
-            val computedScore = remember(remainingMatchTimeSec, playerHp, bahamutStats.maxHp) {
+            val computedScore = remember(remainingMatchTimeSec, playerHp, captainHeroStats.maxHp) {
                 computeVictoryScore(
                     remainingTimeSec = remainingMatchTimeSec,
                     currentHp = playerHp,
-                    maxHp = bahamutStats.maxHp
+                    maxHp = captainHeroStats.maxHp
                 )
             }
             val computedXp = remember(computedScore) {
@@ -3258,16 +3638,33 @@ fun StoryGameScreen(
             }
 
             LaunchedEffect(battleAttemptSeed) {
-                val updatedXp = StoryProgressionManager.addXp(context, computedXp.toLong())
-                StoryProgressionManager.unlockCat(context, eva02Stats.unitId)
-                onXpUpdated(updatedXp)
+                val isCh2Final = !isTutorialMode &&
+                    session.chapterCode == "CH.02" &&
+                    session.stageCode == "2-20"
+                val updatedSnap = formationRepo.claimBattleVictoryReward(
+                    earnedXp = computedXp,
+                    rewardCatId = if (isTutorialMode) eva02Stats.unitId else null,
+                    isTutorialStage = isTutorialMode,
+                    isChapter2FinalStage = isCh2Final,
+                    allCatGroups = catGroups
+                )
+                StoryChapterProgressTracker.markStageCleared(
+                    context = context,
+                    chapterCode = session.chapterCode,
+                    stageCode = session.stageCode
+                )
+                StoryProgressionManager.setXp(context, updatedSnap.totalXp.toLong())
+                if (isTutorialMode) {
+                    StoryProgressionManager.unlockCat(context, eva02Stats.unitId)
+                }
+                onXpUpdated(updatedSnap.totalXp.toLong())
             }
 
             VictoryResultsOverlay(
-                rewardUnitName = eva02Stats.displayName,
-                rewardUnitId = eva02Stats.unitId,
-                rewardFormNumber = eva02Stats.formIndex + 1,
-                rewardIcon = eva02Form1Icon,
+                rewardUnitName = if (isTutorialMode) eva02Stats.displayName else session.stageTitle,
+                rewardUnitId = if (isTutorialMode) eva02Stats.unitId else captainHeroStats.unitId,
+                rewardFormNumber = if (isTutorialMode) (eva02Stats.formIndex + 1) else (captainHeroStats.formIndex + 1),
+                rewardIcon = if (isTutorialMode) eva02Form1Icon else captainHeroIcon,
                 finalScore = computedScore,
                 earnedXp = computedXp,
                 onPlayWhooshSfx = { combatSfx.playScoreWhooshSfx() },
