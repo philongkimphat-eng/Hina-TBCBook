@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hina.tbcbook.ui.common.TbcPalette
 import com.hina.tbcbook.ui.components.BattleDoorController
+import com.hina.tbcbook.ui.formation.FormationRepository
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -77,6 +78,66 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
+
+/**
+ * Lưu tiến độ hoàn thành từng ải/chương của Story Mode và đồng bộ isChapter2Clear sang FormationRepository
+ */
+object StoryChapterProgressTracker {
+    private const val PREFS_NAME = "hina_tbc_story_chapter_progress_v1"
+    private const val KEY_CLEARED_STAGES = "cleared_stage_codes"
+    private const val KEY_CHAPTER_1_CLEAR = "is_chapter_1_clear"
+    private const val KEY_CHAPTER_2_CLEAR = "is_chapter_2_clear"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getClearedStageCodes(context: Context): Set<String> {
+        return prefs(context).getStringSet(KEY_CLEARED_STAGES, emptySet()).orEmpty()
+    }
+
+    fun isStageCleared(context: Context, stageCode: String): Boolean {
+        return stageCode in getClearedStageCodes(context)
+    }
+
+    fun isChapter1Cleared(context: Context): Boolean {
+        return prefs(context).getBoolean(KEY_CHAPTER_1_CLEAR, false) ||
+            isStageCleared(context, "1-20")
+    }
+
+    fun isChapter2Cleared(context: Context): Boolean {
+        val repoCleared = FormationRepository(context).loadSnapshot().isChapter2Clear
+        return repoCleared ||
+            prefs(context).getBoolean(KEY_CHAPTER_2_CLEAR, false) ||
+            isStageCleared(context, "2-20")
+    }
+
+    fun markStageCleared(context: Context, chapterCode: String, stageCode: String) {
+        val current = getClearedStageCodes(context).toMutableSet()
+        current.add(stageCode)
+
+        val ch1Done = isChapter1Cleared(context) ||
+            (chapterCode == "CH.01" && stageCode == "1-20")
+        val ch2Done = isChapter2Cleared(context) ||
+            (chapterCode == "CH.02" && stageCode == "2-20")
+
+        prefs(context).edit()
+            .putStringSet(KEY_CLEARED_STAGES, current)
+            .putBoolean(KEY_CHAPTER_1_CLEAR, ch1Done)
+            .putBoolean(KEY_CHAPTER_2_CLEAR, ch2Done)
+            .apply()
+
+        if (ch2Done) {
+            FormationRepository(context).markChapter2Clear(true)
+        }
+    }
+
+    fun markChapter2Cleared(context: Context) {
+        prefs(context).edit()
+            .putBoolean(KEY_CHAPTER_2_CLEAR, true)
+            .apply()
+        FormationRepository(context).markChapter2Clear(true)
+    }
+}
 
 private enum class StoryCampaignEntry(
     val title: String,
@@ -149,6 +210,29 @@ private val CH1_STAGE_NAMES = listOf(
     "Hộ Vệ Khởi Nguyên"
 )
 
+private val CH2_STAGE_NAMES = listOf(
+    "Biên Giới Bão Tố",
+    "Đỉnh Gió Sấm",
+    "Hồ Tĩnh Điện",
+    "Hành Lang Lôi Vân",
+    "Tháp Thu Sét Cổ",
+    "Cánh Đồng Tro Sét",
+    "Vực Sâu Điện Quang",
+    "Cổng Thành Bão Lửa",
+    "Đoàn Quân Lôi Thú",
+    "Lôi Tướng Trung Tâm",
+    "Mạch Ngầm Năng Lượng",
+    "Đền Thờ Sấm Rền",
+    "Cầu Vồng Bóng Tối",
+    "Pháo Đài Lôi Đình",
+    "Lõi Bão Vĩnh Cửu",
+    "Xiềng Xích Cổ Đại",
+    "Tiếng Gầm Phá Xiềng",
+    "Đỉnh Cao Bão Tố",
+    "Ngai Vàng Sấm Sét",
+    "Chúa Tể Lôi Đình"
+)
+
 private val CH1_STAGES: List<StoryStageNode> = buildList {
     add(
         StoryStageNode(
@@ -179,6 +263,27 @@ private val CH1_STAGES: List<StoryStageNode> = buildList {
     }
 }
 
+private val CH2_STAGES: List<StoryStageNode> = buildList {
+    for (num in 1..20) {
+        val stageTitle = CH2_STAGE_NAMES.getOrElse(num - 1) { "Lôi Đình $num" }
+        val isBossStage = num == 20
+        val isMidBoss = num == 10
+        add(
+            StoryStageNode(
+                code = "2-$num",
+                name = stageTitle,
+                energyLabel = when {
+                    isBossStage -> "FINAL BOSS"
+                    isMidBoss -> "MID-BOSS"
+                    else -> "Ải $num"
+                },
+                isBoss = isBossStage || isMidBoss,
+                isTutorial = false
+            )
+        )
+    }
+}
+
 private val BAHAMUT_CHAPTERS = listOf(
     BahamutStoryChapter(
         index = 1,
@@ -187,7 +292,7 @@ private val BAHAMUT_CHAPTERS = listOf(
         title = "KHỞI NGUYÊN HẮC ÁM",
         synopsis = "Phong ấn cổ đại rạn nứt giữa vùng đất hoang tàn. Bahamut Cat thức giấc và bắt đầu bước chân đầu tiên đi tìm lại ký ức sức mạnh.",
         difficultyStars = 1,
-        rewardLabel = "Bahamut Seal",
+        rewardLabel = "Eva Unit-02 & Ô Trái",
         accentTop = Color(0xFFFFE75A),
         accentBot = Color(0xFFFF6D00),
         isUnlocked = true,
@@ -198,13 +303,13 @@ private val BAHAMUT_CHAPTERS = listOf(
         codeLabel = "CH.02",
         actRoman = "ACT II",
         title = "LÔI ĐÌNH PHÁ XIỀNG",
-        synopsis = "Vượt qua Đại Lục Bão Tố nơi sấm sét giáng xuống không ngừng, giải phóng nguồn năng lượng hắc ám bị giam cầm.",
+        synopsis = "Vượt qua Đại Lục Bão Tố nơi sấm sét giáng xuống không ngừng, giải phóng nguồn năng lượng hắc ám và mở khóa cửa hàng SHOP.",
         difficultyStars = 2,
-        rewardLabel = "Storm Core",
+        rewardLabel = "Mở khóa SHOP",
         accentTop = Color(0xFF80D8FF),
         accentBot = Color(0xFF1565C0),
         isUnlocked = false,
-        stages = emptyList()
+        stages = CH2_STAGES
     ),
     BahamutStoryChapter(
         index = 3,
@@ -318,6 +423,7 @@ private fun loadChapterArtBitmap(context: Context, chapterIndex: Int): ImageBitm
 fun StoryModeScreen(
     doorController: BattleDoorController,
     startInChapterSelect: Boolean = false,
+    refreshTrigger: Int = 0,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onLaunchStage: (BahamutStoryChapter, StoryStageNode) -> Unit,
@@ -329,6 +435,7 @@ fun StoryModeScreen(
 
     if (inChapterSelect) {
         BahamutChapterSelectScreen(
+            refreshTrigger = refreshTrigger,
             isMuted = isMuted,
             onToggleMute = onToggleMute,
             onLaunchStage = onLaunchStage,
@@ -584,6 +691,7 @@ fun StoryModeScreen(
 
 @Composable
 private fun BahamutChapterSelectScreen(
+    refreshTrigger: Int,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onLaunchStage: (BahamutStoryChapter, StoryStageNode) -> Unit,
@@ -591,6 +699,45 @@ private fun BahamutChapterSelectScreen(
     onHome: () -> Unit
 ) {
     val context = LocalContext.current
+    val repository = remember(context) { FormationRepository(context) }
+
+    var formationSnapshot by remember(refreshTrigger) {
+        mutableStateOf(repository.loadSnapshot())
+    }
+    var clearedStages by remember(refreshTrigger) {
+        mutableStateOf(StoryChapterProgressTracker.getClearedStageCodes(context))
+    }
+    var isChapter1Cleared by remember(refreshTrigger) {
+        mutableStateOf(StoryChapterProgressTracker.isChapter1Cleared(context))
+    }
+    var isChapter2Cleared by remember(refreshTrigger) {
+        mutableStateOf(StoryChapterProgressTracker.isChapter2Cleared(context))
+    }
+
+    LaunchedEffect(refreshTrigger) {
+        formationSnapshot = repository.loadSnapshot()
+        clearedStages = StoryChapterProgressTracker.getClearedStageCodes(context)
+        isChapter1Cleared = StoryChapterProgressTracker.isChapter1Cleared(context)
+        isChapter2Cleared = StoryChapterProgressTracker.isChapter2Cleared(context)
+    }
+
+    // Cập nhật danh sách chương động theo tiến độ người chơi:
+    // - Chap 1 luôn mở khóa
+    // - Chap 2 mở khóa ngay sau khi hoàn thành Tutorial hoặc Chap 1
+    val chapters = remember(formationSnapshot.tutorialRewardClaimed, isChapter1Cleared, isChapter2Cleared) {
+        BAHAMUT_CHAPTERS.map { ch ->
+            when (ch.index) {
+                1 -> ch.copy(isUnlocked = true)
+                2 -> ch.copy(
+                    isUnlocked = formationSnapshot.tutorialRewardClaimed ||
+                        isChapter1Cleared ||
+                        isChapter2Cleared
+                )
+                else -> ch
+            }
+        }
+    }
+
     var selectedIdx by remember { mutableIntStateOf(0) }
     var stageSheetChapter by remember { mutableStateOf<BahamutStoryChapter?>(null) }
     var toastText by remember { mutableStateOf<String?>(null) }
@@ -639,7 +786,7 @@ private fun BahamutChapterSelectScreen(
         label = "radarSpin"
     )
 
-    val selectedChapter = BAHAMUT_CHAPTERS.getOrElse(selectedIdx) { BAHAMUT_CHAPTERS.first() }
+    val selectedChapter = chapters.getOrElse(selectedIdx) { chapters.first() }
     val density = LocalDensity.current
     val infoSkewPx = with(density) { 10.dp.toPx() }
     val infoRadiusPx = with(density) { 10.dp.toPx() }
@@ -731,7 +878,7 @@ private fun BahamutChapterSelectScreen(
         ) {
             StoryTopBar(
                 ribbonTitle = "BAHAMUT PHIÊU LƯU KÝ",
-                subBadge = "STORY CHAPTERS",
+                subBadge = if (isChapter2Cleared) "CH.02 CLEAR • SHOP MỞ" else "STORY CHAPTERS",
                 isMuted = isMuted,
                 onToggleMute = onToggleMute,
                 onBack = onBackToStoryList,
@@ -751,13 +898,19 @@ private fun BahamutChapterSelectScreen(
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                itemsIndexed(BAHAMUT_CHAPTERS) { idx, chapter ->
+                itemsIndexed(chapters) { idx, chapter ->
                     val isSelected = idx == selectedIdx
+                    val isChapterCompleted = when (chapter.index) {
+                        1 -> isChapter1Cleared
+                        2 -> isChapter2Cleared
+                        else -> false
+                    }
                     Hi3TbcChapterCard(
                         chapter = chapter,
                         artwork = chapterArts[chapter.index]
                             ?: if (chapter.index == 1) heroBanner else null,
                         isSelected = isSelected,
+                        isCompleted = isChapterCompleted,
                         onClick = {
                             LobbyMediaManager.playButtonClick(context)
                             selectedIdx = idx
@@ -765,7 +918,11 @@ private fun BahamutChapterSelectScreen(
                                 listState.animateScrollToItem(idx)
                             }
                             if (!chapter.isUnlocked) {
-                                toastText = "${chapter.codeLabel}: ${chapter.title} — Chưa mở!"
+                                toastText = if (chapter.index == 2) {
+                                    "Hoàn thành Tutorial hoặc Chương 1 để mở Chương 2!"
+                                } else {
+                                    "${chapter.codeLabel}: ${chapter.title} — Chưa mở!"
+                                }
                             }
                         }
                     )
@@ -881,9 +1038,15 @@ private fun BahamutChapterSelectScreen(
                                     .border(1.2.dp, TbcPalette.CreamBot.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
+                                val stageSummary = when {
+                                    !selectedChapter.isUnlocked -> "Chưa mở khóa"
+                                    selectedChapter.index == 1 -> "Tutorial + 1-1..1-20"
+                                    selectedChapter.index == 2 -> if (isChapter2Cleared) "2-1..2-20 • ĐÃ XONG" else "2-1..2-20 (Mở SHOP)"
+                                    else -> "Sắp ra mắt"
+                                }
                                 Text(
-                                    text = if (selectedChapter.isUnlocked) "Tutorial + 1-1..1-20" else "Chưa mở khóa",
-                                    color = TbcPalette.CreamTop,
+                                    text = stageSummary,
+                                    color = if (selectedChapter.index == 2 && isChapter2Cleared) Color(0xFF69F0AE) else TbcPalette.CreamTop,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -914,10 +1077,23 @@ private fun BahamutChapterSelectScreen(
         if (activeStageChapter != null) {
             ChapterStagePreviewOverlay(
                 chapter = activeStageChapter,
+                clearedStages = clearedStages,
+                isChapter2Cleared = isChapter2Cleared,
                 onSelectStage = { st ->
                     LobbyMediaManager.playButtonClick(context)
                     stageSheetChapter = null
                     onLaunchStage(activeStageChapter, st)
+                },
+                onCompleteChapter2Quickly = if (activeStageChapter.index == 2 && !isChapter2Cleared) {
+                    {
+                        LobbyMediaManager.playUpgradeSfx(context)
+                        StoryChapterProgressTracker.markChapter2Cleared(context)
+                        formationSnapshot = repository.loadSnapshot()
+                        isChapter2Cleared = true
+                        toastText = "Đã hoàn thành Chương 2 • Đã mở khóa SHOP ở Sảnh!"
+                    }
+                } else {
+                    null
                 },
                 onClose = {
                     LobbyMediaManager.playButtonClick(context)
@@ -957,6 +1133,7 @@ private fun Hi3TbcChapterCard(
     chapter: BahamutStoryChapter,
     artwork: ImageBitmap?,
     isSelected: Boolean,
+    isCompleted: Boolean,
     onClick: () -> Unit
 ) {
     val density = LocalDensity.current
@@ -973,6 +1150,7 @@ private fun Hi3TbcChapterCard(
     val borderColor = when {
         isSelected && chapter.isUnlocked -> TbcPalette.GoldTop
         isSelected -> Color(0xFFB0BEC5)
+        isCompleted -> Color(0xFF00E676)
         chapter.isUnlocked -> TbcPalette.GoldMid.copy(alpha = 0.65f)
         else -> TbcPalette.Ink
     }
@@ -1088,18 +1266,34 @@ private fun Hi3TbcChapterCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (chapter.isUnlocked) Color(0xCC1B5E20) else Color(0xCC263238)
+                            when {
+                                isCompleted -> Color(0xDD00695C)
+                                chapter.isUnlocked -> Color(0xCC1B5E20)
+                                else -> Color(0xCC263238)
+                            }
                         )
                         .border(
                             1.4.dp,
-                            if (chapter.isUnlocked) Color(0xFF69F0AE) else Color(0x88CFD8DC),
+                            when {
+                                isCompleted -> TbcPalette.GoldTop
+                                chapter.isUnlocked -> Color(0xFF69F0AE)
+                                else -> Color(0x88CFD8DC)
+                            },
                             RoundedCornerShape(6.dp)
                         )
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = if (chapter.isUnlocked) "MỞ KHÓA" else "CHƯA MỞ",
-                        color = if (chapter.isUnlocked) Color(0xFFB9F6CA) else Color(0xFFCFD8DC),
+                        text = when {
+                            isCompleted -> "✓ HOÀN THÀNH"
+                            chapter.isUnlocked -> "MỞ KHÓA"
+                            else -> "CHƯA MỞ"
+                        },
+                        color = when {
+                            isCompleted -> TbcPalette.GoldTop
+                            chapter.isUnlocked -> Color(0xFFB9F6CA)
+                            else -> Color(0xFFCFD8DC)
+                        },
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Black
                     )
@@ -1135,7 +1329,10 @@ private fun Hi3TbcChapterCard(
 @Composable
 private fun ChapterStagePreviewOverlay(
     chapter: BahamutStoryChapter,
+    clearedStages: Set<String>,
+    isChapter2Cleared: Boolean,
     onSelectStage: (StoryStageNode) -> Unit,
+    onCompleteChapter2Quickly: (() -> Unit)?,
     onClose: () -> Unit
 ) {
     val density = LocalDensity.current
@@ -1194,31 +1391,68 @@ private fun ChapterStagePreviewOverlay(
                             fontWeight = FontWeight.Black
                         )
                     }
+                    val stageRangeTitle = if (chapter.index == 1) {
+                        "${chapter.title} (Tutorial • 1-1 → 1-20)"
+                    } else {
+                        "${chapter.title} (2-1 → 2-20)"
+                    }
                     StoryOutlinedText(
-                        text = "${chapter.title} (Tutorial • 1-1 → 1-20)",
-                        fontSize = 15.sp,
+                        text = stageRangeTitle,
+                        fontSize = 14.5.sp,
                         fillColor = TbcPalette.GoldTop,
                         strokeWidthDp = 3.dp
                     )
                 }
 
-                StorySmallActionButton(
-                    label = "ĐÓNG",
-                    bgTop = TbcPalette.RedTop,
-                    bgBot = TbcPalette.RedBot,
-                    textColor = Color.White,
-                    useOutlineText = true,
-                    onClick = onClose
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onCompleteChapter2Quickly != null) {
+                        StorySmallActionButton(
+                            label = "HOÀN THÀNH CHAP 2",
+                            bgTop = Color(0xFF69F0AE),
+                            bgBot = Color(0xFF00897B),
+                            textColor = Color.White,
+                            useOutlineText = true,
+                            onClick = onCompleteChapter2Quickly
+                        )
+                    } else if (chapter.index == 2 && isChapter2Cleared) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xFF004D40))
+                                .border(1.5.dp, Color(0xFF69F0AE), RoundedCornerShape(7.dp))
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "✓ CHAP 2 CLEAR",
+                                color = Color(0xFF69F0AE),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+
+                    StorySmallActionButton(
+                        label = "ĐÓNG",
+                        bgTop = TbcPalette.RedTop,
+                        bgBot = TbcPalette.RedBot,
+                        textColor = Color.White,
+                        useOutlineText = true,
+                        onClick = onClose
+                    )
+                }
             }
 
-            // Dải chọn ải cuộn ngang: Tutorial đầu tiên, sau đó 1-1 đến 1-20
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(chapter.stages) { st ->
+                    val isCleared = st.code in clearedStages ||
+                        (chapter.index == 2 && isChapter2Cleared)
                     val cardBrush = when {
                         st.isTutorial -> Brush.verticalGradient(
                             listOf(TbcPalette.GoldTop, TbcPalette.GoldMid, TbcPalette.GoldBot)
@@ -1237,7 +1471,11 @@ private fun ChapterStagePreviewOverlay(
                             .height(102.dp)
                             .clip(cardShape)
                             .background(cardBrush)
-                            .border(2.4.dp, TbcPalette.Ink, cardShape)
+                            .border(
+                                width = if (isCleared) 2.8.dp else 2.4.dp,
+                                color = if (isCleared) Color(0xFF00E676) else TbcPalette.Ink,
+                                shape = cardShape
+                            )
                             .clickable { onSelectStage(st) }
                             .padding(horizontal = 14.dp, vertical = 9.dp)
                     ) {
@@ -1251,7 +1489,7 @@ private fun ChapterStagePreviewOverlay(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = st.code,
+                                    text = if (isCleared) "✓ ${st.code}" else st.code,
                                     color = when {
                                         st.isTutorial -> TbcPalette.Ink
                                         st.isBoss -> TbcPalette.GoldTop
