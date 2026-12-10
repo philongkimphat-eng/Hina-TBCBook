@@ -69,10 +69,23 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import com.hina.tbcbook.core.anim.AnimPackLoader
 import com.hina.tbcbook.core.anim.AnimType
 import com.hina.tbcbook.core.anim.UnitAnimRenderer
+import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.stats.CatGroup
+import com.hina.tbcbook.ui.common.TbcPalette
+import com.hina.tbcbook.ui.story.EquippedCatSlot
+import com.hina.tbcbook.ui.story.MAX_BATTLE_CAT_LEVEL
+import com.hina.tbcbook.ui.story.StoryProgressionManager
+import com.hina.tbcbook.ui.story.StoryUnitStatsResolver
+import java.text.NumberFormat
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -82,7 +95,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 private enum class LobbyIconKind {
-    BATTLE, CAT_ARMY, ENEMY, STAGE, COMBO, MEDAL, RANK, BANNER, SEED, MUSIC, REROLL, PACK
+    BATTLE, CAT_ARMY, FORMATION, ENEMY, STAGE, COMBO, MEDAL, RANK, BANNER, SEED, MUSIC, REROLL, PACK
 }
 
 private enum class BattleModeCardKind {
@@ -196,8 +209,11 @@ fun MainLobbyScreen(
     lobbyMedia: LobbyMediaManager,
     hasFullAnimPacks: Boolean,
     visitTrigger: Int,
+    currentXp: Long = 0L,
+    equippedCount: Int = 5,
     onOpenDownloads: () -> Unit,
     onOpenCatArmy: () -> Unit = {},
+    onOpenFormation: () -> Unit = {},
     onOpenCatSolos: () -> Unit = {},
     onOpenStoryMode: () -> Unit = {}
 ) {
@@ -297,6 +313,8 @@ fun MainLobbyScreen(
                 enterKey = sessionKey,
                 catIcon = buttonIcons.catIcon,
                 currencyIcons = currencyIcons,
+                currentXp = currentXp,
+                equippedCount = equippedCount,
                 isMuted = isMuted,
                 hasFullAnimPacks = hasFullAnimPacks,
                 onToggleMute = {
@@ -401,13 +419,29 @@ fun MainLobbyScreen(
                         midColor = TBC_GOLD_MID,
                         botColor = TBC_GOLD_BOT,
                         enterKey = sessionKey,
-                        delayMs = 150,
+                        delayMs = 140,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
                         onClick = {
                             lobbyMedia.playButtonClick()
                             onOpenCatArmy()
+                        }
+                    )
+                    ComicBottomDockButton(
+                        title = "FORMATION",
+                        icon = LobbyIconKind.FORMATION,
+                        topColor = Color(0xFF80CBC4),
+                        midColor = Color(0xFF00897B),
+                        botColor = Color(0xFF004D40),
+                        enterKey = sessionKey,
+                        delayMs = 185,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        onClick = {
+                            lobbyMedia.playButtonClick()
+                            onOpenFormation()
                         }
                     )
                     ComicBottomDockButton(
@@ -1248,6 +1282,8 @@ private fun LobbyTopComicBar(
     enterKey: Int,
     catIcon: ImageBitmap?,
     currencyIcons: List<ImageBitmap>,
+    currentXp: Long,
+    equippedCount: Int,
     isMuted: Boolean,
     hasFullAnimPacks: Boolean,
     onToggleMute: () -> Unit,
@@ -1280,12 +1316,27 @@ private fun LobbyTopComicBar(
     ) {
         LobbyBrandRibbon(catIcon = catIcon)
 
+        val formattedXp = remember(currentXp) {
+            NumberFormat.getNumberInstance(Locale.US).format(currentXp)
+        }
         Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CurrencySlotBar(iconBitmap = currencyIcons.getOrNull(0))
-            CurrencySlotBar(iconBitmap = currencyIcons.getOrNull(1))
+            CurrencySlotBar(
+                iconBitmap = currencyIcons.getOrNull(0),
+                badgeLabel = "XP",
+                valueText = formattedXp,
+                valueColor = TBC_GOLD_TOP,
+                slotWidth = 134.dp
+            )
+            CurrencySlotBar(
+                iconBitmap = currencyIcons.getOrNull(1),
+                badgeLabel = "DECK",
+                valueText = "$equippedCount/5",
+                valueColor = Color(0xFF69F0AE),
+                slotWidth = 104.dp
+            )
         }
 
         Row(
@@ -1379,13 +1430,19 @@ private fun LobbyBrandRibbon(catIcon: ImageBitmap?) {
 }
 
 @Composable
-private fun CurrencySlotBar(iconBitmap: ImageBitmap?) {
+private fun CurrencySlotBar(
+    iconBitmap: ImageBitmap?,
+    badgeLabel: String = "XP",
+    valueText: String = "",
+    valueColor: Color = TBC_GOLD_TOP,
+    slotWidth: Dp = 116.dp
+) {
     val skewPx = with(LocalDensity.current) { 9.dp.toPx() }
     val shape = remember(skewPx) { slantedRibbonShape(skewPx) }
 
     Box(
         modifier = Modifier
-            .width(106.dp)
+            .width(slotWidth)
             .height(34.dp),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -1415,6 +1472,24 @@ private fun CurrencySlotBar(iconBitmap: ImageBitmap?) {
                     .height(3.dp)
                     .background(Color(0x44FFE082))
             )
+            if (valueText.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 24.dp, end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OutlinedComicText(
+                        text = valueText,
+                        fontSize = 11.5.sp,
+                        fillColor = valueColor,
+                        strokeWidthDp = 2.4.dp,
+                        shadowOffsetDp = 1.dp,
+                        textAlign = TextAlign.End
+                    )
+                }
+            }
         }
 
         Box(
@@ -1423,7 +1498,7 @@ private fun CurrencySlotBar(iconBitmap: ImageBitmap?) {
                 .clip(CircleShape)
                 .background(if (iconBitmap == null) TBC_WOOD_DARK else Color.Transparent)
                 .border(
-                    width = if (iconBitmap == null) 2.dp else 0.dp,
+                    width = if (iconBitmap == null) 2.2.dp else 0.dp,
                     color = if (iconBitmap == null) TBC_GOLD_MID else Color.Transparent,
                     shape = CircleShape
                 ),
@@ -1432,9 +1507,16 @@ private fun CurrencySlotBar(iconBitmap: ImageBitmap?) {
             if (iconBitmap != null) {
                 Image(
                     bitmap = iconBitmap,
-                    contentDescription = "Currency Icon",
+                    contentDescription = badgeLabel,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                OutlinedComicText(
+                    text = badgeLabel,
+                    fontSize = 9.5.sp,
+                    fillColor = valueColor,
+                    strokeWidthDp = 2.2.dp
                 )
             }
         }
@@ -1953,6 +2035,21 @@ private fun DrawScope.drawComicGlyph(kind: LobbyIconKind, color: Color) {
             drawLine(color, Offset(w * 0.12f, h * 0.62f), Offset(w * 0.38f, h * 0.88f), thick, StrokeCap.Round)
             drawLine(color, Offset(w * 0.88f, h * 0.62f), Offset(w * 0.62f, h * 0.88f), thick, StrokeCap.Round)
         }
+        LobbyIconKind.FORMATION -> {
+            val shield = Path().apply {
+                moveTo(w * 0.50f, h * 0.12f)
+                lineTo(w * 0.84f, h * 0.26f)
+                lineTo(w * 0.78f, h * 0.64f)
+                lineTo(w * 0.50f, h * 0.88f)
+                lineTo(w * 0.22f, h * 0.64f)
+                lineTo(w * 0.16f, h * 0.26f)
+                close()
+            }
+            drawPath(shield, color = Color(0xFF80CBC4))
+            drawPath(shield, color = color, style = stroke)
+            drawLine(color, Offset(w * 0.50f, h * 0.28f), Offset(w * 0.50f, h * 0.72f), thick * 0.9f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.30f, h * 0.48f), Offset(w * 0.70f, h * 0.48f), thick * 0.9f, StrokeCap.Round)
+        }
         LobbyIconKind.CAT_ARMY -> {
             val cat = Path().apply {
                 moveTo(w * 0.14f, h * 0.46f)
@@ -2083,6 +2180,1288 @@ private fun DrawScope.drawComicGlyph(kind: LobbyIconKind, color: Color) {
             drawLine(color, Offset(w * 0.28f, h * 0.46f), Offset(w * 0.50f, h * 0.68f), thick * 1.1f, StrokeCap.Round)
             drawLine(color, Offset(w * 0.72f, h * 0.46f), Offset(w * 0.50f, h * 0.68f), thick * 1.1f, StrokeCap.Round)
             drawLine(color, Offset(w * 0.18f, h * 0.84f), Offset(w * 0.82f, h * 0.84f), thick * 1.1f, StrokeCap.Round)
+        }
+    }
+}
+
+
+// ============================================================================
+// FORMATION SCREEN (ĐỘI HÌNH RA TRẬN 5 Ô + NÂNG CẤP & MỞ KHÓA BẰNG XP)
+// ============================================================================
+
+@Composable
+fun CatFormationScreen(
+    catGroups: List<CatGroup>,
+    animLoader: AnimPackLoader?,
+    iconLoader: IconPackLoader?,
+    currencyIcons: List<ImageBitmap>,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
+    onProgressionChanged: (newXp: Long, newEquippedCount: Int) -> Unit,
+    onBack: () -> Unit,
+    onHome: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var playerXp by remember { mutableLongStateOf(StoryProgressionManager.getXp(context)) }
+    var unlockedIds by remember { mutableStateOf(StoryProgressionManager.getUnlockedCatIds(context)) }
+    var formationSlots by remember { mutableStateOf(StoryProgressionManager.getFormation(context)) }
+    var selectedSlotIndex by remember { mutableIntStateOf(0) }
+    var inspectedCatId by remember {
+        mutableIntStateOf(formationSlots.firstOrNull { it != null }?.catId ?: 0)
+    }
+    var inspectedFormIndex by remember {
+        mutableIntStateOf(formationSlots.firstOrNull { it != null }?.formIndex ?: 0)
+    }
+    var levelRefreshNonce by remember { mutableIntStateOf(0) }
+    var showOnlyUnlocked by remember { mutableStateOf(false) }
+    var selectedRarityFilter by remember { mutableIntStateOf(-1) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+    var previewAnimType by remember { mutableStateOf(AnimType.IDLE) }
+
+    val iconCache = remember { mutableStateMapOf<String, ImageBitmap>() }
+
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            delay(1700L)
+            toastMessage = null
+        }
+    }
+
+    val availableCats = remember(catGroups) {
+        if (catGroups.isNotEmpty()) {
+            catGroups.sortedBy { it.id }
+        } else {
+            (0..4).map { id ->
+                val base = StoryUnitStatsResolver.resolveCatLevel1Stats(emptyList(), id, 0)
+                CatGroup(
+                    id = id,
+                    rarity = 0,
+                    forms = listOf(
+                        com.hina.tbcbook.core.stats.CatForm(
+                            id = id,
+                            formIndex = 0,
+                            name = base.displayName,
+                            rarity = 0,
+                            curveId = 0,
+                            curve = base.growthCurve,
+                            baseHp = base.maxHp,
+                            hits = base.hits,
+                            speed = base.moveSpeed,
+                            range = base.attackRange,
+                            knockbacks = base.knockbacks,
+                            baseCostCh1 = base.summonCost,
+                            baseCooldownFrames = (base.cooldownSeconds * 30f).toInt(),
+                            backswingFrames = 0,
+                            tbaFrames = base.tbaFrames,
+                            baseAttackFrequency = base.tbaFrames
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    val filteredCats = remember(availableCats, unlockedIds, showOnlyUnlocked, selectedRarityFilter) {
+        availableCats.filter { grp ->
+            val passUnlock = !showOnlyUnlocked || (grp.id in unlockedIds)
+            val passRarity = selectedRarityFilter < 0 || grp.rarity == selectedRarityFilter
+            passUnlock && passRarity
+        }
+    }
+
+    // Preload icons for equipped slots and visible roster
+    LaunchedEffect(formationSlots, filteredCats.size) {
+        val keysToLoad = LinkedHashSet<Pair<Int, Int>>()
+        formationSlots.filterNotNull().forEach { keysToLoad.add(it.catId to it.formIndex) }
+        filteredCats.take(60).forEach { grp ->
+            val prefForm = StoryProgressionManager.getPreferredForm(context, grp.id, grp.forms.lastIndex)
+            keysToLoad.add(grp.id to prefForm)
+        }
+        val missing = keysToLoad.filter { (id, f) -> "${id}_$f" !in iconCache }
+        if (missing.isNotEmpty()) {
+            val loaded = withContext(Dispatchers.IO) {
+                val map = HashMap<String, ImageBitmap>()
+                for ((id, f) in missing) {
+                    val bmp = StoryUnitStatsResolver.loadUnitIconBitmap(
+                        context = context,
+                        iconLoader = iconLoader,
+                        animLoader = animLoader,
+                        catId = id,
+                        formIndex = f
+                    )
+                    if (bmp != null) map["${id}_$f"] = bmp
+                }
+                map
+            }
+            iconCache.putAll(loaded)
+        }
+    }
+
+    val inspectedGroup = remember(availableCats, inspectedCatId) {
+        availableCats.firstOrNull { it.id == inspectedCatId } ?: availableCats.firstOrNull()
+    }
+    val maxFormIdx = (inspectedGroup?.forms?.lastIndex ?: 0).coerceAtLeast(0)
+    val safeInspectedForm = inspectedFormIndex.coerceIn(0, maxFormIdx)
+    val isInspectedUnlocked = inspectedCatId in unlockedIds
+    val inspectedLevel = remember(inspectedCatId, levelRefreshNonce) {
+        StoryProgressionManager.getCatLevel(context, inspectedCatId)
+    }
+    val inspectedStats = remember(catGroups, inspectedCatId, safeInspectedForm, inspectedLevel) {
+        StoryUnitStatsResolver.resolveCatAtLevel(
+            catGroups = catGroups,
+            catId = inspectedCatId,
+            formIndex = safeInspectedForm,
+            level = inspectedLevel
+        )
+    }
+    val nextLevelStats = remember(catGroups, inspectedCatId, safeInspectedForm, inspectedLevel) {
+        if (inspectedLevel < MAX_BATTLE_CAT_LEVEL) {
+            StoryUnitStatsResolver.resolveCatAtLevel(
+                catGroups = catGroups,
+                catId = inspectedCatId,
+                formIndex = safeInspectedForm,
+                level = inspectedLevel + 1
+            )
+        } else null
+    }
+
+    var inspectedBundle by remember(animLoader, inspectedCatId, safeInspectedForm) {
+        mutableStateOf<UnitAnimBundle?>(null)
+    }
+    LaunchedEffect(animLoader, inspectedCatId, safeInspectedForm) {
+        if (animLoader == null) return@LaunchedEffect
+        inspectedBundle = withContext(Dispatchers.IO) {
+            animLoader.loadCatAnim(inspectedCatId, safeInspectedForm)
+                ?: animLoader.loadCatAnim(inspectedCatId, 0)
+        }
+    }
+
+    fun syncProgressionCallbacks(
+        updatedXp: Long = playerXp,
+        updatedSlots: List<EquippedCatSlot?> = formationSlots
+    ) {
+        onProgressionChanged(updatedXp, updatedSlots.count { it != null })
+    }
+
+    val skewPx = with(LocalDensity.current) { 10.dp.toPx() }
+    val ribbonShape = remember(skewPx) { slantedRibbonShape(skewPx) }
+    val formattedXp = remember(playerXp) {
+        NumberFormat.getNumberInstance(Locale.US).format(playerXp)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF472814),
+                        Color(0xFF281509),
+                        Color(0xFF140904)
+                    )
+                )
+            )
+    ) {
+        // Nền sọc chéo comic TBC
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stripeW = 32.dp.toPx()
+            val gap = 66.dp.toPx()
+            var x = -size.height
+            while (x < size.width + size.height) {
+                val p = Path().apply {
+                    moveTo(x, 0f)
+                    lineTo(x + stripeW, 0f)
+                    lineTo(x + stripeW - size.height * 0.55f, size.height)
+                    lineTo(x - size.height * 0.55f, size.height)
+                    close()
+                }
+                drawPath(p, color = Color(0x0DFFD54F))
+                x += gap
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            // 1. Top Header Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FormationSmallButton(
+                        label = "QUAY LẠI",
+                        bgTop = TBC_CREAM_TOP,
+                        bgBot = TBC_CREAM_BOT,
+                        textColor = TBC_INK,
+                        useOutline = false,
+                        onClick = {
+                            LobbyMediaManager.playButtonClick(context)
+                            onBack()
+                        }
+                    )
+
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .offset(x = 2.dp, y = 2.5.dp)
+                                .clip(ribbonShape)
+                                .background(TBC_INK)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(ribbonShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xFF80CBC4), Color(0xFF00897B), Color(0xFF004D40))
+                                    )
+                                )
+                                .border(2.4.dp, TBC_INK, ribbonShape)
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedComicText(
+                                text = "FORMATION • ĐỘI HÌNH",
+                                fontSize = 13.5.sp,
+                                fillColor = Color.White,
+                                strokeWidthDp = 3.dp
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CurrencySlotBar(
+                        iconBitmap = currencyIcons.getOrNull(0),
+                        badgeLabel = "XP",
+                        valueText = formattedXp,
+                        valueColor = TBC_GOLD_TOP,
+                        slotWidth = 142.dp
+                    )
+
+                    FormationSmallButton(
+                        label = if (isMuted) "TẮT NHẠC" else "NHẠC",
+                        bgTop = if (isMuted) Color(0xFFB0BEC5) else Color(0xFF81D4FA),
+                        bgBot = if (isMuted) Color(0xFF546E7A) else Color(0xFF0288D1),
+                        textColor = Color.White,
+                        useOutline = true,
+                        onClick = {
+                            LobbyMediaManager.playButtonClick(context)
+                            onToggleMute()
+                        }
+                    )
+                    FormationSmallButton(
+                        label = "SẢNH",
+                        bgTop = Color(0xFFFF8A65),
+                        bgBot = Color(0xFFD84315),
+                        textColor = Color.White,
+                        useOutline = true,
+                        onClick = {
+                            LobbyMediaManager.playButtonClick(context)
+                            onHome()
+                        }
+                    )
+                }
+            }
+
+            // 2. Dải 5 ô Đội Hình Ra Trận (Slot 1 -> Slot 5)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(74.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xE6281408), Color(0xE63D210F), Color(0xE6281408))
+                        )
+                    )
+                    .border(2.4.dp, TBC_GOLD_MID, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.width(88.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    OutlinedComicText(
+                        text = "RA TRẬN",
+                        fontSize = 12.sp,
+                        fillColor = TBC_GOLD_TOP,
+                        strokeWidthDp = 2.5.dp,
+                        textAlign = TextAlign.Start
+                    )
+                    Text(
+                        text = "Chọn ô #${selectedSlotIndex + 1}",
+                        color = TBC_CREAM_TOP,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                for (slotIdx in 0 until StoryProgressionManager.MAX_FORMATION_SLOTS) {
+                    val slot = formationSlots.getOrNull(slotIdx)
+                    val isSlotSelected = slotIdx == selectedSlotIndex
+                    val slotStats = remember(catGroups, slot, levelRefreshNonce) {
+                        slot?.let {
+                            val lv = StoryProgressionManager.getCatLevel(context, it.catId)
+                            StoryUnitStatsResolver.resolveCatAtLevel(catGroups, it.catId, it.formIndex, lv)
+                        }
+                    }
+                    val slotIcon = slot?.let { iconCache[it.slotKey] }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isSlotSelected) {
+                                    Brush.verticalGradient(listOf(Color(0xFF6B421E), Color(0xFF3E220D)))
+                                } else {
+                                    Brush.verticalGradient(listOf(Color(0xFF2B170A), Color(0xFF1A0D05)))
+                                }
+                            )
+                            .border(
+                                width = if (isSlotSelected) 2.8.dp else 1.8.dp,
+                                color = if (isSlotSelected) TBC_GOLD_TOP else TBC_GOLD_MID.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                LobbyMediaManager.playButtonClick(context)
+                                selectedSlotIndex = slotIdx
+                                if (slot != null) {
+                                    inspectedCatId = slot.catId
+                                    inspectedFormIndex = slot.formIndex
+                                }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        if (slot != null && slotStats != null) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0x55120803))
+                                        .border(1.4.dp, TBC_INK, RoundedCornerShape(7.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (slotIcon != null) {
+                                        Image(
+                                            bitmap = slotIcon,
+                                            contentDescription = slotStats.displayName,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize().padding(2.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "#${slot.catId}",
+                                            color = TBC_GOLD_TOP,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = slotStats.displayName,
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Lv.${slotStats.level}",
+                                            color = Color(0xFF80D8FF),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Text(
+                                            text = "$${slotStats.summonCost}",
+                                            color = TBC_GOLD_TOP,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Nút gỡ khỏi slot
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFD32F2F))
+                                    .border(1.2.dp, TBC_INK, CircleShape)
+                                    .clickable {
+                                        val nextSlots = StoryProgressionManager.removeSlot(context, slotIdx)
+                                        if (nextSlots == formationSlots) {
+                                            toastMessage = "Cần giữ ít nhất 1 mèo trong đội hình!"
+                                        } else {
+                                            LobbyMediaManager.playButtonClick(context)
+                                            formationSlots = nextSlots
+                                            syncProgressionCallbacks(updatedSlots = nextSlots)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "×",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "SLOT ${slotIdx + 1}",
+                                    color = TBC_GOLD_MID.copy(alpha = 0.8f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                                Text(
+                                    text = "+ Trống",
+                                    color = TBC_CREAM_BOT.copy(alpha = 0.65f),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Khu vực chính: Trái (Chi tiết + Nâng cấp XP + Trang bị) | Phải (Kho Mèo)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Cột Trái: Inspector & Nâng cấp XP
+                Column(
+                    modifier = Modifier
+                        .weight(0.41f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.verticalGradient(listOf(TBC_WOOD_MID, TBC_WOOD_DARK))
+                        )
+                        .border(2.6.dp, TBC_GOLD_MID, RoundedCornerShape(14.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Header tên unit + Rarity + Level
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val rarityInt = inspectedGroup?.rarity ?: 0
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(TbcPalette.rarityColor(rarityInt))
+                                        .border(1.4.dp, TBC_INK, RoundedCornerShape(5.dp))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = TbcPalette.rarityShortLabel(rarityInt),
+                                        color = TBC_INK,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                                OutlinedComicText(
+                                    text = inspectedStats.displayName,
+                                    fontSize = 13.5.sp,
+                                    fillColor = Color.White,
+                                    strokeWidthDp = 2.6.dp,
+                                    textAlign = TextAlign.Start
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xFF150B05))
+                                .border(1.6.dp, Color(0xFF80D8FF), RoundedCornerShape(7.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Lv.$inspectedLevel / $MAX_BATTLE_CAT_LEVEL",
+                                color = if (inspectedLevel >= MAX_BATTLE_CAT_LEVEL) TBC_GOLD_TOP else Color(0xFF80D8FF),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+
+                    // Khung Preview Animation động + Chọn Form
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(0.52f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xFF1F1209), Color(0xFF120803))
+                                    )
+                                )
+                                .border(2.dp, TBC_INK, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    LobbyMediaManager.playButtonClick(context)
+                                    previewAnimType = when (previewAnimType) {
+                                        AnimType.IDLE -> AnimType.WALK
+                                        AnimType.WALK -> AnimType.ATTACK
+                                        else -> AnimType.IDLE
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            FormationUnitAnimPreview(
+                                bundle = inspectedBundle,
+                                preferredAnim = previewAnimType,
+                                isLocked = !isInspectedUnlocked
+                            )
+
+                            Text(
+                                text = previewAnimType.name,
+                                color = TBC_GOLD_TOP.copy(alpha = 0.85f),
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(5.dp)
+                            )
+                        }
+
+                        // Bảng chỉ số thực tế theo cấp XP
+                        Column(
+                            modifier = Modifier
+                                .weight(0.48f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x88160B04))
+                                .border(1.5.dp, TBC_GOLD_MID.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            val hpDiff = nextLevelStats?.let { it.maxHp - inspectedStats.maxHp } ?: 0
+                            val dmgDiff = nextLevelStats?.let { it.primaryDamage - inspectedStats.primaryDamage } ?: 0
+
+                            FormationStatLine(
+                                label = "HP",
+                                value = "${inspectedStats.maxHp}",
+                                delta = if (hpDiff > 0) "+$hpDiff" else null,
+                                valueColor = Color(0xFF69F0AE)
+                            )
+                            FormationStatLine(
+                                label = "ATK",
+                                value = "${inspectedStats.primaryDamage}",
+                                delta = if (dmgDiff > 0) "+$dmgDiff" else null,
+                                valueColor = Color(0xFFFF8A80)
+                            )
+                            FormationStatLine(
+                                label = "RANGE",
+                                value = "${inspectedStats.attackRange}",
+                                valueColor = Color(0xFF80D8FF)
+                            )
+                            FormationStatLine(
+                                label = "SPEED",
+                                value = "${inspectedStats.moveSpeed}",
+                                valueColor = Color.White
+                            )
+                            FormationStatLine(
+                                label = "COST",
+                                value = "$${inspectedStats.summonCost}",
+                                valueColor = TBC_GOLD_TOP
+                            )
+                            FormationStatLine(
+                                label = "CD",
+                                value = String.format(Locale.US, "%.1fs", inspectedStats.cooldownSeconds),
+                                valueColor = TBC_CREAM_TOP
+                            )
+                        }
+                    }
+
+                    // Chọn Form (Normal / Evolved / True / Ultra) nếu cat có nhiều form
+                    val formsCount = inspectedGroup?.forms?.size ?: 1
+                    if (formsCount > 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            val formLabels = listOf("FORM 1", "FORM 2", "FORM 3", "FORM 4")
+                            for (fIdx in 0 until formsCount.coerceAtMost(4)) {
+                                val selectedForm = fIdx == safeInspectedForm
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (selectedForm) TBC_GOLD_MID else Color(0x991A0F07))
+                                        .border(1.4.dp, TBC_INK, RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            LobbyMediaManager.playButtonClick(context)
+                                            inspectedFormIndex = fIdx
+                                            val updated = StoryProgressionManager.updateEquippedFormIfPresent(
+                                                context,
+                                                inspectedCatId,
+                                                fIdx
+                                            )
+                                            formationSlots = updated
+                                            syncProgressionCallbacks(updatedSlots = updated)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = formLabels.getOrElse(fIdx) { "F${fIdx + 1}" },
+                                        color = if (selectedForm) TBC_INK else TBC_CREAM_TOP,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Hàng nút Nâng cấp XP / Mở khóa & Trang bị vào đội hình
+                    if (!isInspectedUnlocked) {
+                        val rarityInt = inspectedGroup?.rarity ?: 0
+                        val unlockCost = StoryProgressionManager.getUnlockXpCost(rarityInt)
+                        val canUnlock = playerXp >= unlockCost
+                        FormationActionButton(
+                            label = "MỞ KHÓA (${NumberFormat.getNumberInstance(Locale.US).format(unlockCost)} XP)",
+                            topColor = if (canUnlock) TBC_GOLD_TOP else Color(0xFF78909C),
+                            botColor = if (canUnlock) TBC_ORANGE_HOT else Color(0xFF455A64),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp),
+                            onClick = {
+                                if (StoryProgressionManager.unlockCatWithXp(context, inspectedCatId, rarityInt)) {
+                                    LobbyMediaManager.playUpgradeSfx(context)
+                                    playerXp = StoryProgressionManager.getXp(context)
+                                    unlockedIds = StoryProgressionManager.getUnlockedCatIds(context)
+                                    syncProgressionCallbacks(updatedXp = playerXp)
+                                    toastMessage = "Đã mở khóa ${inspectedStats.displayName}!"
+                                } else {
+                                    LobbyMediaManager.playButtonClick(context)
+                                    toastMessage = "Không đủ XP để mở khóa!"
+                                }
+                            }
+                        )
+                    } else {
+                        val (gain1, cost1) = remember(inspectedLevel, playerXp) {
+                            StoryProgressionManager.previewXpUpgrade(inspectedLevel, 1, playerXp)
+                        }
+                        val (gain5, cost5) = remember(inspectedLevel, playerXp) {
+                            StoryProgressionManager.previewXpUpgrade(inspectedLevel, 5, playerXp)
+                        }
+                        val isMaxLv = inspectedLevel >= MAX_BATTLE_CAT_LEVEL
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FormationActionButton(
+                                label = if (isMaxLv) "MAX LV.30" else "+1 LV (${cost1.coerceAtLeast(StoryProgressionManager.xpCostForNextLevel(inspectedLevel))} XP)",
+                                topColor = if (!isMaxLv && gain1 > 0) Color(0xFF69F0AE) else Color(0xFF78909C),
+                                botColor = if (!isMaxLv && gain1 > 0) Color(0xFF00897B) else Color(0xFF455A64),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(33.dp),
+                                onClick = {
+                                    if (isMaxLv) {
+                                        LobbyMediaManager.playButtonClick(context)
+                                        toastMessage = "Đã đạt cấp tối đa Lv.30!"
+                                    } else {
+                                        val gained = StoryProgressionManager.upgradeCatWithXp(context, inspectedCatId, 1)
+                                        if (gained > 0) {
+                                            LobbyMediaManager.playUpgradeSfx(context)
+                                            playerXp = StoryProgressionManager.getXp(context)
+                                            levelRefreshNonce++
+                                            syncProgressionCallbacks(updatedXp = playerXp)
+                                        } else {
+                                            LobbyMediaManager.playButtonClick(context)
+                                            toastMessage = "Không đủ XP!"
+                                        }
+                                    }
+                                }
+                            )
+
+                            if (!isMaxLv) {
+                                FormationActionButton(
+                                    label = if (gain5 > 0) "+$gain5 LV ($cost5 XP)" else "+5 LV",
+                                    topColor = if (gain5 > 0) TBC_GOLD_TOP else Color(0xFF78909C),
+                                    botColor = if (gain5 > 0) TBC_GOLD_BOT else Color(0xFF455A64),
+                                    modifier = Modifier
+                                        .weight(0.95f)
+                                        .height(33.dp),
+                                    onClick = {
+                                        val gained = StoryProgressionManager.upgradeCatWithXp(context, inspectedCatId, 5)
+                                        if (gained > 0) {
+                                            LobbyMediaManager.playUpgradeSfx(context)
+                                            playerXp = StoryProgressionManager.getXp(context)
+                                            levelRefreshNonce++
+                                            syncProgressionCallbacks(updatedXp = playerXp)
+                                        } else {
+                                            LobbyMediaManager.playButtonClick(context)
+                                            toastMessage = "Không đủ XP!"
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        val equippedSlotIdx = formationSlots.indexOfFirst { it?.catId == inspectedCatId }
+                        val equipLabel = when {
+                            equippedSlotIdx == selectedSlotIndex -> "ĐANG Ở SLOT #${selectedSlotIndex + 1}"
+                            equippedSlotIdx >= 0 -> "ĐỔI SLOT #${equippedSlotIdx + 1} ↔ #${selectedSlotIndex + 1}"
+                            else -> "TRANG BỊ VÀO SLOT #${selectedSlotIndex + 1}"
+                        }
+                        FormationActionButton(
+                            label = equipLabel,
+                            topColor = if (equippedSlotIdx == selectedSlotIndex) Color(0xFF80D8FF) else TBC_GOLD_TOP,
+                            botColor = if (equippedSlotIdx == selectedSlotIndex) Color(0xFF1565C0) else TBC_ORANGE_HOT,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(34.dp),
+                            onClick = {
+                                LobbyMediaManager.playEquipSfx(context)
+                                val updated = StoryProgressionManager.equipCatToSlot(
+                                    context = context,
+                                    targetSlotIndex = selectedSlotIndex,
+                                    catId = inspectedCatId,
+                                    formIndex = safeInspectedForm
+                                )
+                                formationSlots = updated
+                                syncProgressionCallbacks(updatedSlots = updated)
+                                toastMessage = "Đã xếp ${inspectedStats.displayName} vào Slot #${selectedSlotIndex + 1}!"
+                            }
+                        )
+                    }
+                }
+
+                // Cột Phải: Kho Mèo & Bộ lọc
+                Column(
+                    modifier = Modifier
+                        .weight(0.59f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xD91E1007))
+                        .border(2.4.dp, TBC_GOLD_MID, RoundedCornerShape(14.dp))
+                        .padding(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Thanh lọc: Đã mở khóa / Tất cả + Rarity
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            FormationFilterChip(
+                                text = "ĐÃ MỞ (${unlockedIds.size})",
+                                selected = showOnlyUnlocked,
+                                accent = Color(0xFF69F0AE),
+                                onClick = {
+                                    LobbyMediaManager.playButtonClick(context)
+                                    showOnlyUnlocked = true
+                                }
+                            )
+                        }
+                        item {
+                            FormationFilterChip(
+                                text = "TẤT CẢ (${availableCats.size})",
+                                selected = !showOnlyUnlocked,
+                                accent = TBC_GOLD_TOP,
+                                onClick = {
+                                    LobbyMediaManager.playButtonClick(context)
+                                    showOnlyUnlocked = false
+                                }
+                            )
+                        }
+                        val rarities = listOf(
+                            -1 to "Mọi hệ",
+                            0 to "Normal",
+                            1 to "Special",
+                            2 to "Rare",
+                            3 to "Super",
+                            4 to "Uber",
+                            5 to "Legend"
+                        )
+                        items(rarities) { (rCode, rLabel) ->
+                            FormationFilterChip(
+                                text = rLabel,
+                                selected = selectedRarityFilter == rCode,
+                                accent = if (rCode >= 0) TbcPalette.rarityColor(rCode) else Color(0xFF80D8FF),
+                                onClick = {
+                                    LobbyMediaManager.playButtonClick(context)
+                                    selectedRarityFilter = rCode
+                                }
+                            )
+                        }
+                    }
+
+                    // Lưới danh sách mèo
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 86.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredCats, key = { it.id }) { grp ->
+                            val isOwned = grp.id in unlockedIds
+                            val prefForm = StoryProgressionManager.getPreferredForm(
+                                context,
+                                grp.id,
+                                grp.forms.lastIndex
+                            )
+                            val lv = remember(grp.id, levelRefreshNonce) {
+                                StoryProgressionManager.getCatLevel(context, grp.id)
+                            }
+                            val isInspected = grp.id == inspectedCatId
+                            val equippedAt = formationSlots.indexOfFirst { it?.catId == grp.id }
+                            val iconBmp = iconCache["${grp.id}_$prefForm"] ?: iconCache["${grp.id}_0"]
+                            val displayName = grp.forms.getOrNull(prefForm)?.name
+                                ?: grp.forms.firstOrNull()?.name
+                                ?: "Cat #${grp.id}"
+
+                            val cardShape = RoundedCornerShape(9.dp)
+                            val borderCol = when {
+                                isInspected -> TBC_GOLD_TOP
+                                equippedAt >= 0 -> Color(0xFF69F0AE)
+                                isOwned -> TbcPalette.rarityColor(grp.rarity)
+                                else -> Color(0xFF455A64)
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .height(84.dp)
+                                    .clip(cardShape)
+                                    .background(
+                                        if (isOwned) {
+                                            Brush.verticalGradient(listOf(TBC_CREAM_TOP, TBC_CREAM_BOT))
+                                        } else {
+                                            Brush.verticalGradient(listOf(Color(0xFF263238), Color(0xFF141B1F)))
+                                        }
+                                    )
+                                    .border(if (isInspected) 2.8.dp else 1.8.dp, borderCol, cardShape)
+                                    .clickable {
+                                        LobbyMediaManager.playButtonClick(context)
+                                        inspectedCatId = grp.id
+                                        inspectedFormIndex = prefForm
+                                    }
+                                    .padding(4.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isOwned) "Lv.$lv" else "KHÓA",
+                                            color = if (isOwned) TBC_INK else Color(0xFFFF8A80),
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                        if (equippedAt >= 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color(0xFF00695C))
+                                                    .padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "S${equippedAt + 1}",
+                                                    color = Color.White,
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .graphicsLayer { alpha = if (isOwned) 1f else 0.45f },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (iconBmp != null) {
+                                            Image(
+                                                bitmap = iconBmp,
+                                                contentDescription = displayName,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "#${grp.id}",
+                                                color = if (isOwned) TBC_INK else Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Black
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = if (isOwned) {
+                                            displayName
+                                        } else {
+                                            "${StoryProgressionManager.getUnlockXpCost(grp.rarity)} XP"
+                                        },
+                                        color = if (isOwned) TBC_INK else TBC_GOLD_TOP,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Toast thông báo thao tác XP / Đội hình
+        AnimatedVisibility(
+            visible = toastMessage != null,
+            enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 50.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TBC_WOOD_DARK.copy(alpha = 0.96f))
+                    .border(2.2.dp, TBC_GOLD_TOP, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                OutlinedComicText(
+                    text = toastMessage.orEmpty(),
+                    fontSize = 11.5.sp,
+                    fillColor = TBC_GOLD_TOP,
+                    strokeWidthDp = 2.4.dp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormationUnitAnimPreview(
+    bundle: UnitAnimBundle?,
+    preferredAnim: AnimType,
+    isLocked: Boolean
+) {
+    val activeAnim = remember(bundle?.key, preferredAnim) {
+        bundle?.animations?.get(preferredAnim)
+            ?: bundle?.animations?.get(AnimType.IDLE)
+            ?: bundle?.animations?.get(AnimType.WALK)
+            ?: bundle?.animations?.values?.firstOrNull()
+    }
+    val metrics = remember(bundle?.key) {
+        bundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
+    }
+    val totalFrames = (activeAnim?.totalFrames ?: 1).coerceAtLeast(1)
+    var frame by remember(bundle?.key, preferredAnim) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(bundle?.key, activeAnim) {
+        if (bundle == null || activeAnim == null) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (lastNanos != 0L) {
+                    val dt = (now - lastNanos) / 1_000_000_000f
+                    var next = frame + dt * 30f
+                    if (next >= totalFrames) next %= totalFrames
+                    frame = next
+                }
+                lastNanos = now
+            }
+        }
+    }
+
+    val paint = remember(isLocked) {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            alpha = if (isLocked) 115 else 255
+        }
+    }
+
+    if (bundle != null && activeAnim != null && metrics != null) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val body = metrics.bodyBounds
+            val bw = body.width().coerceAtLeast(28f)
+            val bh = body.height().coerceAtLeast(28f)
+            val scale = min((size.width * 0.80f) / bw, (size.height * 0.80f) / bh)
+                .coerceIn(0.25f * density, 2.0f * density)
+            val centerX = size.width * 0.50f
+            val bottomY = size.height * 0.88f
+            val originX = centerX - metrics.anchorOffsetX * scale
+            val originY = bottomY - body.bottom * scale
+
+            drawIntoCanvas { c ->
+                UnitAnimRenderer.drawUnitFrame(
+                    canvas = c.nativeCanvas,
+                    bundle = bundle,
+                    anim = activeAnim,
+                    frame = frame,
+                    originX = originX,
+                    originY = originY,
+                    renderScale = scale,
+                    flipHorizontal = false,
+                    paint = paint
+                )
+            }
+        }
+    } else {
+        Text(
+            text = "NO ANIM",
+            color = TBC_CREAM_BOT.copy(alpha = 0.6f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Black
+        )
+    }
+}
+
+@Composable
+private fun FormationStatLine(
+    label: String,
+    value: String,
+    delta: String? = null,
+    valueColor: Color = Color.White
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = TBC_CREAM_BOT,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = value,
+                color = valueColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Black
+            )
+            if (delta != null) {
+                Text(
+                    text = "($delta)",
+                    color = TBC_GOLD_TOP,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormationFilterChip(
+    text: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(7.dp)
+    Box(
+        modifier = Modifier
+            .height(24.dp)
+            .clip(shape)
+            .background(if (selected) accent else Color(0x88261409))
+            .border(1.5.dp, if (selected) TBC_INK else accent.copy(alpha = 0.5f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = if (selected) TBC_INK else Color.White,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Black
+        )
+    }
+}
+
+@Composable
+private fun FormationActionButton(
+    label: String,
+    topColor: Color,
+    botColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessHigh),
+        label = "formActionScale"
+    )
+    val shape = RoundedCornerShape(9.dp)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 2.dp, y = 2.5.dp)
+                .clip(shape)
+                .background(TBC_INK)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(Brush.verticalGradient(listOf(topColor, botColor)))
+                .border(2.2.dp, TBC_INK, shape)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            OutlinedComicText(
+                text = label,
+                fontSize = 10.5.sp,
+                fillColor = Color.White,
+                strokeWidthDp = 2.4.dp
+            )
+        }
+    }
+}
+
+@Composable
+private fun FormationSmallButton(
+    label: String,
+    bgTop: Color,
+    bgBot: Color,
+    textColor: Color,
+    useOutline: Boolean,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessHigh),
+        label = "formSmallBtn"
+    )
+    val shape = RoundedCornerShape(9.dp)
+
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 1.5.dp, y = 2.dp)
+                .clip(shape)
+                .background(TBC_INK)
+        )
+        Box(
+            modifier = Modifier
+                .height(34.dp)
+                .clip(shape)
+                .background(Brush.verticalGradient(listOf(bgTop, bgBot)))
+                .border(2.2.dp, TBC_INK, shape)
+                .padding(horizontal = 11.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (useOutline) {
+                OutlinedComicText(
+                    text = label,
+                    fontSize = 10.5.sp,
+                    fillColor = textColor,
+                    strokeWidthDp = 2.4.dp
+                )
+            } else {
+                Text(
+                    text = label,
+                    color = textColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
         }
     }
 }
