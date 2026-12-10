@@ -80,7 +80,7 @@ private const val KNOCKBACK_SPEED_UNITS_PER_SEC = 340f
 private const val PLAYER_FATAL_LAUNCH_SPEED_PER_SEC = 1080f
 private const val ENEMY_DYING_DURATION_SEC = 2.0f
 
-private const val MAX_WALLET_COST = 1500
+internal const val MAX_WALLET_COST = 1500
 private const val COST_REGEN_PER_SEC = 50f
 private const val MATCH_TIME_LIMIT_SEC = 300f
 
