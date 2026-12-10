@@ -39,7 +39,6 @@ import com.hina.tbcbook.ui.catarmy.CatArmyListScreen
 import com.hina.tbcbook.ui.catarmy.CatDetailScreen
 import com.hina.tbcbook.ui.components.BattleDoorTransitionHost
 import com.hina.tbcbook.ui.components.rememberBattleDoorController
-import com.hina.tbcbook.ui.formation.FormationRepository
 import com.hina.tbcbook.ui.formation.FormationScreen
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.lobby.MainLobbyScreen
@@ -201,7 +200,6 @@ private fun HinaTbcBookRoot(
 ) {
     val context = LocalContext.current
     val animPackManager = remember { AnimPackManager(context) }
-    val formationRepo = remember(context) { FormationRepository(context) }
     val doorController = rememberBattleDoorController()
 
     var crashLog by remember { mutableStateOf(initialCrashLog) }
@@ -221,14 +219,6 @@ private fun HinaTbcBookRoot(
     var lobbyVisitTrigger by remember { mutableIntStateOf(0) }
     var storyModeRefreshTrigger by remember { mutableIntStateOf(0) }
 
-    val initialSnapshot = remember { formationRepo.loadSnapshot() }
-    var playerXp by remember {
-        mutableLongStateOf(initialSnapshot.totalXp.toLong())
-    }
-    var equippedCount by remember {
-        mutableIntStateOf(initialSnapshot.equippedCatCount)
-    }
-
     // Cờ điều hướng: bấm Story Mode trong menu BATTLE -> mở FormationScreen trước khi vào StoryModeScreen
     var openStoryModeAfterFormation by remember { mutableStateOf(false) }
 
@@ -243,16 +233,6 @@ private fun HinaTbcBookRoot(
         val next = !isMuted
         isMuted = next
         lobbyMedia.isMuted = next
-    }
-
-    fun refreshProgressionFromRepo() {
-        val snap = formationRepo.loadSnapshot(catGroups)
-        playerXp = snap.totalXp.toLong()
-        equippedCount = snap.equippedCatCount
-    }
-
-    LaunchedEffect(lobbyVisitTrigger, isCoreLoading) {
-        refreshProgressionFromRepo()
     }
 
     LaunchedEffect(Unit) {
@@ -303,7 +283,7 @@ private fun HinaTbcBookRoot(
         currencyIcons = loaded.currencyIcons
         hasFullPacks = loaded.hasFullPacks
         isCoreLoading = false
-        refreshProgressionFromRepo()
+        lobbyVisitTrigger++
     }
 
     LaunchedEffect(stage, crashLog) {
@@ -439,8 +419,6 @@ private fun HinaTbcBookRoot(
                     lobbyMedia = lobbyMedia,
                     hasFullAnimPacks = hasFullPacks,
                     visitTrigger = lobbyVisitTrigger,
-                    currentXp = playerXp,
-                    equippedCount = equippedCount,
                     onOpenDownloads = {
                         doorController.navigate {
                             stage = AppStage.ANIM_DOWNLOAD
@@ -496,7 +474,6 @@ private fun HinaTbcBookRoot(
                         }
                     },
                     onConfirmProceed = {
-                        refreshProgressionFromRepo()
                         if (openStoryModeAfterFormation) {
                             doorController.navigate {
                                 openStoryModeAfterFormation = false
@@ -623,10 +600,10 @@ private fun HinaTbcBookRoot(
                         iconLoader = iconLoader,
                         isMuted = isMuted,
                         onToggleMute = toggleMute,
-                        onXpUpdated = { newXp -> playerXp = newXp },
+                        onXpUpdated = { lobbyVisitTrigger++ },
                         onExitToStoryMode = {
                             doorController.navigate {
-                                refreshProgressionFromRepo()
+                                lobbyVisitTrigger++
                                 storyModeRefreshTrigger++
                                 returnToChapterSelect = true
                                 stage = AppStage.STORY_MODE
