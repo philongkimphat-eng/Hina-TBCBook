@@ -76,6 +76,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import com.hina.tbcbook.core.anim.AnimPackLoader
 import com.hina.tbcbook.core.anim.AnimType
+import com.hina.tbcbook.core.anim.UnitAnimBundle
 import com.hina.tbcbook.core.anim.UnitAnimRenderer
 import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.stats.CatGroup
