@@ -9,6 +9,9 @@ class FormationRepository(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "hina_tbc_formation_prefs_v1"
+        private const val LEGACY_PREFS_NAME = "hina_tbc_progression_prefs"
+        private const val KEY_MIGRATED_LEGACY = "migrated_from_legacy_v1"
+
         private const val KEY_TOTAL_XP = "total_xp"
         private const val KEY_HERO_SLOTS = "hero_slots_json"
         private const val KEY_CAT_SLOTS = "cat_slots_json"
@@ -17,28 +20,81 @@ class FormationRepository(context: Context) {
         private const val KEY_TUTORIAL_REWARD_CLAIMED = "tutorial_reward_claimed"
     }
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        migrateFromLegacyIfNeeded()
+    }
+
+    private fun migrateFromLegacyIfNeeded() {
+        if (prefs.getBoolean(KEY_MIGRATED_LEGACY, false)) return
+        val legacy = appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+        if (legacy.all.isEmpty()) {
+            prefs.edit().putBoolean(KEY_MIGRATED_LEGACY, true).apply()
+            return
+        }
+
+        val legacyXp = legacy.getLong("player_total_xp", 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val legacyUnlocked = legacy.getStringSet("unlocked_cat_ids", emptySet())
+            .orEmpty()
+            .mapNotNull { it.toIntOrNull() }
+            .map { if (it == 415) FormationRules.TUTORIAL_REWARD_EVA02_ID else it }
+            .toSet()
+
+        val legacyLevels = mutableMapOf<Int, Int>()
+        for ((k, v) in legacy.all) {
+            if (k.startsWith("cat_saved_level_") && v is Int && v > 1) {
+                val rawId = k.removePrefix("cat_saved_level_").toIntOrNull() ?: continue
+                val id = if (rawId == 415) FormationRules.TUTORIAL_REWARD_EVA02_ID else rawId
+                legacyLevels[id] = v.coerceIn(1, FormationRules.MAX_UNIT_LEVEL)
+            }
+        }
+
+        val editor = prefs.edit().putBoolean(KEY_MIGRATED_LEGACY, true)
+        if (!prefs.contains(KEY_TOTAL_XP) && legacyXp > 0) {
+            editor.putInt(KEY_TOTAL_XP, legacyXp)
+        }
+        editor.apply()
+
+        if (legacyUnlocked.isNotEmpty()) {
+            val mergedUnlocked = readIntSet(KEY_UNLOCKED_IDS, emptySet()) + legacyUnlocked
+            saveIntSet(KEY_UNLOCKED_IDS, mergedUnlocked)
+        }
+        if (legacyLevels.isNotEmpty()) {
+            val mergedLevels = readIntMap(KEY_UNIT_LEVELS).toMutableMap()
+            for ((id, lv) in legacyLevels) {
+                mergedLevels[id] = maxOf(mergedLevels[id] ?: 1, lv)
+            }
+            saveIntMap(KEY_UNIT_LEVELS, mergedLevels)
+        }
+    }
 
     fun loadSnapshot(allCatGroups: List<CatGroup> = emptyList()): PlayerFormationSnapshot {
         val totalXp = prefs.getInt(KEY_TOTAL_XP, 0).coerceAtLeast(0)
         val tutorialClaimed = prefs.getBoolean(KEY_TUTORIAL_REWARD_CLAIMED, false)
+        val eva02Id = FormationRules.resolveEva02Id(allCatGroups)
 
         val defaultUnlocked = buildSet {
             add(FormationRules.DEFAULT_BAHAMUT_ID)
             addAll(FormationRules.DEFAULT_BASIC_CAT_IDS)
             if (tutorialClaimed) {
-                add(FormationRules.TUTORIAL_REWARD_EVA02_ID)
+                add(eva02Id)
             }
         }
-        val unlockedIds = readIntSet(KEY_UNLOCKED_IDS, defaultUnlocked).toMutableSet().apply {
+        val rawUnlocked = readIntSet(KEY_UNLOCKED_IDS, defaultUnlocked)
+        val unlockedIds = rawUnlocked.map { if (it == 415) eva02Id else it }.toMutableSet().apply {
             add(FormationRules.DEFAULT_BAHAMUT_ID)
             addAll(FormationRules.DEFAULT_BASIC_CAT_IDS)
             if (tutorialClaimed) {
-                add(FormationRules.TUTORIAL_REWARD_EVA02_ID)
+                add(eva02Id)
             }
         }
 
         val unitLevels = readIntMap(KEY_UNIT_LEVELS).toMutableMap()
+        if (unitLevels.containsKey(415) && !unitLevels.containsKey(eva02Id)) {
+            unitLevels[eva02Id] = unitLevels.remove(415) ?: 1
+        }
         for (id in unlockedIds) {
             if ((unitLevels[id] ?: 0) < 1) {
                 unitLevels[id] = 1
@@ -49,10 +105,12 @@ class FormationRepository(context: Context) {
         val normalizedHeroes = (0 until FormationRules.HERO_SLOT_COUNT).map { idx ->
             val existing = rawHeroes.firstOrNull { it.slotIndex == idx }
             if (existing != null) {
-                val safeForm = clampFormIndex(existing.catId, existing.formIndex, allCatGroups)
+                val mappedId = if (existing.catId == 415) eva02Id else existing.catId
+                val safeForm = clampFormIndex(mappedId, existing.formIndex, allCatGroups)
                 existing.copy(
+                    catId = mappedId,
                     formIndex = safeForm,
-                    level = (unitLevels[existing.catId] ?: existing.level).coerceIn(1, FormationRules.MAX_UNIT_LEVEL)
+                    level = (unitLevels[mappedId] ?: existing.level).coerceIn(1, FormationRules.MAX_UNIT_LEVEL)
                 )
             } else {
                 when (idx) {
@@ -68,7 +126,7 @@ class FormationRepository(context: Context) {
                     )
                     else -> FormationHeroSlot(
                         slotIndex = idx,
-                        catId = -1, // Ô trống chưa lắp nhân vật hỗ trợ
+                        catId = -1,
                         formIndex = 0,
                         level = 1
                     )
@@ -80,10 +138,12 @@ class FormationRepository(context: Context) {
         val normalizedCats = (0 until FormationRules.CAT_SLOT_COUNT).map { idx ->
             val existing = rawCats.firstOrNull { it.slotIndex == idx }
             if (existing != null && existing.catId >= 0) {
-                val safeForm = clampFormIndex(existing.catId, existing.formIndex, allCatGroups)
+                val mappedId = if (existing.catId == 415) eva02Id else existing.catId
+                val safeForm = clampFormIndex(mappedId, existing.formIndex, allCatGroups)
                 existing.copy(
+                    catId = mappedId,
                     formIndex = safeForm,
-                    level = (unitLevels[existing.catId] ?: existing.level).coerceIn(1, FormationRules.MAX_UNIT_LEVEL)
+                    level = (unitLevels[mappedId] ?: existing.level).coerceIn(1, FormationRules.MAX_UNIT_LEVEL)
                 )
             } else {
                 val defaultCatId = FormationRules.DEFAULT_BASIC_CAT_IDS.getOrElse(idx) { idx }
@@ -108,7 +168,6 @@ class FormationRepository(context: Context) {
 
     /**
      * Cộng thưởng chiến thắng màn chơi (đặc biệt là màn Tutorial).
-     * Đảm bảo cộng chính xác lượng XP nhận được và mở khóa unit phần thưởng.
      */
     fun claimBattleVictoryReward(
         earnedXp: Int,
@@ -118,12 +177,10 @@ class FormationRepository(context: Context) {
     ): PlayerFormationSnapshot {
         val current = loadSnapshot(allCatGroups)
         val safeEarnedXp = earnedXp.coerceAtLeast(0)
+        val eva02Id = FormationRules.resolveEva02Id(allCatGroups)
 
-        // Nếu là màn Tutorial và đã nhận thưởng rồi thì tránh cộng trùng nếu replay,
-        // hoặc nếu chưa nhận thì cộng đủ 100% XP và đánh dấu hoàn thành Tutorial.
         val shouldGrantFullTutorial = isTutorialStage && !current.tutorialRewardClaimed
         val xpToAdd = if (isTutorialStage && !shouldGrantFullTutorial) {
-            // Replay tutorial nhận 25% XP luyện tập
             (safeEarnedXp * 0.25f).toInt().coerceAtLeast(250)
         } else {
             safeEarnedXp
@@ -134,15 +191,16 @@ class FormationRepository(context: Context) {
         val nextLevels = current.unitLevels.toMutableMap()
 
         if (rewardCatId != null && rewardCatId >= 0) {
-            nextUnlocked.add(rewardCatId)
-            if ((nextLevels[rewardCatId] ?: 0) < 1) {
-                nextLevels[rewardCatId] = 1
+            val mappedRewardId = if (rewardCatId == 415) eva02Id else rewardCatId
+            nextUnlocked.add(mappedRewardId)
+            if ((nextLevels[mappedRewardId] ?: 0) < 1) {
+                nextLevels[mappedRewardId] = 1
             }
         }
         if (isTutorialStage) {
-            nextUnlocked.add(FormationRules.TUTORIAL_REWARD_EVA02_ID)
-            if ((nextLevels[FormationRules.TUTORIAL_REWARD_EVA02_ID] ?: 0) < 1) {
-                nextLevels[FormationRules.TUTORIAL_REWARD_EVA02_ID] = 1
+            nextUnlocked.add(eva02Id)
+            if ((nextLevels[eva02Id] ?: 0) < 1) {
+                nextLevels[eva02Id] = 1
             }
         }
 
@@ -185,8 +243,6 @@ class FormationRepository(context: Context) {
 
     /**
      * Lắp hoặc gỡ nhân vật vào 1 trong 3 Ô Nhân Vật (slotIndex = 0..2).
-     * - Ô 0 (Đội trưởng) không được để trống hoàn toàn.
-     * - Nếu nhân vật đã nằm ở ô khác trong 3 ô nhân vật, tự động hoán đổi vị trí.
      */
     fun setHeroSlot(
         slotIndex: Int,
@@ -196,19 +252,17 @@ class FormationRepository(context: Context) {
     ): PlayerFormationSnapshot {
         if (slotIndex !in 0 until FormationRules.HERO_SLOT_COUNT) return loadSnapshot(allCatGroups)
         val current = loadSnapshot(allCatGroups)
-        if (catId < 0 && slotIndex == 0) return current // Ô đội trưởng bắt buộc có nhân vật
+        if (catId < 0 && slotIndex == 0) return current
         if (catId >= 0 && catId !in current.unlockedCatIds) return current
 
         val safeForm = if (catId >= 0) clampFormIndex(catId, formIndex, allCatGroups) else 0
         val heroes = current.heroSlots.toMutableList()
 
-        // Nếu unit này đang nằm ở một ô nhân vật khác -> hoán đổi
         if (catId >= 0) {
             val duplicateIdx = heroes.indexOfFirst { it.slotIndex != slotIndex && it.catId == catId }
             if (duplicateIdx >= 0) {
                 val previousInTarget = heroes[slotIndex]
                 if (duplicateIdx == 0 && previousInTarget.catId < 0) {
-                    // Không đẩy ô trống vào vị trí Đội trưởng
                     return current
                 }
                 heroes[duplicateIdx] = previousInTarget.copy(slotIndex = duplicateIdx)
@@ -228,7 +282,6 @@ class FormationRepository(context: Context) {
 
     /**
      * Lắp mèo vào 1 trong 5 Slot Mèo (slotIndex = 0..4).
-     * Nếu mèo đã có mặt ở slot khác trong 5 slot thì tự động hoán đổi 2 slot.
      */
     fun setCatSlot(
         slotIndex: Int,
