@@ -1,11 +1,11 @@
 package com.hina.tbcbook.ui.formation
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Paint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -23,14 +23,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,10 +50,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,7 +68,6 @@ import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
-import com.hina.tbcbook.ui.story.StoryProgressionManager
 import com.hina.tbcbook.ui.story.StoryUnitStatsResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -75,7 +76,7 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class CatRarityTab(val code: Int, val label: String) {
+private enum class StorageRarityTab(val rarityCode: Int, val label: String) {
     NORMAL(0, "Normal"),
     SPECIAL(1, "Special"),
     RARE(2, "Rare"),
@@ -84,13 +85,12 @@ private enum class CatRarityTab(val code: Int, val label: String) {
     LEGEND_RARE(5, "Legend Rare")
 }
 
-private sealed class DragPayload {
-    data class FromInventory(val catId: Int, val formIndex: Int) : DragPayload()
-    data class FromLineupSlot(val slotIndex: Int, val catId: Int, val formIndex: Int) : DragPayload()
-}
-
-private val HERO_GREEN_ACTIVE = Color(0xFF00E676)
-private val HERO_GREEN_GLOW = Color(0xFF69F0AE)
+private data class DraggingCatState(
+    val catId: Int,
+    val formIndex: Int,
+    val fromCatSlotIndex: Int, // >= 0 nếu kéo từ 5 slot mèo, -1 nếu kéo từ Kho
+    val rootOffset: Offset
+)
 
 @Composable
 fun FormationScreen(
@@ -98,12 +98,11 @@ fun FormationScreen(
     animLoader: AnimPackLoader?,
     iconLoader: IconPackLoader? = null,
     wikiIconLoader: WikiIconLoader? = null,
-    currencyIcons: List<ImageBitmap> = emptyList(),
     isMuted: Boolean,
     onToggleMute: () -> Unit,
-    onSnapshotChanged: (PlayerFormationSnapshot) -> Unit = {},
     onBack: () -> Unit,
     onHome: () -> Unit,
+    onConfirmProceed: (() -> Unit)? = null,
     playerUsername: String = ""
 ) {
     val context = LocalContext.current
@@ -114,50 +113,40 @@ fun FormationScreen(
         StoryUnitStatsResolver.resolvePlayerDisplayName(context, playerUsername)
     }
 
-    var snapshot by remember(catGroups) {
-        mutableStateOf(repository.loadSnapshot(catGroups))
-    }
+    // Lưu bản gốc ban đầu để nút X hoàn tác mọi chỉnh sửa trong phiên hiện tại
+    val initialSnapshot = remember(catGroups) { repository.loadSnapshot(catGroups) }
+    var snapshot by remember(catGroups) { mutableStateOf(initialSnapshot) }
 
-    LaunchedEffect(snapshot) {
-        onSnapshotChanged(snapshot)
-    }
+    // Trạng thái 3 Ô Nhân Vật đứng phía trên
+    var selectedHeroSlotIndex by remember { mutableIntStateOf(-1) }
+    val isHeroPickerOpen = selectedHeroSlotIndex >= 0
 
-    var draftCatSlots by remember(snapshot.catSlots) {
-        mutableStateOf(snapshot.catSlots)
-    }
-    val hasUnsavedLineupChanges = remember(draftCatSlots, snapshot.catSlots) {
-        draftCatSlots.map { it.catId to it.formIndex } != snapshot.catSlots.map { it.catId to it.formIndex }
-    }
-
-    var selectedHeroSlotIndex by remember { mutableStateOf<Int?>(null) }
-    var selectedCatSlotIndex by remember { mutableIntStateOf(0) }
-    var selectedRarityTab by remember { mutableStateOf(CatRarityTab.NORMAL) }
+    // Trạng thái Kho Mèo phía dưới
+    var activeTab by remember { mutableStateOf(StorageRarityTab.NORMAL) }
     var pendingUnlockCatId by remember { mutableStateOf<Int?>(null) }
-    var toastText by remember { mutableStateOf<String?>(null) }
+    var inspectedUnit by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
 
-    var activeDrag by remember { mutableStateOf<DragPayload?>(null) }
-    var dragRootOffset by remember { mutableStateOf(Offset.Zero) }
-    var hoveredCatSlotIndex by remember { mutableStateOf<Int?>(null) }
-    val slotBoundsInRoot = remember { mutableStateMapOf<Int, Rect>() }
+    // Trạng thái Kéo & Thả (Drag & Drop)
+    var dragState by remember { mutableStateOf<DraggingCatState?>(null) }
+    val catSlotBoundsInRoot = remember { mutableStateMapOf<Int, Rect>() }
 
-    LaunchedEffect(toastText) {
-        if (toastText != null) {
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
             delay(1700L)
-            toastText = null
+            toastMessage = null
         }
     }
 
+    // Hình nền sân khấu Formation
     var formationBg by remember { mutableStateOf<ImageBitmap?>(null) }
-    var localCurrencyIcons by remember { mutableStateOf(currencyIcons) }
     LaunchedEffect(Unit) {
-        formationBg = withContext(Dispatchers.IO) { loadFormationBackground(context) }
-        if (localCurrencyIcons.isEmpty()) {
-            localCurrencyIcons = withContext(Dispatchers.IO) {
-                LobbyMediaManager(context.applicationContext).loadCurrencyIcons(maxCount = 2)
-            }
+        formationBg = withContext(Dispatchers.IO) {
+            loadFormationStageBackground(context)
         }
     }
 
+    // Bộ nhớ đệm icon trần trụi cho các unit
     val iconCache = remember { mutableStateMapOf<String, ImageBitmap>() }
     suspend fun ensureUnitIcon(catId: Int, formIndex: Int) {
         if (catId < 0) return
@@ -177,217 +166,182 @@ fun FormationScreen(
         }
     }
 
-    val heroBundles = remember { mutableStateMapOf<String, UnitAnimBundle>() }
+    // Nạp trước icon cho 3 ô đứng, 5 slot mèo và pool nhân vật đứng
+    val selectableHeroPool = remember(snapshot.unlockedCatIds, catGroups) {
+        FormationRules.resolveSelectableHeroPool(snapshot.unlockedCatIds, catGroups)
+    }
+
+    LaunchedEffect(snapshot, selectableHeroPool) {
+        snapshot.heroSlots.filter { it.isOccupied }.forEach { ensureUnitIcon(it.catId, it.formIndex) }
+        snapshot.catSlots.filter { it.isOccupied }.forEach { ensureUnitIcon(it.catId, it.formIndex) }
+        selectableHeroPool.forEach { (id, form) -> ensureUnitIcon(id, form) }
+    }
+
+    // Nạp animation WALK cho tất cả nhân vật đứng đang có mặt trong 3 ô phía trên
+    val heroWalkBundles = remember { mutableStateMapOf<String, UnitAnimBundle>() }
     LaunchedEffect(snapshot.heroSlots, animLoader) {
         if (animLoader == null) return@LaunchedEffect
-        for (h in snapshot.heroSlots) {
-            if (h.catId >= 0) {
-                val key = "${h.catId}_${h.formIndex}"
-                if (!heroBundles.containsKey(key)) {
-                    val loaded = withContext(Dispatchers.IO) {
-                        animLoader.loadCatAnim(h.catId, h.formIndex)
-                            ?: animLoader.loadCatAnim(h.catId, 0)
-                    }
-                    if (loaded != null) heroBundles[key] = loaded
+        for (slot in snapshot.heroSlots) {
+            if (!slot.isOccupied) continue
+            val key = "${slot.catId}_${slot.formIndex}"
+            if (!heroWalkBundles.containsKey(key)) {
+                val bundle = withContext(Dispatchers.IO) {
+                    animLoader.loadCatAnim(slot.catId, slot.formIndex)
+                        ?: animLoader.loadCatAnim(slot.catId, 0)
+                }
+                if (bundle != null) {
+                    heroWalkBundles[key] = bundle
                 }
             }
         }
     }
 
-    var walkAnimFrame by remember { mutableFloatStateOf(0f) }
+    // Đồng hồ frame chạy animation Walk liên tục cho nhân vật đứng ở 3 ô phía trên
+    var heroWalkFrame by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var lastNanos = 0L
         while (true) {
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    walkAnimFrame += dt * 30f
+                    heroWalkFrame += dt * 30f
                 }
                 lastNanos = now
             }
         }
     }
 
-    val catGroupMap = remember(catGroups) { catGroups.associateBy { it.id } }
-
-    fun resolveUnitName(catId: Int, formIndex: Int): String {
-        if (catId < 0) return ""
-        val group = catGroupMap[catId]
-        val form = group?.forms?.getOrNull(formIndex) ?: group?.forms?.firstOrNull()
-        return form?.name?.takeIf { it.isNotBlank() } ?: when (catId) {
-            FormationRules.DEFAULT_BAHAMUT_ID -> "Crazed Bahamut Cat"
-            FormationRules.TUTORIAL_REWARD_EVA02_ID -> "Eva Unit-02"
-            FormationRules.BIRD_CAT_ID -> "Bird Cat"
-            else -> "Cat #${catId.toString().padStart(3, '0')}"
-        }
-    }
-
-    fun resolvePreferredForm(catId: Int): Int {
-        if (catId == FormationRules.DEFAULT_BAHAMUT_ID) return FormationRules.DEFAULT_BAHAMUT_FORM
-        if (catId == FormationRules.TUTORIAL_REWARD_EVA02_ID) return 0
-        val maxIdx = (catGroupMap[catId]?.forms?.lastIndex ?: 0).coerceAtLeast(0)
-        return StoryProgressionManager.getPreferredForm(context, catId, maxIdx)
-    }
-
-    val inventoryGroups = remember(catGroups, snapshot.unlockedCatIds, selectedRarityTab) {
-        val allBase = if (catGroups.isNotEmpty()) {
+    // Danh sách mèo hiển thị trong Kho theo từng Tab
+    val storageUnits = remember(catGroups, activeTab, snapshot.unlockedCatIds) {
+        val baseGroups = if (catGroups.isNotEmpty()) {
             catGroups
         } else {
-            (0..9).map { id ->
+            // Dự phòng nếu TSV chưa kịp tải
+            (0..5).map { id ->
                 val st = StoryUnitStatsResolver.resolveCatLevel1Stats(emptyList(), id, 0)
-                CatGroup(id = id, rarity = 0, forms = emptyList())
-            }
-        }
-        val withoutEva02 = allBase.filter { it.id != FormationRules.TUTORIAL_REWARD_EVA02_ID }
-
-        if (selectedRarityTab == CatRarityTab.NORMAL) {
-            val normalCats = withoutEva02.filter { it.rarity == 0 }
-            val unlockedNormals = normalCats
-                .filter { it.id in snapshot.unlockedCatIds }
-                .sortedBy { it.id }
-            val lockedNormals = normalCats
-                .filter { it.id !in snapshot.unlockedCatIds }
-                .sortedWith(
-                    compareBy<CatGroup> { if (it.id == FormationRules.BIRD_CAT_ID) 0 else 1 }
-                        .thenBy { it.id }
+                CatGroup(
+                    id = id,
+                    rarity = 0,
+                    forms = listOf(
+                        com.hina.tbcbook.core.stats.CatForm(
+                            id = id,
+                            formIndex = 0,
+                            name = st.displayName,
+                            rarity = 0,
+                            curveId = 0,
+                            curve = st.growthCurve,
+                            baseHp = st.maxHp,
+                            hits = st.hits,
+                            speed = st.moveSpeed,
+                            range = st.attackRange,
+                            knockbacks = st.knockbacks,
+                            baseCostCh1 = st.summonCost,
+                            baseCooldownFrames = (st.cooldownSeconds * 30f).toInt(),
+                            backswingFrames = 0,
+                            tbaFrames = st.tbaFrames,
+                            baseAttackFrequency = st.tbaFrames
+                        )
+                    )
                 )
-            unlockedNormals + lockedNormals
-        } else {
-            withoutEva02
-                .filter { it.rarity == selectedRarityTab.code && it.id in snapshot.unlockedCatIds }
-                .sortedBy { it.id }
-        }
-    }
-
-    LaunchedEffect(snapshot, draftCatSlots, inventoryGroups, animLoader, iconLoader) {
-        for (h in snapshot.heroSlots) {
-            if (h.catId >= 0) ensureUnitIcon(h.catId, h.formIndex)
-        }
-        ensureUnitIcon(FormationRules.DEFAULT_BAHAMUT_ID, FormationRules.DEFAULT_BAHAMUT_FORM)
-        ensureUnitIcon(FormationRules.TUTORIAL_REWARD_EVA02_ID, 0)
-        for (c in draftCatSlots) {
-            if (c.catId >= 0) ensureUnitIcon(c.catId, c.formIndex)
-        }
-        for (grp in inventoryGroups.take(80)) {
-            ensureUnitIcon(grp.id, resolvePreferredForm(grp.id))
-        }
-    }
-
-    fun applyDraftEquip(targetSlotIdx: Int, catId: Int, formIndex: Int) {
-        if (targetSlotIdx !in 0 until FormationRules.CAT_SLOT_COUNT) return
-        if (catId < 0 || catId == FormationRules.TUTORIAL_REWARD_EVA02_ID) return
-        if (catId !in snapshot.unlockedCatIds) return
-
-        val next = draftCatSlots.toMutableList()
-        val existingIdx = next.indexOfFirst { it.slotIndex != targetSlotIdx && it.catId == catId }
-        if (existingIdx >= 0) {
-            val displaced = next[targetSlotIdx]
-            next[existingIdx] = FormationCatSlot(
-                slotIndex = existingIdx,
-                catId = displaced.catId,
-                formIndex = displaced.formIndex
-            )
-        }
-        next[targetSlotIdx] = FormationCatSlot(
-            slotIndex = targetSlotIdx,
-            catId = catId,
-            formIndex = formIndex
-        )
-        draftCatSlots = next
-    }
-
-    fun applyDraftSwap(fromSlotIdx: Int, toSlotIdx: Int) {
-        if (fromSlotIdx == toSlotIdx) return
-        if (fromSlotIdx !in 0 until FormationRules.CAT_SLOT_COUNT) return
-        if (toSlotIdx !in 0 until FormationRules.CAT_SLOT_COUNT) return
-        val next = draftCatSlots.toMutableList()
-        val a = next[fromSlotIdx]
-        val b = next[toSlotIdx]
-        next[fromSlotIdx] = b.copy(slotIndex = fromSlotIdx)
-        next[toSlotIdx] = a.copy(slotIndex = toSlotIdx)
-        draftCatSlots = next
-    }
-
-    fun applyDraftRemove(slotIdx: Int) {
-        if (slotIdx !in 0 until FormationRules.CAT_SLOT_COUNT) return
-        val occupied = draftCatSlots.count { it.catId >= 0 }
-        if (occupied <= 1 && draftCatSlots[slotIdx].catId >= 0) {
-            toastText = "Cần giữ ít nhất 1 mèo trong đội hình!"
-            return
-        }
-        val next = draftCatSlots.toMutableList()
-        next[slotIdx] = FormationCatSlot(slotIndex = slotIdx, catId = -1, formIndex = 0)
-        draftCatSlots = next
-    }
-
-    fun updateHoveredSlot(pointerInRoot: Offset) {
-        val hit = slotBoundsInRoot.entries.firstOrNull { (_, rect) ->
-            rect.inflate(14f).contains(pointerInRoot)
-        }?.key
-        hoveredCatSlotIndex = hit
-    }
-
-    fun finalizeDragDrop() {
-        val payload = activeDrag
-        val targetSlot = hoveredCatSlotIndex
-        if (payload != null) {
-            when (payload) {
-                is DragPayload.FromInventory -> {
-                    if (targetSlot != null) {
-                        LobbyMediaManager.playButtonClick(context)
-                        applyDraftEquip(targetSlot, payload.catId, payload.formIndex)
-                        selectedCatSlotIndex = targetSlot
-                    }
-                }
-                is DragPayload.FromLineupSlot -> {
-                    if (targetSlot != null && targetSlot != payload.slotIndex) {
-                        LobbyMediaManager.playButtonClick(context)
-                        applyDraftSwap(payload.slotIndex, targetSlot)
-                        selectedCatSlotIndex = targetSlot
-                    } else if (targetSlot == null) {
-                        LobbyMediaManager.playButtonClick(context)
-                        applyDraftRemove(payload.slotIndex)
-                    }
-                }
             }
         }
-        activeDrag = null
-        hoveredCatSlotIndex = null
+
+        val visibleInTab = baseGroups.filter { grp ->
+            grp.rarity == activeTab.rarityCode &&
+                FormationRules.shouldShowInCatStorage(grp, snapshot.unlockedCatIds, baseGroups)
+        }
+
+        if (activeTab == StorageRarityTab.NORMAL) {
+            FormationRules.sortNormalCatsWithBirdFirst(visibleInTab, snapshot.unlockedCatIds)
+        } else {
+            visibleInTab.sortedBy { it.id }
+        }
     }
 
-    BackHandler(enabled = true) {
+    LaunchedEffect(storageUnits) {
+        storageUnits.take(72).forEach { grp ->
+            ensureUnitIcon(grp.id, 0)
+        }
+    }
+
+    fun resolveUnitName(catId: Int, formIndex: Int): String {
+        if (catId < 0) return "Trống"
+        val grp = catGroups.firstOrNull { it.id == catId }
+        val form = grp?.forms?.getOrNull(formIndex) ?: grp?.forms?.firstOrNull()
+        if (form != null && form.name.isNotBlank()) return form.name
+        return when (catId) {
+            FormationRules.DEFAULT_BAHAMUT_ID -> "Crazed Bahamut Cat"
+            FormationRules.TUTORIAL_REWARD_EVA02_ID, 415 -> "Eva Unit-02"
+            FormationRules.BIRD_CAT_ID -> "Bird Cat"
+            else -> StoryUnitStatsResolver.resolveCatLevel1Stats(catGroups, catId, formIndex).displayName
+        }
+    }
+
+    // Nút X: Hoàn tác toàn bộ chỉnh sửa về trạng thái ban đầu và thoát
+    fun cancelAndRevertChanges() {
         LobbyMediaManager.playButtonClick(context)
-        if (selectedHeroSlotIndex != null) {
-            selectedHeroSlotIndex = null
+        initialSnapshot.heroSlots.forEach { slot ->
+            if (repository.loadSnapshot(catGroups).isHeroSlotUnlocked(slot.slotIndex)) {
+                repository.setHeroSlot(slot.slotIndex, slot.catId, slot.formIndex, catGroups)
+            }
+        }
+        initialSnapshot.catSlots.forEach { slot ->
+            if (slot.catId >= 0) {
+                repository.setCatSlot(slot.slotIndex, slot.catId, slot.formIndex, catGroups)
+            } else {
+                repository.removeCatSlot(slot.slotIndex, catGroups)
+            }
+        }
+        onBack()
+    }
+
+    // Nút Done: Lưu đội hình hiện tại và xác nhận
+    fun confirmAndDone() {
+        LobbyMediaManager.playEquipSfx(context)
+        if (onConfirmProceed != null) {
+            onConfirmProceed()
         } else {
+            toastMessage = "Đã lưu đội hình!"
             onBack()
         }
     }
 
-    val heroFocusProgress by animateFloatAsState(
-        targetValue = if (selectedHeroSlotIndex != null) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-        label = "heroFocusZoom"
+    BackHandler(enabled = true) {
+        when {
+            pendingUnlockCatId != null -> pendingUnlockCatId = null
+            inspectedUnit != null -> inspectedUnit = null
+            isHeroPickerOpen -> selectedHeroSlotIndex = -1
+            else -> cancelAndRevertChanges()
+        }
+    }
+
+    // Hiệu ứng zoom + trượt sang trái khi chạm vào ô đứng phía trên
+    val heroStageZoom by animateFloatAsState(
+        targetValue = if (isHeroPickerOpen) 0.88f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
+        label = "heroStageZoom"
+    )
+    val heroStageShiftX by animateFloatAsState(
+        targetValue = if (isHeroPickerOpen) with(density) { (-14).dp.toPx() } else 0f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
+        label = "heroStageShiftX"
     )
 
-    val unitPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
     val formattedXp = remember(snapshot.totalXp) {
         NumberFormat.getNumberInstance(Locale.US).format(snapshot.totalXp)
-    }
-    val formattedCatfood = remember(snapshot.totalCatfood) {
-        NumberFormat.getNumberInstance(Locale.US).format(snapshot.totalCatfood)
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF1A2430))
+            .background(Color(0xFF1A2533))
     ) {
+        // Nền sân khấu Formation
         val bg = formationBg
         if (bg != null) {
             Image(
                 bitmap = bg,
-                contentDescription = null,
+                contentDescription = "Formation Background",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -398,9 +352,9 @@ fun FormationScreen(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color(0x880B1018),
-                        0.45f to Color(0x4D0F1722),
-                        1.0f to Color(0xA6090D14)
+                        0.0f to Color(0x990C131D),
+                        0.45f to Color(0x55121B28),
+                        1.0f to Color(0xCC0B1018)
                     )
                 )
         )
@@ -411,11 +365,13 @@ fun FormationScreen(
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // 1. Top Bar
+            // =====================================================================
+            // 1. THANH TOP BAR: Tiêu đề | XP | Âm thanh | Cặp nút Done / X
+            // =====================================================================
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp),
+                    .height(40.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -423,751 +379,764 @@ fun FormationScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FormationPillButton(
-                        text = "◀ QUAY LẠI",
-                        bgColor = Color(0xFFE65100),
-                        onClick = {
-                            LobbyMediaManager.playButtonClick(context)
-                            if (selectedHeroSlotIndex != null) {
-                                selectedHeroSlotIndex = null
-                            } else {
-                                onBack()
-                            }
-                        }
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFF80CBC4), Color(0xFF00897B), Color(0xFF004D40))
+                                )
+                            )
+                            .border(2.2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                    ) {
+                        TbcOutlinedText(
+                            text = "FORMATION • ĐỘI HÌNH",
+                            fontSize = 13.5.sp,
+                            fillColor = Color.White,
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 2.8.dp
+                        )
+                    }
 
-                    TbcOutlinedText(
-                        text = "FORMATION",
-                        fontSize = 16.sp,
-                        fillColor = TbcPalette.GoldTop,
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 3.dp
-                    )
+                    // Hiển thị tổng XP hiện có
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xE6221307))
+                            .border(2.dp, TbcPalette.GoldMid, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            TbcOutlinedText(
+                                text = "XP",
+                                fontSize = 11.5.sp,
+                                fillColor = TbcPalette.GoldTop,
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 2.2.dp
+                            )
+                            TbcOutlinedText(
+                                text = formattedXp,
+                                fontSize = 12.5.sp,
+                                fillColor = Color.White,
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 2.2.dp
+                            )
+                        }
+                    }
                 }
 
+                // Cụm phải: Âm thanh + Cặp nút Done / X
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CurrencyBadgePill(
-                        icon = localCurrencyIcons.getOrNull(0),
-                        fallbackTag = "XP",
-                        valueText = formattedXp,
-                        valueColor = TbcPalette.GoldTop
-                    )
-                    CurrencyBadgePill(
-                        icon = localCurrencyIcons.getOrNull(1),
-                        fallbackTag = "CF",
-                        valueText = formattedCatfood,
-                        valueColor = Color(0xFFFF8A80)
-                    )
-
-                    FormationPillButton(
-                        text = if (isMuted) "🔇 TẮT" else "🔊 NHẠC",
-                        bgColor = Color(0xFF2E3B4E),
+                    FormationHeaderButton(
+                        label = if (isMuted) "🔇" else "🔊",
+                        bgTop = if (isMuted) Color(0xFF90A4AE) else Color(0xFF81D4FA),
+                        bgBot = if (isMuted) Color(0xFF455A64) else Color(0xFF0288D1),
                         onClick = {
                             LobbyMediaManager.playButtonClick(context)
                             onToggleMute()
                         }
                     )
 
-                    FormationPillButton(
-                        text = "⌂ SẢNH",
-                        bgColor = Color(0xFF1565C0),
-                        onClick = {
-                            LobbyMediaManager.playButtonClick(context)
-                            onHome()
-                        }
+                    // Nút DONE (Lưu & xác nhận)
+                    FormationHeaderButton(
+                        label = "✓ DONE",
+                        bgTop = Color(0xFF69F0AE),
+                        bgBot = Color(0xFF00A859),
+                        onClick = { confirmAndDone() }
+                    )
+
+                    // Nút X (Hủy chỉnh sửa & đóng)
+                    FormationHeaderButton(
+                        label = "✕",
+                        bgTop = Color(0xFFFF7961),
+                        bgBot = Color(0xFFC62828),
+                        onClick = { cancelAndRevertChanges() }
                     )
                 }
             }
 
-            // 2. Khu vực phía trên: 3 Ô đứng (Hero Pedestals) + Bảng chọn bên phải khi zoom
-            Box(
+            // =====================================================================
+            // 2. KHU VỰC PHÍA TRÊN: 3 Ô NHÂN VẬT ĐỨNG + BẢNG CHỌN BÊN PHẢI
+            // =====================================================================
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.47f)
+                    .weight(0.45f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val stageScale = 1f + 0.24f * heroFocusProgress
-                val stageTranslateX = with(density) { (-95.dp.toPx()) * heroFocusProgress }
-
-                Row(
+                // Sân khấu 3 Ô Nhân Vật đứng (zoom + trượt sang trái khi mở bảng chọn)
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(if (isHeroPickerOpen) 0.56f else 1.0f)
+                        .fillMaxHeight()
                         .graphicsLayer {
-                            scaleX = stageScale
-                            scaleY = stageScale
-                            translationX = stageTranslateX
-                        },
-                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.Bottom
+                            scaleX = heroStageZoom
+                            scaleY = heroStageZoom
+                            translationX = heroStageShiftX
+                        }
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0x66192A3E),
+                                0.72f to Color(0x4429435C),
+                                0.73f to Color(0x992D5A27),
+                                1.0f to Color(0xCC1B3B18)
+                            )
+                        )
+                        .border(2.dp, Color(0x88FFD54F), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    snapshot.heroSlots.forEach { heroSlot ->
-                        val isSlotSelected = selectedHeroSlotIndex == heroSlot.slotIndex
-                        val hasCharacter = !heroSlot.isLocked && heroSlot.catId >= 0
-                        val showGreenBorder = isSlotSelected && hasCharacter
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        val orderedSlots = listOf(
+                            snapshot.leftHeroSlot,
+                            snapshot.centerHeroSlot,
+                            snapshot.rightHeroSlot
+                        )
+                        orderedSlots.forEach { slot ->
+                            val isUnlocked = snapshot.isHeroSlotUnlocked(slot.slotIndex)
+                            val isSelected = selectedHeroSlotIndex == slot.slotIndex
+                            val hasCharacter = slot.isOccupied
+                            val bundleKey = "${slot.catId}_${slot.formIndex}"
+                            val walkBundle = heroWalkBundles[bundleKey]
 
-                        val slotLabel = when (heroSlot.slotIndex) {
-                            FormationRules.HERO_CENTER_SLOT_INDEX -> resolvedUsername
-                            FormationRules.HERO_LEFT_SLOT_INDEX -> when {
-                                heroSlot.isLocked -> "KHÓA"
-                                heroSlot.catId >= 0 -> resolveUnitName(heroSlot.catId, heroSlot.formIndex)
-                                else -> "Ô TRÁI"
+                            val roleCaption = when (slot.slotIndex) {
+                                FormationRules.HERO_SLOT_LEFT ->
+                                    if (isUnlocked) "HỖ TRỢ TRÁI" else "KHÓA (TUTORIAL)"
+                                FormationRules.HERO_SLOT_CENTER -> resolvedUsername
+                                else -> "KHÓA"
                             }
-                            else -> "KHÓA"
-                        }
 
-                        val bundle = if (hasCharacter) {
-                            heroBundles["${heroSlot.catId}_${heroSlot.formIndex}"]
-                        } else {
-                            null
-                        }
-
-                        StandingHeroPedestal(
-                            modifier = Modifier
-                                .width(156.dp)
-                                .fillMaxHeight(0.94f),
-                            heroSlot = heroSlot,
-                            displayLabel = slotLabel,
-                            bundle = bundle,
-                            animFrame = walkAnimFrame,
-                            unitPaint = unitPaint,
-                            isSelected = isSlotSelected,
-                            showGreenBorder = showGreenBorder,
-                            onClick = {
-                                LobbyMediaManager.playButtonClick(context)
-                                if (heroSlot.isLocked) {
-                                    toastText = if (heroSlot.slotIndex == FormationRules.HERO_LEFT_SLOT_INDEX) {
-                                        "Hoàn thành Tutorial để mở khóa ô này!"
+                            HeroStandPedestal(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                slot = slot,
+                                isUnlocked = isUnlocked,
+                                isSelectedWithCharacter = isSelected && hasCharacter,
+                                isSelectedEmpty = isSelected && !hasCharacter,
+                                caption = roleCaption,
+                                isCenterCaptain = slot.slotIndex == FormationRules.HERO_SLOT_CENTER,
+                                walkBundle = walkBundle,
+                                walkFrame = heroWalkFrame,
+                                onClick = {
+                                    LobbyMediaManager.playButtonClick(context)
+                                    if (!isUnlocked) {
+                                        toastMessage = if (slot.slotIndex == FormationRules.HERO_SLOT_LEFT) {
+                                            "Hoàn thành Tutorial để mở khóa ô Trái!"
+                                        } else {
+                                            "Ô bên phải hiện đang khóa!"
+                                        }
                                     } else {
-                                        "Ô đứng này hiện đang khóa!"
-                                    }
-                                } else {
-                                    selectedHeroSlotIndex = if (selectedHeroSlotIndex == heroSlot.slotIndex) {
-                                        null
-                                    } else {
-                                        heroSlot.slotIndex
+                                        selectedHeroSlotIndex = if (selectedHeroSlotIndex == slot.slotIndex) {
+                                            -1
+                                        } else {
+                                            slot.slotIndex
+                                        }
                                     }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
 
-                // Bảng chọn nhân vật đứng trượt vào từ bên phải khi chạm vào 1 ô đứng
-                val activeHeroIdx = selectedHeroSlotIndex
-                val activeHeroSlot = activeHeroIdx?.let { snapshot.heroSlots.getOrNull(it) }
-
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = activeHeroSlot != null && !activeHeroSlot.isLocked,
+                // Bảng chọn nhân vật đứng mở bên phải (Bahamut Form 2 hoặc Eva 02)
+                AnimatedVisibility(
+                    visible = isHeroPickerOpen,
                     enter = fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 2 },
                     exit = fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { it / 2 },
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight(0.94f)
-                        .width(248.dp)
+                        .weight(0.44f)
+                        .fillMaxHeight()
                 ) {
-                    if (activeHeroSlot != null) {
-                        val eva02Unlocked = FormationRules.TUTORIAL_REWARD_EVA02_ID in snapshot.unlockedCatIds
-                        val heroCandidates = listOf(
-                            Triple(
-                                FormationRules.DEFAULT_BAHAMUT_ID,
-                                FormationRules.DEFAULT_BAHAMUT_FORM,
-                                true
-                            ),
-                            Triple(
-                                FormationRules.TUTORIAL_REWARD_EVA02_ID,
-                                0,
-                                eva02Unlocked
+                    val targetSlot = snapshot.heroSlots.firstOrNull { it.slotIndex == selectedHeroSlotIndex }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xEB1A1008))
+                            .border(2.4.dp, Color(0xFF00E676), RoundedCornerShape(14.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val slotTitle = if (selectedHeroSlotIndex == FormationRules.HERO_SLOT_LEFT) {
+                                "CHỌN HỖ TRỢ TRÁI"
+                            } else {
+                                "CHỌN ĐỘI TRƯỞNG"
+                            }
+                            TbcOutlinedText(
+                                text = slotTitle,
+                                fontSize = 12.sp,
+                                fillColor = Color(0xFF69F0AE),
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 2.4.dp
                             )
-                        )
 
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF37474F))
+                                    .border(1.5.dp, TbcPalette.Ink, CircleShape)
+                                    .clickable {
+                                        LobbyMediaManager.playButtonClick(context)
+                                        selectedHeroSlotIndex = -1
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "✕",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+
+                        // Danh sách nhân vật đứng khả dụng: Bahamut Form 2 & Eva 02 (khi đã mở từ Tutorial)
                         Column(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xE6141E2B))
-                                .border(2.dp, HERO_GREEN_ACTIVE, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TbcOutlinedText(
-                                    text = if (activeHeroSlot.slotIndex == FormationRules.HERO_CENTER_SLOT_INDEX) {
-                                        "CHỌN NHÂN VẬT GIỮA"
-                                    } else {
-                                        "CHỌN NHÂN VẬT TRÁI"
-                                    },
-                                    fontSize = 11.sp,
-                                    fillColor = HERO_GREEN_GLOW,
-                                    outlineColor = TbcPalette.Ink,
-                                    strokeWidthDp = 2.2.dp
-                                )
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    SmallSquareAction(
-                                        text = "Done",
-                                        bgColor = Color(0xFF2E7D32),
-                                        onClick = {
-                                            LobbyMediaManager.playButtonClick(context)
-                                            selectedHeroSlotIndex = null
-                                        }
-                                    )
-                                    SmallSquareAction(
-                                        text = "X",
-                                        bgColor = Color(0xFFC62828),
-                                        onClick = {
-                                            LobbyMediaManager.playButtonClick(context)
-                                            selectedHeroSlotIndex = null
-                                        }
-                                    )
+                            selectableHeroPool.forEach { (heroId, heroForm) ->
+                                val isEquippedHere = targetSlot?.catId == heroId && targetSlot.formIndex == heroForm
+                                val equippedElsewhere = snapshot.heroSlots.any {
+                                    it.slotIndex != selectedHeroSlotIndex && it.catId == heroId
                                 }
-                            }
-
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                heroCandidates.forEach { (candId, candForm, isUnlocked) ->
-                                    val isStandingHere = activeHeroSlot.catId == candId &&
-                                        activeHeroSlot.formIndex == candForm
-                                    val candIcon = iconCache["${candId}_$candForm"] ?: iconCache["${candId}_0"]
-                                    val candName = resolveUnitName(candId, candForm)
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(
-                                                when {
-                                                    isStandingHere -> Color(0xFF1B5E20)
-                                                    isUnlocked -> Color(0xFF223142)
-                                                    else -> Color(0xFF161C24)
-                                                }
-                                            )
-                                            .border(
-                                                width = if (isStandingHere) 2.2.dp else 1.4.dp,
-                                                color = if (isStandingHere) HERO_GREEN_ACTIVE else Color(0xFF455A64),
-                                                shape = RoundedCornerShape(9.dp)
-                                            )
-                                            .clickable {
-                                                LobbyMediaManager.playButtonClick(context)
-                                                if (!isUnlocked) {
-                                                    toastText = "Hoàn thành Tutorial để nhận Eva 02!"
-                                                } else {
-                                                    snapshot = repository.setHeroSlot(
-                                                        slotIndex = activeHeroSlot.slotIndex,
-                                                        catId = candId,
-                                                        formIndex = candForm,
-                                                        allCatGroups = catGroups
-                                                    )
-                                                }
-                                            }
-                                            .padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .alpha(if (isUnlocked) 1f else 0.42f),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (candIcon != null) {
-                                                Image(
-                                                    bitmap = candIcon,
-                                                    contentDescription = candName,
-                                                    contentScale = ContentScale.Fit,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                TbcOutlinedText(
-                                                    text = "#$candId",
-                                                    fontSize = 10.sp,
-                                                    fillColor = Color.White,
-                                                    outlineColor = TbcPalette.Ink,
-                                                    strokeWidthDp = 2.dp
-                                                )
-                                            }
-                                        }
-
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            TbcOutlinedText(
-                                                text = candName,
-                                                fontSize = 11.sp,
-                                                fillColor = if (isUnlocked) Color.White else Color(0xFF90A4AE),
-                                                outlineColor = TbcPalette.Ink,
-                                                strokeWidthDp = 2.2.dp,
-                                                textAlign = TextAlign.Start
-                                            )
-                                            TbcOutlinedText(
-                                                text = when {
-                                                    isStandingHere -> "Đang đứng ở ô này"
-                                                    isUnlocked -> "Chạm để đặt vào ô"
-                                                    else -> "Khóa (Thưởng Tutorial)"
-                                                },
-                                                fontSize = 8.5.sp,
-                                                fillColor = if (isStandingHere) HERO_GREEN_GLOW else Color(0xFFB0BEC5),
-                                                outlineColor = TbcPalette.Ink,
-                                                strokeWidthDp = 1.8.dp,
-                                                textAlign = TextAlign.Start
-                                            )
-                                        }
-                                    }
+                                val heroIcon = iconCache["${heroId}_$heroForm"] ?: iconCache["${heroId}_0"]
+                                val heroName = resolveUnitName(heroId, heroForm)
+                                val lv1Stats = remember(catGroups, heroId, heroForm) {
+                                    StoryUnitStatsResolver.resolveCatLevel1Stats(catGroups, heroId, heroForm)
                                 }
-                            }
 
-                            if (activeHeroSlot.slotIndex == FormationRules.HERO_LEFT_SLOT_INDEX &&
-                                activeHeroSlot.catId >= 0
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(26.dp)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Color(0xFF8E2424))
-                                        .border(1.4.dp, TbcPalette.Ink, RoundedCornerShape(7.dp))
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isEquippedHere) Color(0xFF1B5E20) else Color(0xFF263238)
+                                        )
+                                        .border(
+                                            width = if (isEquippedHere) 2.2.dp else 1.4.dp,
+                                            color = if (isEquippedHere) Color(0xFF00E676) else Color(0xFF546E7A),
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
                                         .clickable {
-                                            LobbyMediaManager.playButtonClick(context)
+                                            LobbyMediaManager.playEquipSfx(context)
                                             snapshot = repository.setHeroSlot(
-                                                slotIndex = activeHeroSlot.slotIndex,
-                                                catId = -1,
-                                                formIndex = 0,
+                                                slotIndex = selectedHeroSlotIndex,
+                                                catId = heroId,
+                                                formIndex = heroForm,
                                                 allCatGroups = catGroups
                                             )
                                         }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    TbcOutlinedText(
-                                        text = "GỠ KHỎI Ô TRÁI",
+                                    // Icon trần trụi không đóng khung
+                                    Box(
+                                        modifier = Modifier.size(44.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (heroIcon != null) {
+                                            Image(
+                                                bitmap = heroIcon,
+                                                contentDescription = heroName,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "#$heroId",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Black
+                                            )
+                                        }
+                                    }
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = heroName,
+                                            color = Color.White,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Lv.1 • HP ${lv1Stats.maxHp} • ATK ${lv1Stats.primaryDamage}",
+                                            color = Color(0xFFB2DFDB),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    Text(
+                                        text = when {
+                                            isEquippedHere -> "ĐANG ĐỨNG"
+                                            equippedElsewhere -> "HOÁN ĐỔI"
+                                            else -> "CHỌN"
+                                        },
+                                        color = if (isEquippedHere) Color(0xFF69F0AE) else TbcPalette.GoldTop,
                                         fontSize = 9.5.sp,
-                                        fillColor = Color.White,
-                                        outlineColor = TbcPalette.Ink,
-                                        strokeWidthDp = 2.dp
+                                        fontWeight = FontWeight.Black
                                     )
                                 }
-                            } else {
-                                Spacer(modifier = Modifier.height(2.dp))
                             }
+                        }
+
+                        // Nút gỡ nhân vật khỏi Ô Trái nếu đang chọn Ô Trái có người đứng
+                        if (selectedHeroSlotIndex == FormationRules.HERO_SLOT_LEFT && (targetSlot?.isOccupied == true)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFB71C1C))
+                                    .border(1.6.dp, TbcPalette.Ink, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        LobbyMediaManager.playButtonClick(context)
+                                        snapshot = repository.clearLeftHeroSlot(catGroups)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                TbcOutlinedText(
+                                    text = "GỠ NHÂN VẬT KHỎI Ô TRÁI",
+                                    fontSize = 10.sp,
+                                    fillColor = Color.White,
+                                    outlineColor = TbcPalette.Ink,
+                                    strokeWidthDp = 2.dp
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Chạm nhân vật để đặt vào ô đứng (Chỉ số Lv.1 gốc)",
+                                color = Color(0xFFB0BEC5),
+                                fontSize = 9.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
             }
 
-            // 3. Khu vực phía dưới: 5 Slot Mèo (icon trần trụi) + Kho Mèo bên dưới
+            // =====================================================================
+            // 3. KHU VỰC PHÍA DƯỚI: 5 SLOT MÈO (ICON TRẦN TRỤI) + KHO MÈO
+            // =====================================================================
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.53f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xCC0E1520))
-                    .border(2.dp, TbcPalette.GoldMid, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .weight(0.55f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Hàng 5 Slot Mèo trần trụi không khung + nút Done / X
+                // Hàng 5 Slot Mèo đội hình (icon trần trụi không đóng khung, hỗ trợ kéo thả)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(58.dp),
+                        .height(66.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xCC121B28))
+                        .border(1.8.dp, Color(0x884FC3F7), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.width(86.dp),
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        draftCatSlots.forEach { catSlot ->
-                            val isSelected = selectedCatSlotIndex == catSlot.slotIndex
-                            val isDropHovered = hoveredCatSlotIndex == catSlot.slotIndex
-                            val isBeingDragged = (activeDrag as? DragPayload.FromLineupSlot)?.slotIndex == catSlot.slotIndex
-                            val icon = if (catSlot.catId >= 0) {
-                                iconCache["${catSlot.catId}_${catSlot.formIndex}"]
-                                    ?: iconCache["${catSlot.catId}_0"]
-                            } else {
-                                null
-                            }
+                        TbcOutlinedText(
+                            text = "5 SLOT MÈO",
+                            fontSize = 11.sp,
+                            fillColor = Color(0xFF80D8FF),
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 2.2.dp,
+                            textAlign = TextAlign.Start
+                        )
+                        Text(
+                            text = "Giữ & kéo thả",
+                            color = Color(0xFFB0BEC5),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-                            val slotScale by animateFloatAsState(
-                                targetValue = when {
-                                    isBeingDragged -> 1.22f
-                                    isDropHovered -> 1.16f
-                                    isSelected -> 1.07f
-                                    else -> 1f
+                    snapshot.catSlots.forEach { catSlot ->
+                        val slotIcon = if (catSlot.isOccupied) {
+                            iconCache["${catSlot.catId}_${catSlot.formIndex}"]
+                                ?: iconCache["${catSlot.catId}_0"]
+                        } else {
+                            null
+                        }
+                        val isBeingDraggedFromHere = dragState?.fromCatSlotIndex == catSlot.slotIndex
+                        val isDropTargetHovered = dragState != null &&
+                            catSlotBoundsInRoot[catSlot.slotIndex]?.inflate(24f)?.contains(dragState!!.rootOffset) == true
+
+                        var myBoundsInRoot by remember(catSlot.slotIndex) { mutableStateOf(Rect.Zero) }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInRoot()
+                                    myBoundsInRoot = b
+                                    catSlotBoundsInRoot[catSlot.slotIndex] = b
+                                }
+                                .pointerInput(catSlot.slotIndex, catSlot.catId, catSlot.formIndex) {
+                                    if (!catSlot.isOccupied) return@pointerInput
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { localOffset ->
+                                            LobbyMediaManager.playButtonClick(context)
+                                            dragState = DraggingCatState(
+                                                catId = catSlot.catId,
+                                                formIndex = catSlot.formIndex,
+                                                fromCatSlotIndex = catSlot.slotIndex,
+                                                rootOffset = myBoundsInRoot.topLeft + localOffset
+                                            )
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragState = dragState?.let {
+                                                it.copy(rootOffset = it.rootOffset + dragAmount)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val activeDrag = dragState
+                                            dragState = null
+                                            if (activeDrag != null) {
+                                                val targetEntry = catSlotBoundsInRoot.entries.firstOrNull { (_, rect) ->
+                                                    rect.inflate(28f).contains(activeDrag.rootOffset)
+                                                }
+                                                if (targetEntry != null) {
+                                                    if (targetEntry.key != activeDrag.fromCatSlotIndex) {
+                                                        LobbyMediaManager.playEquipSfx(context)
+                                                        snapshot = repository.swapCatSlots(
+                                                            fromSlotIndex = activeDrag.fromCatSlotIndex,
+                                                            toSlotIndex = targetEntry.key,
+                                                            allCatGroups = catGroups
+                                                        )
+                                                    }
+                                                } else {
+                                                    // Thả ra ngoài 5 slot -> gỡ mèo khỏi đội hình
+                                                    val nextSnap = repository.removeCatSlot(
+                                                        slotIndex = activeDrag.fromCatSlotIndex,
+                                                        allCatGroups = catGroups
+                                                    )
+                                                    if (nextSnap.equippedCatCount == snapshot.equippedCatCount) {
+                                                        toastMessage = "Cần giữ tối thiểu 1 mèo trong đội hình!"
+                                                    } else {
+                                                        LobbyMediaManager.playButtonClick(context)
+                                                        snapshot = nextSnap
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            dragState = null
+                                        }
+                                    )
+                                }
+                                .clickable(enabled = catSlot.isOccupied) {
+                                    LobbyMediaManager.playButtonClick(context)
+                                    inspectedUnit = catSlot.catId to catSlot.formIndex
                                 },
-                                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
-                                label = "lineupIconScale"
+                            contentAlignment = Alignment.Center
+                        ) {
+                            // Bệ chân mảnh bên dưới để định vị vị trí slot (icon phía trên hoàn toàn trần trụi)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(0.76f)
+                                    .height(if (isDropTargetHovered) 5.dp else 3.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        when {
+                                            isDropTargetHovered -> Color(0xFF00E676)
+                                            catSlot.isOccupied -> Color(0x9980D8FF)
+                                            else -> Color(0x5590A4AE)
+                                        }
+                                    )
                             )
 
-                            var itemRootPos by remember { mutableStateOf(Offset.Zero) }
-
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(width = 74.dp, height = 56.dp)
-                                    .onGloballyPositioned { coords ->
-                                        itemRootPos = coords.positionInRoot()
-                                        slotBoundsInRoot[catSlot.slotIndex] = coords.boundsInRoot()
-                                    }
-                                    .graphicsLayer {
-                                        scaleX = slotScale
-                                        scaleY = slotScale
-                                        alpha = if (isBeingDragged) 0.45f else 1f
-                                    }
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
+                            if (catSlot.isOccupied) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.alpha(if (isBeingDraggedFromHere) 0.28f else 1f)
+                                ) {
+                                    // Icon trần trụi không đóng khung
+                                    Box(
+                                        modifier = Modifier.size(44.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        LobbyMediaManager.playButtonClick(context)
-                                        selectedCatSlotIndex = catSlot.slotIndex
-                                    }
-                                    .pointerInput(catSlot.slotIndex, catSlot.catId, catSlot.formIndex) {
-                                        if (catSlot.catId >= 0) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { localOffset ->
-                                                    activeDrag = DragPayload.FromLineupSlot(
-                                                        slotIndex = catSlot.slotIndex,
-                                                        catId = catSlot.catId,
-                                                        formIndex = catSlot.formIndex
-                                                    )
-                                                    dragRootOffset = itemRootPos + localOffset
-                                                    updateHoveredSlot(dragRootOffset)
-                                                },
-                                                onDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    dragRootOffset += dragAmount
-                                                    updateHoveredSlot(dragRootOffset)
-                                                },
-                                                onDragEnd = { finalizeDragDrop() },
-                                                onDragCancel = {
-                                                    activeDrag = null
-                                                    hoveredCatSlotIndex = null
-                                                }
+                                        if (slotIcon != null) {
+                                            Image(
+                                                bitmap = slotIcon,
+                                                contentDescription = resolveUnitName(catSlot.catId, catSlot.formIndex),
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "#${catSlot.catId}",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Black
                                             )
                                         }
                                     }
-                            ) {
-                                // Bóng nền tròn mảnh dưới chân icon trần trụi
-                                Canvas(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .width(52.dp)
-                                        .height(10.dp)
-                                ) {
-                                    drawOval(
-                                        color = when {
-                                            isDropHovered -> HERO_GREEN_ACTIVE.copy(alpha = 0.65f)
-                                            isSelected -> TbcPalette.GoldTop.copy(alpha = 0.55f)
-                                            else -> Color(0x66000000)
-                                        }
+                                    Text(
+                                        text = "Lv.1",
+                                        color = Color(0xFF69F0AE),
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Black
                                     )
                                 }
-
-                                if (icon != null) {
-                                    Image(
-                                        bitmap = icon,
-                                        contentDescription = resolveUnitName(catSlot.catId, catSlot.formIndex),
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .padding(bottom = 3.dp)
-                                    )
-                                } else {
-                                    TbcOutlinedText(
-                                        text = "+${catSlot.slotIndex + 1}",
-                                        fontSize = 12.sp,
-                                        fillColor = if (isDropHovered) HERO_GREEN_ACTIVE else Color(0x99FFFFFF),
-                                        outlineColor = TbcPalette.Ink,
-                                        strokeWidthDp = 2.2.dp
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Cặp nút Done & X bên cạnh 5 slot mèo
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SmallSquareAction(
-                            text = "Done",
-                            bgColor = if (hasUnsavedLineupChanges) Color(0xFF00C853) else Color(0xFF2E7D32),
-                            onClick = {
-                                LobbyMediaManager.playButtonClick(context)
-                                snapshot = repository.saveCatLineup(draftCatSlots, catGroups)
-                                toastText = "Đã lưu đội hình mèo!"
-                            }
-                        )
-                        SmallSquareAction(
-                            text = "X",
-                            bgColor = if (hasUnsavedLineupChanges) Color(0xFFE53935) else Color(0xFF6D4C41),
-                            onClick = {
-                                LobbyMediaManager.playButtonClick(context)
-                                if (hasUnsavedLineupChanges) {
-                                    draftCatSlots = snapshot.catSlots
-                                    toastText = "Đã hoàn tác thay đổi!"
-                                } else {
-                                    applyDraftRemove(selectedCatSlotIndex)
-                                }
-                            }
-                        )
-                    }
-                }
-
-                // Thanh chọn Rarity (Normal / Special / Rare / Super Rare / Uber Rare / Legend Rare)
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(CatRarityTab.entries) { tab ->
-                        val active = selectedRarityTab == tab
-                        val accent = TbcPalette.rarityColor(tab.code)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (active) accent else Color(0xFF1C2736))
-                                .border(
-                                    width = if (active) 1.8.dp else 1.2.dp,
-                                    color = if (active) TbcPalette.Ink else accent.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(7.dp)
+                            } else {
+                                Text(
+                                    text = "SLOT ${catSlot.slotIndex + 1}",
+                                    color = if (isDropTargetHovered) Color(0xFF69F0AE) else Color(0x88CFD8DC),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black
                                 )
-                                .clickable {
-                                    LobbyMediaManager.playButtonClick(context)
-                                    selectedRarityTab = tab
-                                    pendingUnlockCatId = null
-                                }
-                                .padding(horizontal = 10.dp)
-                        ) {
-                            TbcOutlinedText(
-                                text = tab.label,
-                                fontSize = 10.sp,
-                                fillColor = Color.White,
-                                outlineColor = TbcPalette.Ink,
-                                strokeWidthDp = 2.dp
-                            )
+                            }
                         }
                     }
                 }
 
-                // Lưới Kho Mèo phía dưới (icon trần trụi không đóng khung)
-                Box(
+                // Kho Mèo phía dưới: Thanh Tab Rarity + Lưới Icon trần trụi không đóng khung
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xD90F1722))
+                        .border(1.8.dp, Color(0x6690A4AE), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (inventoryGroups.isEmpty()) {
+                    // Thanh Tab: Normal / Special / Rare / Super Rare / Uber Rare / Legend Rare
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(StorageRarityTab.entries) { tab ->
+                            val isSelected = activeTab == tab
+                            val tabColor = TbcPalette.rarityColor(tab.rarityCode)
+                            Box(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isSelected) tabColor else Color(0xFF1E293B))
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.2.dp,
+                                        color = if (isSelected) TbcPalette.Ink else tabColor.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(7.dp)
+                                    )
+                                    .clickable {
+                                        LobbyMediaManager.playButtonClick(context)
+                                        activeTab = tab
+                                    }
+                                    .padding(horizontal = 11.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    color = if (isSelected) TbcPalette.Ink else Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    }
+
+                    // Nội dung Kho Mèo
+                    if (storageUnits.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
                             contentAlignment = Alignment.Center
                         ) {
-                            TbcOutlinedText(
-                                text = "Chưa sở hữu unit nào thuộc hệ ${selectedRarityTab.label}",
-                                fontSize = 11.5.sp,
-                                fillColor = Color(0x99CFD8DC),
-                                outlineColor = TbcPalette.Ink,
-                                strokeWidthDp = 2.2.dp
+                            Text(
+                                text = "Chưa sở hữu unit nào ở mục ${activeTab.label}",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 68.dp),
+                            columns = GridCells.Adaptive(minSize = 84.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxSize()
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            items(inventoryGroups, key = { it.id }) { group ->
-                                val isUnlocked = group.id in snapshot.unlockedCatIds
-                                val prefForm = resolvePreferredForm(group.id)
-                                val icon = iconCache["${group.id}_$prefForm"] ?: iconCache["${group.id}_0"]
-                                val isEquipped = draftCatSlots.any { it.catId == group.id }
-                                val isBeingDragged = (activeDrag as? DragPayload.FromInventory)?.catId == group.id
-
-                                LaunchedEffect(group.id, prefForm) {
-                                    ensureUnitIcon(group.id, prefForm)
+                            items(storageUnits, key = { it.id }) { grp ->
+                                val isUnlocked = grp.id in snapshot.unlockedCatIds
+                                val equippedSlotIdx = snapshot.catSlots.indexOfFirst { it.catId == grp.id }
+                                val preferredForm = if (equippedSlotIdx >= 0) {
+                                    snapshot.catSlots[equippedSlotIdx].formIndex
+                                } else {
+                                    0
                                 }
-
-                                val itemScale by animateFloatAsState(
-                                    targetValue = if (isBeingDragged) 1.24f else 1f,
-                                    animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
-                                    label = "invIconZoom"
-                                )
-
-                                var cellRootPos by remember { mutableStateOf(Offset.Zero) }
+                                val iconBmp = iconCache["${grp.id}_$preferredForm"] ?: iconCache["${grp.id}_0"]
+                                val unitName = resolveUnitName(grp.id, preferredForm)
+                                val isDraggedFromStorage = dragState?.fromCatSlotIndex == -1 && dragState?.catId == grp.id
+                                var itemBoundsInRoot by remember(grp.id) { mutableStateOf(Rect.Zero) }
 
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
                                     modifier = Modifier
-                                        .height(64.dp)
                                         .onGloballyPositioned { coords ->
-                                            cellRootPos = coords.positionInRoot()
+                                            itemBoundsInRoot = coords.boundsInRoot()
                                         }
-                                        .graphicsLayer {
-                                            scaleX = itemScale
-                                            scaleY = itemScale
-                                            alpha = when {
-                                                isBeingDragged -> 0.40f
-                                                !isUnlocked -> 0.48f
-                                                else -> 1f
-                                            }
-                                        }
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) {
-                                            LobbyMediaManager.playButtonClick(context)
-                                            if (isUnlocked) {
-                                                applyDraftEquip(selectedCatSlotIndex, group.id, prefForm)
-                                                selectedCatSlotIndex = (selectedCatSlotIndex + 1) % FormationRules.CAT_SLOT_COUNT
-                                            } else if (group.rarity == 0) {
-                                                pendingUnlockCatId = group.id
-                                            }
-                                        }
-                                        .pointerInput(group.id, prefForm, isUnlocked) {
-                                            if (isUnlocked) {
-                                                detectDragGesturesAfterLongPress(
-                                                    onDragStart = { localOffset ->
-                                                        activeDrag = DragPayload.FromInventory(
-                                                            catId = group.id,
-                                                            formIndex = prefForm
-                                                        )
-                                                        dragRootOffset = cellRootPos + localOffset
-                                                        updateHoveredSlot(dragRootOffset)
-                                                    },
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        dragRootOffset += dragAmount
-                                                        updateHoveredSlot(dragRootOffset)
-                                                    },
-                                                    onDragEnd = { finalizeDragDrop() },
-                                                    onDragCancel = {
-                                                        activeDrag = null
-                                                        hoveredCatSlotIndex = null
+                                        .pointerInput(grp.id, isUnlocked, preferredForm) {
+                                            if (!isUnlocked) return@pointerInput
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { localOffset ->
+                                                    LobbyMediaManager.playButtonClick(context)
+                                                    dragState = DraggingCatState(
+                                                        catId = grp.id,
+                                                        formIndex = preferredForm,
+                                                        fromCatSlotIndex = -1,
+                                                        rootOffset = itemBoundsInRoot.topLeft + localOffset
+                                                    )
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragState = dragState?.let {
+                                                        it.copy(rootOffset = it.rootOffset + dragAmount)
                                                     }
-                                                )
+                                                },
+                                                onDragEnd = {
+                                                    val activeDrag = dragState
+                                                    dragState = null
+                                                    if (activeDrag != null) {
+                                                        val targetEntry = catSlotBoundsInRoot.entries.firstOrNull { (_, rect) ->
+                                                            rect.inflate(28f).contains(activeDrag.rootOffset)
+                                                        }
+                                                        if (targetEntry != null) {
+                                                            LobbyMediaManager.playEquipSfx(context)
+                                                            snapshot = repository.setCatSlot(
+                                                                slotIndex = targetEntry.key,
+                                                                catId = activeDrag.catId,
+                                                                formIndex = activeDrag.formIndex,
+                                                                allCatGroups = catGroups
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    dragState = null
+                                                }
+                                            )
+                                        }
+                                        .clickable {
+                                            LobbyMediaManager.playButtonClick(context)
+                                            if (!isUnlocked && activeTab == StorageRarityTab.NORMAL) {
+                                                pendingUnlockCatId = grp.id
+                                            } else if (isUnlocked) {
+                                                inspectedUnit = grp.id to preferredForm
                                             }
                                         }
+                                        .padding(vertical = 2.dp)
+                                        .alpha(if (isDraggedFromStorage) 0.30f else 1f)
                                 ) {
+                                    // Icon trần trụi hoàn toàn không đóng khung
                                     Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.size(48.dp)
+                                        modifier = Modifier.size(54.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        if (icon != null) {
+                                        if (iconBmp != null) {
                                             Image(
-                                                bitmap = icon,
-                                                contentDescription = resolveUnitName(group.id, prefForm),
+                                                bitmap = iconBmp,
+                                                contentDescription = unitName,
                                                 contentScale = ContentScale.Fit,
-                                                modifier = Modifier.fillMaxSize()
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .alpha(if (isUnlocked) 1f else 0.42f)
                                             )
                                         } else {
-                                            TbcOutlinedText(
-                                                text = "#${group.id}",
+                                            Text(
+                                                text = "#${grp.id}",
+                                                color = Color.White,
                                                 fontSize = 11.sp,
-                                                fillColor = Color.White,
-                                                outlineColor = TbcPalette.Ink,
-                                                strokeWidthDp = 2.dp
+                                                fontWeight = FontWeight.Black
                                             )
                                         }
 
-                                        if (isEquipped) {
+                                        if (equippedSlotIdx >= 0) {
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(HERO_GREEN_ACTIVE)
-                                                    .border(1.2.dp, TbcPalette.Ink, CircleShape)
-                                            )
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color(0xFF00C853))
+                                                    .padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "S${equippedSlotIdx + 1}",
+                                                    color = Color.White,
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                            }
                                         }
                                     }
 
-                                    if (!isUnlocked && group.rarity == 0) {
-                                        val cost = StoryProgressionManager.getUnlockXpCost(0, group.id)
-                                        val formattedCost = NumberFormat.getNumberInstance(Locale.US).format(cost)
-                                        TbcOutlinedText(
-                                            text = "$formattedCost XP",
+                                    Text(
+                                        text = unitName,
+                                        color = if (isUnlocked) Color.White else Color(0xFFCBD5E1),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+
+                                    if (!isUnlocked && activeTab == StorageRarityTab.NORMAL) {
+                                        Text(
+                                            text = "🔒 5,000 XP",
+                                            color = TbcPalette.GoldTop,
                                             fontSize = 8.5.sp,
-                                            fillColor = TbcPalette.GoldTop,
-                                            outlineColor = TbcPalette.Ink,
-                                            strokeWidthDp = 1.8.dp
+                                            fontWeight = FontWeight.Black
                                         )
                                     } else {
-                                        TbcOutlinedText(
-                                            text = resolveUnitName(group.id, prefForm),
-                                            fontSize = 8.sp,
-                                            fillColor = Color.White,
-                                            outlineColor = TbcPalette.Ink,
-                                            strokeWidthDp = 1.7.dp
+                                        Text(
+                                            text = "Lv.1",
+                                            color = Color(0xFF69F0AE),
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
-                            }
-                        }
-                    }
-
-                    // Thanh xác nhận mở khóa mèo Normal (Bird Cat = 5,000 XP)
-                    val unlockTargetId = pendingUnlockCatId
-                    if (unlockTargetId != null && unlockTargetId !in snapshot.unlockedCatIds) {
-                        val cost = StoryProgressionManager.getUnlockXpCost(0, unlockTargetId)
-                        val canAfford = snapshot.totalXp >= cost
-                        val formattedCost = NumberFormat.getNumberInstance(Locale.US).format(cost)
-                        val unitName = resolveUnitName(unlockTargetId, 0)
-
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth(0.86f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xF01C1208))
-                                .border(2.dp, TbcPalette.GoldTop, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            TbcOutlinedText(
-                                text = "Mở khóa $unitName với $formattedCost XP?",
-                                fontSize = 11.sp,
-                                fillColor = Color.White,
-                                outlineColor = TbcPalette.Ink,
-                                strokeWidthDp = 2.2.dp
-                            )
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                SmallSquareAction(
-                                    text = "MỞ KHÓA",
-                                    bgColor = if (canAfford) Color(0xFF00C853) else Color(0xFF546E7A),
-                                    onClick = {
-                                        if (canAfford) {
-                                            LobbyMediaManager.playButtonClick(context)
-                                            snapshot = repository.unlockNormalCatWithXp(unlockTargetId, catGroups)
-                                            pendingUnlockCatId = null
-                                            toastText = "Đã mở khóa $unitName!"
-                                        } else {
-                                            LobbyMediaManager.playButtonClick(context)
-                                            toastText = "Không đủ XP!"
-                                        }
-                                    }
-                                )
-                                SmallSquareAction(
-                                    text = "X",
-                                    bgColor = Color(0xFFC62828),
-                                    onClick = {
-                                        LobbyMediaManager.playButtonClick(context)
-                                        pendingUnlockCatId = null
-                                    }
-                                )
                             }
                         }
                     }
@@ -1175,30 +1144,32 @@ fun FormationScreen(
             }
         }
 
-        // Bóng icon phóng to đi theo ngón tay khi đang kéo thả (Drag & Drop)
-        val dragging = activeDrag
-        if (dragging != null) {
-            val (dragCatId, dragForm) = when (dragging) {
-                is DragPayload.FromInventory -> dragging.catId to dragging.formIndex
-                is DragPayload.FromLineupSlot -> dragging.catId to dragging.formIndex
-            }
-            val dragBmp = iconCache["${dragCatId}_$dragForm"] ?: iconCache["${dragCatId}_0"]
-            val ghostSizePx = with(density) { 64.dp.toPx() }
-
+        // =====================================================================
+        // 4. LỚP ICON PHÓNG TO NHẸ ĐI THEO NGÓN TAY KHI KÉO THẢ (DRAG & DROP)
+        // =====================================================================
+        val activeDrag = dragState
+        if (activeDrag != null) {
+            val dragIcon = iconCache["${activeDrag.catId}_${activeDrag.formIndex}"]
+                ?: iconCache["${activeDrag.catId}_0"]
+            val iconHalfPx = with(density) { 30.dp.toPx() }
             Box(
-                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (dragRootOffset.x - ghostSizePx * 0.5f).roundToInt(),
-                            (dragRootOffset.y - ghostSizePx * 0.65f).roundToInt()
+                            (activeDrag.rootOffset.x - iconHalfPx).roundToInt(),
+                            (activeDrag.rootOffset.y - iconHalfPx).roundToInt()
                         )
                     }
-                    .size(64.dp)
+                    .size(60.dp)
+                    .graphicsLayer {
+                        scaleX = 1.24f
+                        scaleY = 1.24f
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                if (dragBmp != null) {
+                if (dragIcon != null) {
                     Image(
-                        bitmap = dragBmp,
+                        bitmap = dragIcon,
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
@@ -1207,23 +1178,290 @@ fun FormationScreen(
             }
         }
 
+        // =====================================================================
+        // 5. HỘP THOẠI MUA MÈO NORMAL BỊ KHÓA (5,000 XP)
+        // =====================================================================
+        val unlockCatId = pendingUnlockCatId
+        if (unlockCatId != null) {
+            val unlockName = resolveUnitName(unlockCatId, 0)
+            val cost = FormationRules.getNormalCatUnlockCost(unlockCatId)
+            val canAfford = snapshot.totalXp >= cost
+            val unlockIcon = iconCache["${unlockCatId}_0"]
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB8090D14))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { pendingUnlockCatId = null }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(340.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xF51E120A))
+                        .border(2.6.dp, TbcPalette.GoldMid, RoundedCornerShape(16.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TbcOutlinedText(
+                        text = "MỞ KHÓA MÈO NORMAL",
+                        fontSize = 15.sp,
+                        fillColor = TbcPalette.GoldTop,
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.6.dp
+                    )
+
+                    if (unlockIcon != null) {
+                        Image(
+                            bitmap = unlockIcon,
+                            contentDescription = unlockName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(68.dp)
+                        )
+                    }
+
+                    Text(
+                        text = unlockName,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black
+                    )
+
+                    Text(
+                        text = "Giá mở khóa: 5,000 XP (Chỉ số cố định Lv.1 gốc)",
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color(0xFF37474F))
+                                .border(2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
+                                .clickable {
+                                    LobbyMediaManager.playButtonClick(context)
+                                    pendingUnlockCatId = null
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TbcOutlinedText(
+                                text = "HỦY",
+                                fontSize = 12.sp,
+                                fillColor = Color.White,
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 2.2.dp
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (canAfford) Color(0xFFF57C00) else Color(0xFF455A64)
+                                )
+                                .border(2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
+                                .clickable(enabled = canAfford) {
+                                    val (updatedSnap, ok) = repository.unlockNormalCatWithXp(unlockCatId, catGroups)
+                                    if (ok) {
+                                        LobbyMediaManager.playUpgradeSfx(context)
+                                        snapshot = updatedSnap
+                                        pendingUnlockCatId = null
+                                        toastMessage = "Đã mở khóa $unlockName!"
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TbcOutlinedText(
+                                text = if (canAfford) "MUA • 5,000 XP" else "KHÔNG ĐỦ XP",
+                                fontSize = 11.5.sp,
+                                fillColor = if (canAfford) TbcPalette.GoldTop else Color(0xFFB0BEC5),
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 2.2.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 6. HỘP XEM CHỈ SỐ LEVEL 1 GỐC & ĐỔI FORM KHI CHẠM VÀO MÈO
+        // =====================================================================
+        val viewPair = inspectedUnit
+        if (viewPair != null) {
+            val (catId, formIdx) = viewPair
+            val grp = catGroups.firstOrNull { it.id == catId }
+            val formsCount = (grp?.forms?.size ?: 1).coerceAtLeast(1)
+            val safeForm = formIdx.coerceIn(0, formsCount - 1)
+            val stats = remember(catGroups, catId, safeForm) {
+                StoryUnitStatsResolver.resolveCatLevel1Stats(catGroups, catId, safeForm)
+            }
+            val iconBmp = iconCache["${catId}_$safeForm"] ?: iconCache["${catId}_0"]
+
+            LaunchedEffect(catId, safeForm) {
+                ensureUnitIcon(catId, safeForm)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB8090D14))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { inspectedUnit = null }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(370.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xF5141E2B))
+                        .border(2.4.dp, Color(0xFF4FC3F7), RoundedCornerShape(16.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TbcOutlinedText(
+                            text = "${stats.displayName} (Lv.1 Gốc)",
+                            fontSize = 13.5.sp,
+                            fillColor = Color.White,
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 2.4.dp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFC62828))
+                                .clickable { inspectedUnit = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("✕", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+
+                    if (iconBmp != null) {
+                        Image(
+                            bitmap = iconBmp,
+                            contentDescription = stats.displayName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(64.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "HP: ${stats.maxHp}  •  ATK: ${stats.primaryDamage}  •  Range: ${stats.attackRange}  •  Cost: $${stats.summonCost}",
+                        color = Color(0xFFBAE6FD),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (formsCount > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (f in 0 until formsCount.coerceAtMost(4)) {
+                                val selected = f == safeForm
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (selected) TbcPalette.GoldMid else Color(0xFF263238))
+                                        .border(1.4.dp, TbcPalette.Ink, RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            LobbyMediaManager.playButtonClick(context)
+                                            inspectedUnit = catId to f
+                                            snapshot = repository.updateCatFormInFormation(catId, f, catGroups)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Form ${f + 1}",
+                                        color = if (selected) TbcPalette.Ink else Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val emptySlotIdx = snapshot.catSlots.indexOfFirst { !it.isOccupied }
+                    val targetEquipIdx = if (emptySlotIdx >= 0) emptySlotIdx else 0
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xFF0288D1))
+                            .border(2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
+                            .clickable {
+                                LobbyMediaManager.playEquipSfx(context)
+                                snapshot = repository.setCatSlot(targetEquipIdx, catId, safeForm, catGroups)
+                                inspectedUnit = null
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TbcOutlinedText(
+                            text = "LẮP VÀO SLOT ${targetEquipIdx + 1}",
+                            fontSize = 11.5.sp,
+                            fillColor = Color.White,
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 2.2.dp
+                        )
+                    }
+                }
+            }
+        }
+
+        // Toast thông báo nhanh
         AnimatedVisibility(
-            visible = toastText != null,
-            enter = fadeIn(tween(140)) + slideInVertically(tween(170)) { -it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 2 },
+            visible = toastMessage != null,
+            enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 2 },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 48.dp)
+                .padding(top = 50.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xEB261509))
-                    .border(2.dp, TbcPalette.GoldTop, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xF21E120A))
+                    .border(2.dp, TbcPalette.GoldTop, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
             ) {
                 TbcOutlinedText(
-                    text = toastText.orEmpty(),
+                    text = toastMessage.orEmpty(),
                     fontSize = 11.5.sp,
                     fillColor = TbcPalette.GoldTop,
                     outlineColor = TbcPalette.Ink,
@@ -1235,271 +1473,208 @@ fun FormationScreen(
 }
 
 @Composable
-private fun StandingHeroPedestal(
+private fun HeroStandPedestal(
     modifier: Modifier = Modifier,
-    heroSlot: FormationHeroSlot,
-    displayLabel: String,
-    bundle: UnitAnimBundle?,
-    animFrame: Float,
-    unitPaint: Paint,
-    isSelected: Boolean,
-    showGreenBorder: Boolean,
+    slot: FormationHeroSlot,
+    isUnlocked: Boolean,
+    isSelectedWithCharacter: Boolean,
+    isSelectedEmpty: Boolean,
+    caption: String,
+    isCenterCaptain: Boolean,
+    walkBundle: UnitAnimBundle?,
+    walkFrame: Float,
     onClick: () -> Unit
 ) {
-    val density = LocalDensity.current
-    val hasCharacter = !heroSlot.isLocked && heroSlot.catId >= 0
-    val metrics = remember(bundle?.key) {
-        bundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
+    val unitPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    val metrics = remember(walkBundle?.key) {
+        walkBundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
     }
 
-    val boxShape = RoundedCornerShape(12.dp)
     val borderColor = when {
-        showGreenBorder -> HERO_GREEN_ACTIVE
-        isSelected -> TbcPalette.GoldTop
-        heroSlot.isLocked -> Color(0x66546E7A)
-        else -> Color(0x88FFD54F)
+        isSelectedWithCharacter -> Color(0xFF00E676) // Thanh viền xanh lá khi ô có nhân vật đứng được chọn
+        isSelectedEmpty -> Color(0xFF80D8FF)
+        !isUnlocked -> Color(0x6678909C)
+        isCenterCaptain -> Color(0x88FFD54F)
+        else -> Color(0x66B0BEC5)
     }
 
     Box(
         modifier = modifier
-            .clip(boxShape)
+            .clip(RoundedCornerShape(11.dp))
             .background(
-                if (showGreenBorder) Color(0x2E00E676) else Color(0x2609101A)
+                when {
+                    isSelectedWithCharacter -> Color(0x3300E676)
+                    !isUnlocked -> Color(0x660B0F17)
+                    else -> Color(0x26000000)
+                }
             )
             .border(
-                width = if (showGreenBorder) 3.dp else 1.6.dp,
+                width = if (isSelectedWithCharacter) 3.dp else 1.5.dp,
                 color = borderColor,
-                shape = boxShape
+                shape = RoundedCornerShape(11.dp)
             )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
+            .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
-        // Bục đứng & nhân vật chạy animation Walk
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width * 0.5f
-            val groundY = size.height * 0.84f
-
-            drawOval(
-                color = when {
-                    showGreenBorder -> HERO_GREEN_ACTIVE.copy(alpha = 0.45f)
-                    heroSlot.isLocked -> Color(0x44000000)
-                    else -> Color(0x77000000)
-                },
-                topLeft = Offset(cx - size.width * 0.34f, groundY - 7.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(size.width * 0.68f, 14.dp.toPx())
-            )
-
-            if (hasCharacter && bundle != null && metrics != null) {
-                val anim = bundle.animations[AnimType.WALK]
-                    ?: bundle.animations[AnimType.IDLE]
-                    ?: bundle.animations.values.firstOrNull()
-                val totalF = (anim?.totalFrames ?: 1).coerceAtLeast(1)
-                val frame = animFrame % totalF
-
-                val bodyH = metrics.bodyBounds.height().coerceAtLeast(60f)
-                val bodyW = metrics.bodyBounds.width().coerceAtLeast(60f)
-                val fitScale = minOf(
-                    (size.height * 0.68f) / bodyH,
-                    (size.width * 0.78f) / bodyW
-                ).coerceIn(0.28f * density.density, 1.45f * density.density)
-
-                val originX = cx - metrics.anchorOffsetX * fitScale
-                val originY = groundY - metrics.bodyBounds.bottom * fitScale
-
-                drawIntoCanvas { composeCanvas ->
-                    UnitAnimRenderer.drawUnitFrame(
-                        canvas = composeCanvas.nativeCanvas,
-                        bundle = bundle,
-                        anim = anim,
-                        frame = frame,
-                        originX = originX,
-                        originY = originY,
-                        renderScale = fitScale,
-                        flipHorizontal = false,
-                        paint = unitPaint
-                    )
-                }
-            }
-        }
-
-        if (heroSlot.isLocked) {
-            Box(
-                modifier = Modifier.align(Alignment.Center),
-                contentAlignment = Alignment.Center
-            ) {
-                TbcOutlinedText(
-                    text = "🔒",
-                    fontSize = 20.sp,
-                    fillColor = Color(0xFFB0BEC5),
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 2.4.dp
-                )
-            }
-        } else if (!hasCharacter) {
-            Box(
-                modifier = Modifier.align(Alignment.Center),
-                contentAlignment = Alignment.Center
-            ) {
-                TbcOutlinedText(
-                    text = "+ CHỌN",
-                    fontSize = 12.sp,
-                    fillColor = TbcPalette.GoldTop,
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 2.4.dp
-                )
-            }
-        }
-
-        // Bảng tên phía trên ô đứng (ô giữa hiện <username>)
+        // Nhãn phía trên: <username> ở ô giữa hoặc trạng thái ô
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xB8111824))
+                .background(
+                    when {
+                        isCenterCaptain -> Color(0xCC281608)
+                        !isUnlocked -> Color(0xCC1E293B)
+                        else -> Color(0xAA0F172A)
+                    }
+                )
                 .padding(horizontal = 8.dp, vertical = 2.dp)
         ) {
             TbcOutlinedText(
-                text = displayLabel,
-                fontSize = 10.sp,
+                text = caption,
+                fontSize = if (isCenterCaptain) 10.5.sp else 9.sp,
                 fillColor = when {
-                    showGreenBorder -> HERO_GREEN_GLOW
-                    heroSlot.isLocked -> Color(0xFF90A4AE)
-                    else -> Color.White
+                    isCenterCaptain -> TbcPalette.GoldTop
+                    !isUnlocked -> Color(0xFF94A3B8)
+                    else -> Color(0xFF80D8FF)
                 },
                 outlineColor = TbcPalette.Ink,
                 strokeWidthDp = 2.dp
             )
         }
 
-        // Thanh viền xanh lá phát sáng dưới đáy ô khi ô có nhân vật được chọn
-        if (showGreenBorder) {
-            Box(
+        // Khu vực nhân vật đứng chạy animation WALK hoặc ổ khóa
+        if (!isUnlocked) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(text = "🔒", fontSize = 22.sp)
+                Text(
+                    text = "KHÓA",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+        } else if (slot.isOccupied && walkBundle != null && metrics != null) {
+            Canvas(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(0.86f)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(HERO_GREEN_ACTIVE)
-            )
-        }
-    }
-}
+                    .fillMaxSize()
+                    .padding(top = 18.dp, bottom = 10.dp)
+            ) {
+                val walkAnim = walkBundle.animations[AnimType.WALK]
+                    ?: walkBundle.animations[AnimType.IDLE]
+                    ?: walkBundle.animations.values.firstOrNull()
+                val totalF = (walkAnim?.totalFrames ?: 1).coerceAtLeast(1)
+                val frame = walkFrame % totalF
 
-@Composable
-private fun CurrencyBadgePill(
-    icon: ImageBitmap?,
-    fallbackTag: String,
-    valueText: String,
-    valueColor: Color
-) {
-    Row(
-        modifier = Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(Color(0xD91A1205))
-            .border(1.8.dp, Color(0xFFFFD54F), RoundedCornerShape(9.dp))
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        if (icon != null) {
-            Image(
-                bitmap = icon,
-                contentDescription = fallbackTag,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(20.dp)
+                val bw = metrics.bodyBounds.width().coerceAtLeast(48f)
+                val bh = metrics.bodyBounds.height().coerceAtLeast(48f)
+                val scale = minOf((size.width * 0.78f) / bw, (size.height * 0.84f) / bh)
+                    .coerceIn(0.22f * density, 1.45f * density)
+
+                val groundY = size.height * 0.94f
+                val centerX = size.width * 0.50f
+                val originX = centerX + metrics.anchorOffsetX * scale
+                val originY = groundY - metrics.bodyBounds.bottom * scale
+
+                drawIntoCanvas { c ->
+                    UnitAnimRenderer.drawUnitFrame(
+                        canvas = c.nativeCanvas,
+                        bundle = walkBundle,
+                        anim = walkAnim,
+                        frame = frame,
+                        originX = originX,
+                        originY = originY,
+                        renderScale = scale,
+                        flipHorizontal = true,
+                        paint = unitPaint
+                    )
+                }
+            }
+        } else if (slot.isOccupied) {
+            Text(
+                text = "UNIT #${slot.catId}",
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.align(Alignment.Center)
             )
         } else {
-            TbcOutlinedText(
-                text = fallbackTag,
-                fontSize = 10.5.sp,
-                fillColor = valueColor,
-                outlineColor = TbcPalette.Ink,
-                strokeWidthDp = 2.dp
-            )
-        }
-        TbcOutlinedText(
-            text = valueText,
-            fontSize = 12.sp,
-            fillColor = Color.White,
-            outlineColor = TbcPalette.Ink,
-            strokeWidthDp = 2.2.dp
-        )
-    }
-}
-
-@Composable
-private fun FormationPillButton(
-    text: String,
-    bgColor: Color,
-    onClick: () -> Unit
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bgColor)
-            .border(1.8.dp, TbcPalette.Ink, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp)
-    ) {
-        TbcOutlinedText(
-            text = text,
-            fontSize = 11.sp,
-            fillColor = Color.White,
-            outlineColor = TbcPalette.Ink,
-            strokeWidthDp = 2.2.dp
-        )
-    }
-}
-
-@Composable
-private fun SmallSquareAction(
-    text: String,
-    bgColor: Color,
-    onClick: () -> Unit
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .height(26.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(bgColor)
-            .border(1.5.dp, TbcPalette.Ink, RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp)
-    ) {
-        TbcOutlinedText(
-            text = text,
-            fontSize = 10.sp,
-            fillColor = Color.White,
-            outlineColor = TbcPalette.Ink,
-            strokeWidthDp = 2.dp
-        )
-    }
-}
-
-private fun loadFormationBackground(context: Context): ImageBitmap? {
-    val imageExts = setOf("png", "jpg", "jpeg", "webp")
-    val searchDirs = listOf("formation/bg", "formation", "bg", "battle/bg", "lobby/bg")
-    for (dir in searchDirs) {
-        val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
-        val matched = files
-            .filter { fn ->
-                val ext = fn.substringAfterLast('.', "").lowercase(Locale.US)
-                ext in imageExts
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "+",
+                    color = Color(0xFF69F0AE),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = "CHẠM CHỌN",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
+        }
+
+        // Bệ đứng dưới chân
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(0.72f)
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    if (isSelectedWithCharacter) Color(0xFF00E676) else Color(0x88FFD54F)
+                )
+        )
+    }
+}
+
+@Composable
+private fun FormationHeaderButton(
+    label: String,
+    bgTop: Color,
+    bgBot: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(Brush.verticalGradient(listOf(bgTop, bgBot)))
+            .border(2.2.dp, TbcPalette.Ink, RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        TbcOutlinedText(
+            text = label,
+            fontSize = 11.5.sp,
+            fillColor = Color.White,
+            outlineColor = TbcPalette.Ink,
+            strokeWidthDp = 2.4.dp
+        )
+    }
+}
+
+private fun loadFormationStageBackground(context: Context): ImageBitmap? {
+    val exts = setOf("png", "jpg", "jpeg", "webp")
+    val dirs = listOf("formation/bg", "formation", "battle/bg", "lobby/bg")
+    for (dir in dirs) {
+        val files = runCatching { context.assets.list(dir)?.toList() }.getOrNull().orEmpty()
+        val firstImg = files
+            .filter { it.substringAfterLast('.', "").lowercase(Locale.US) in exts }
             .sorted()
             .firstOrNull()
-        if (matched != null) {
-            val path = if (dir.isEmpty()) matched else "$dir/$matched"
+        if (firstImg != null) {
             val bmp = runCatching {
-                context.assets.open(path).use { BitmapFactory.decodeStream(it) }
+                context.assets.open("$dir/$firstImg").use { BitmapFactory.decodeStream(it) }
             }.getOrNull()
             if (bmp != null) return bmp.asImageBitmap()
         }
