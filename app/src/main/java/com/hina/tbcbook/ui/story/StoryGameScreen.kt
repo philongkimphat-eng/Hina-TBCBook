@@ -29,10 +29,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -64,6 +71,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.pow
@@ -93,6 +101,7 @@ private const val MATCH_TIME_LIMIT_SEC = 300f
 private const val BOSS_DEATH_SLOWMO_FACTOR = 0.62f
 private const val BLUE_BOOK_OVERLAY_SLOWMO_FACTOR = 0.50f
 private const val RED_BOOK_OVERLAY_SLOWMO_FACTOR = 0.25f
+private const val BASE_PLACEMENT_SLOWMO_FACTOR = 0.25f
 private const val BOSS_DEATH_TARGET_ZOOM = 1.58f
 
 private const val TUTORIAL_TYPEWRITER_CHARS_PER_SEC = 38f
@@ -100,6 +109,8 @@ private const val SUPPORT_HERO_ESCORT_OFFSET = 135f
 
 private const val BASE_RISE_DURATION_SEC = 0.45f
 private const val BASE_DESTROY_DURATION_SEC = 1.45f
+private const val BASE_RECALL_COOLDOWN_SEC = 120f
+private const val BASE_DUST_DURATION_SEC = 0.78f
 
 private enum class BattleOutcome {
     ONGOING,
@@ -165,12 +176,10 @@ fun StoryGameScreen(
 
     var battleAttemptSeed by remember { mutableIntStateOf(0) }
 
-    // Nạp đội hình hiện tại từ FormationRepository (3 ô đứng + 5 slot mèo ở Level 1 gốc)
     val formationSnapshot = remember(context, catGroups, battleAttemptSeed) {
         formationRepo.loadSnapshot(catGroups)
     }
 
-    // Nhân vật chính ở Ô Giữa (Đội trưởng — Level 1 gốc theo Form đã chọn)
     val captainHeroStats = remember(catGroups, formationSnapshot.centerHeroSlot, isTutorialMode) {
         if (isTutorialMode) {
             StoryUnitStatsResolver.resolveBahamutForm2Stats(catGroups)
@@ -184,7 +193,6 @@ fun StoryGameScreen(
         }
     }
 
-    // Nhân vật hỗ trợ ở Ô Trái (nếu đã mở khóa sau Tutorial và đã lắp nhân vật — Level 1 gốc)
     val leftSupportHeroStats = remember(
         catGroups,
         formationSnapshot.leftHeroSlot,
@@ -206,7 +214,6 @@ fun StoryGameScreen(
         }
     }
 
-    // 5 Slot Mèo phía dưới (luôn giữ Level 1 gốc ngoài trận; nâng cấp tạm thời trong trận qua Sách Đỏ)
     val normalCatSlots = remember(catGroups, formationSnapshot.catSlots, isTutorialMode) {
         if (isTutorialMode) {
             StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
@@ -286,7 +293,7 @@ fun StoryGameScreen(
     var tutorialEndCueStarted by remember(battleAttemptSeed) { mutableStateOf(false) }
     val tutorialStationaryEnemyIds = remember(battleAttemptSeed) { mutableSetOf<Long>() }
 
-    // Trạng thái Base (Cọc Triệu Hồi) — máu được lưu bền vững xuyên suốt các trận đấu
+    // Trạng thái Base (Cọc Triệu Hồi)
     var baseCurrentHp by remember(battleAttemptSeed, isTutorialMode) {
         mutableIntStateOf(
             if (isTutorialMode) {
@@ -297,6 +304,11 @@ fun StoryGameScreen(
         )
     }
     var isBasePlaced by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var isBasePlacementMode by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var isHoldingBaseDrop by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var basePreviewWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
+    var baseCooldownRemainingSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+
     var isBaseDestroyed by remember(battleAttemptSeed, isTutorialMode) {
         mutableStateOf(
             if (isTutorialMode) {
@@ -310,6 +322,10 @@ fun StoryGameScreen(
     var baseRiseProgress by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
     var baseHitFlashFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
     var baseDestroyElapsedSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+
+    // Hiệu ứng khói bụi khi dựng hoặc thu hồi Base
+    var baseDustWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
+    var baseDustElapsedSec by remember(battleAttemptSeed) { mutableFloatStateOf(BASE_DUST_DURATION_SEC) }
 
     LaunchedEffect(battleAttemptSeed, isTutorialMode) {
         battleMusic.startBattleBgm()
@@ -430,6 +446,22 @@ fun StoryGameScreen(
         }
     }
 
+    // Phạm vi đặt Base: lấy giữa map (WORLD_CENTER_X) làm trung tâm, bề rộng bằng 3 tấm PNG map
+    val baseAllowedZoneBounds = remember(basicBgBitmap) {
+        val bg = basicBgBitmap
+        val singleTileWorldWidth = if (bg != null && bg.width > 0 && bg.height > 0) {
+            TBC_VIEW_HEIGHT_UNITS * (bg.width.toFloat() / bg.height.toFloat())
+        } else {
+            TBC_VIEW_HEIGHT_UNITS * 1.8f
+        }
+        val halfThreeTiles = singleTileWorldWidth * 1.5f
+        val minX = (WORLD_CENTER_X - halfThreeTiles).coerceAtLeast(WORLD_MIN_X + 60f)
+        val maxX = (WORLD_CENTER_X + halfThreeTiles).coerceAtMost(WORLD_MAX_X - 60f)
+        minX to maxX
+    }
+    val minBaseZoneWorldX = baseAllowedZoneBounds.first
+    val maxBaseZoneWorldX = baseAllowedZoneBounds.second
+
     var captainBundle by remember(animLoader, captainHeroStats.unitId, captainHeroStats.formIndex) {
         mutableStateOf<UnitAnimBundle?>(null)
     }
@@ -457,7 +489,6 @@ fun StoryGameScreen(
         }
     }
 
-    // Nạp animation Form 2 của nhân vật ??? (Unit 089) cho chế độ Tutorial
     var guide089Bundle by remember(animLoader, isTutorialMode) {
         mutableStateOf<UnitAnimBundle?>(null)
     }
@@ -595,6 +626,7 @@ fun StoryGameScreen(
         outcome == BattleOutcome.ONGOING &&
         !isPaused &&
         !anyBookOverlayOpen &&
+        !isBasePlacementMode &&
         tutorialCanMove
     ) {
         touchMoveDirection
@@ -620,11 +652,12 @@ fun StoryGameScreen(
         }
     }
 
-    // Chuyển trực tiếp sang trận đấu thật với Boss Hippoe
     fun enterRealHippoeBattle(skipped: Boolean) {
         touchMoveDirection = 0
         isPaused = false
         isRedBookOverlayOpen = false
+        isBasePlacementMode = false
+        isHoldingBaseDrop = false
         skillState = StorySkillRuntimeState()
         cooldownRemainingMap.clear()
         summonedUnits.clear()
@@ -637,6 +670,7 @@ fun StoryGameScreen(
         isBaseDestroyed = savedBaseHp <= 0
         baseHitFlashFrames = 0f
         baseDestroyElapsedSec = 0f
+        baseCooldownRemainingSec = 0f
 
         if (skipped) {
             playerWorldX = WORLD_CENTER_X
@@ -688,7 +722,6 @@ fun StoryGameScreen(
         }
     }
 
-    // Mở chuỗi Chatbox của ???
     fun openTutorialChatPages(
         pages: List<TutorialChatBoxPage>,
         nextStep: TutorialStep,
@@ -729,10 +762,9 @@ fun StoryGameScreen(
         )
     }
 
-    // Dựng Base (Cọc Triệu Hồi) lên mặt đất tại vị trí nhân vật
-    fun handlePlaceBase() {
+    // Xử lý nhấn vào icon Base bên phải giữa màn hình: mở chế độ đặt Base hoặc thu hồi Base sau 120s
+    fun handleBaseIconPressed() {
         if (outcome != BattleOutcome.ONGOING || isPaused || anyBookOverlayOpen) return
-        if (isBasePlaced) return
 
         if (isBaseDestroyed || baseCurrentHp <= 0) {
             combatSfx.playCooldownLockedSfx()
@@ -756,20 +788,83 @@ fun StoryGameScreen(
             return
         }
 
+        // Nếu đang ở chế độ đặt Base -> chạm lại icon Base để hủy chế độ đặt
+        if (isBasePlacementMode) {
+            storyAudio.playStoryTapSfx()
+            isBasePlacementMode = false
+            isHoldingBaseDrop = false
+            return
+        }
+
+        // Chưa đặt Base -> mở chế độ chọn vị trí đặt Base (tối màn, slow-mo, sáng mặt đất)
+        if (!isBasePlaced) {
+            touchMoveDirection = 0
+            isBasePlacementMode = true
+            isHoldingBaseDrop = false
+            basePreviewWorldX = playerWorldX.coerceIn(minBaseZoneWorldX, maxBaseZoneWorldX)
+            combatSfx.playSkillOpenSfx { storyAudio.playStoryTapSfx() }
+            return
+        }
+
+        // Đã đặt Base nhưng vẫn đang trong 120s cooldown
+        if (baseCooldownRemainingSec > 0f) {
+            combatSfx.playCooldownLockedSfx()
+            val secLeft = ceil(baseCooldownRemainingSec).toInt().coerceAtLeast(1)
+            floatingTexts.add(
+                FloatingCombatText(
+                    id = nextInstanceId++,
+                    text = "CHỜ HỒI THU HỒI (${secLeft}s)",
+                    worldX = baseWorldX,
+                    offsetY = -132f,
+                    colorArgb = android.graphics.Color.rgb(255, 200, 80)
+                )
+            )
+            return
+        }
+
+        // Cooldown 120s đã xong -> Thu hồi Base (giữ nguyên máu hiện tại) và cho phép đặt ở nơi khác
         touchMoveDirection = 0
+        isBasePlaced = false
+        baseRiseProgress = 0f
+        baseDustWorldX = baseWorldX
+        baseDustElapsedSec = 0f
+        isBasePlacementMode = true
+        isHoldingBaseDrop = false
+        basePreviewWorldX = playerWorldX.coerceIn(minBaseZoneWorldX, maxBaseZoneWorldX)
+
+        combatSfx.playSkillOpenSfx { storyAudio.playStoryTapSfx() }
+        floatingTexts.add(
+            FloatingCombatText(
+                id = nextInstanceId++,
+                text = "THU HỒI BASE ($baseCurrentHp/${StoryPlayerPrefs.BASE_MAX_HP} HP)",
+                worldX = baseWorldX,
+                offsetY = -126f,
+                colorArgb = android.graphics.Color.rgb(128, 222, 234)
+            )
+        )
+    }
+
+    // Dựng Base lên từ mặt đất tại tọa độ vừa thả tay
+    fun commitPlaceBaseAt(targetWorldX: Float) {
+        val clampedX = targetWorldX.coerceIn(minBaseZoneWorldX, maxBaseZoneWorldX)
+        isBasePlacementMode = false
+        isHoldingBaseDrop = false
         isBasePlaced = true
-        baseWorldX = playerWorldX.coerceIn(WORLD_MIN_X + 80f, WORLD_MAX_X - 80f)
+        baseWorldX = clampedX
         baseRiseProgress = 0f
         baseHitFlashFrames = 0f
         baseDestroyElapsedSec = 0f
+        baseCooldownRemainingSec = BASE_RECALL_COOLDOWN_SEC
+        baseDustWorldX = clampedX
+        baseDustElapsedSec = 0f
 
         combatSfx.playSkillApplySfx { storyAudio.playStoryTapSfx() }
         floatingTexts.add(
             FloatingCombatText(
                 id = nextInstanceId++,
                 text = "DỰNG BASE!",
-                worldX = baseWorldX,
-                offsetY = -126f,
+                worldX = clampedX,
+                offsetY = -132f,
                 colorArgb = android.graphics.Color.rgb(255, 224, 90)
             )
         )
@@ -783,7 +878,6 @@ fun StoryGameScreen(
         }
     }
 
-    // Xử lý khi người chơi chạm vào Chatbox của ???
     fun handleAdvanceTutorialChat() {
         val st = tutorialState
         val page = st.currentChatPage ?: return
@@ -902,7 +996,6 @@ fun StoryGameScreen(
         }
     }
 
-    // Xử lý khi người chơi chạm vào Textbox của nhân vật "????" ở Bước 5
     fun handleAdvanceTutorialOutro() {
         val st = tutorialState
         if (st.step != TutorialStep.STEP_5_OUTRO_VN_TEXTBOX || !st.isOutroTextboxVisible) return
@@ -980,7 +1073,7 @@ fun StoryGameScreen(
             val nextHp = (baseCurrentHp - dmg).coerceAtLeast(minHpFloor)
             baseCurrentHp = nextHp
             baseHitFlashFrames = 5f
-            spawnFloating("-$dmg", baseWorldX, -112f, android.graphics.Color.rgb(255, 110, 75))
+            spawnFloating("-$dmg", baseWorldX, -138f, android.graphics.Color.rgb(255, 110, 75))
 
             if (!isTutorialMode || tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
                 StoryPlayerPrefs.setBaseCurrentHp(context, nextHp)
@@ -989,8 +1082,9 @@ fun StoryGameScreen(
             if (nextHp <= 0) {
                 isBaseDestroyed = true
                 baseDestroyElapsedSec = 0f
+                baseCooldownRemainingSec = 0f
                 combatSfx.playPlayerKoSfx()
-                spawnFloating("BASE ĐÃ BỊ PHÁ HỦY!", baseWorldX, -148f, android.graphics.Color.rgb(255, 64, 64))
+                spawnFloating("BASE ĐÃ BỊ PHÁ HỦY!", baseWorldX, -172f, android.graphics.Color.rgb(255, 64, 64))
             }
         }
 
@@ -1015,6 +1109,8 @@ fun StoryGameScreen(
                 playerKoReachedEdge = false
                 playerKoDarkenProgress = 0f
                 isRedBookOverlayOpen = false
+                isBasePlacementMode = false
+                isHoldingBaseDrop = false
                 skillState = skillState.copy(isOverlayOpen = false, activeRemainingSec = 0f, activeBalance = 0f)
                 outcome = BattleOutcome.PLAYER_DYING_CINEMATIC
                 battleMusic.stopBattleBgm()
@@ -1136,6 +1232,8 @@ fun StoryGameScreen(
                     outcome = BattleOutcome.BOSS_DYING_CINEMATIC
                     touchMoveDirection = 0
                     isRedBookOverlayOpen = false
+                    isBasePlacementMode = false
+                    isHoldingBaseDrop = false
                     skillState = skillState.copy(isOverlayOpen = false)
                     battleMusic.stopBattleBgm()
                 }
@@ -1173,6 +1271,7 @@ fun StoryGameScreen(
 
                     val speedFactor = when {
                         outcome == BattleOutcome.BOSS_DYING_CINEMATIC -> BOSS_DEATH_SLOWMO_FACTOR
+                        isBasePlacementMode -> BASE_PLACEMENT_SLOWMO_FACTOR
                         isRedBookOverlayOpen -> RED_BOOK_OVERLAY_SLOWMO_FACTOR
                         skillState.isOverlayOpen -> BLUE_BOOK_OVERLAY_SLOWMO_FACTOR
                         else -> 1.0f
@@ -1186,7 +1285,7 @@ fun StoryGameScreen(
                     }
                     val bodyBlockGapWorld = BOSS_BODY_BLOCK_GAP_PX / worldToPixelScale
 
-                    // Cập nhật hiệu ứng dựng/sụp đổ & nhấp nháy của Base
+                    // Cập nhật hiệu ứng dựng/sụp đổ, khói bụi & cooldown thu hồi Base
                     if (baseHitFlashFrames > 0f) {
                         baseHitFlashFrames = (baseHitFlashFrames - dtFrames).coerceAtLeast(0f)
                     }
@@ -1195,6 +1294,16 @@ fun StoryGameScreen(
                     }
                     if (isBaseDestroyed && baseDestroyElapsedSec < BASE_DESTROY_DURATION_SEC) {
                         baseDestroyElapsedSec = (baseDestroyElapsedSec + simDt).coerceAtMost(BASE_DESTROY_DURATION_SEC)
+                    }
+                    if (baseDustElapsedSec < BASE_DUST_DURATION_SEC) {
+                        baseDustElapsedSec = (baseDustElapsedSec + rawDt).coerceAtMost(BASE_DUST_DURATION_SEC)
+                    }
+                    if (outcome == BattleOutcome.ONGOING && isBasePlaced && !isBaseDestroyed && baseCooldownRemainingSec > 0f) {
+                        val nextBaseCd = (baseCooldownRemainingSec - simDt).coerceAtLeast(0f)
+                        baseCooldownRemainingSec = nextBaseCd
+                        if (nextBaseCd <= 0f) {
+                            combatSfx.playCooldownReadySfx()
+                        }
                     }
 
                     // Cập nhật hiệu ứng gõ chữ (Typewriter)
@@ -2071,7 +2180,6 @@ fun StoryGameScreen(
                                         supportAnimFrame += dtFrames
                                     }
                                 } else {
-                                    // Hộ tống ngay phía sau Đội trưởng
                                     val behindOffset = if (facingRight) -SUPPORT_HERO_ESCORT_OFFSET else SUPPORT_HERO_ESCORT_OFFSET
                                     val rawDesiredX = playerWorldX + behindOffset
                                     val desiredX = when {
@@ -2495,7 +2603,10 @@ fun StoryGameScreen(
     BackHandler(enabled = true) {
         if (isExitingWithBlackout || tutorialState.isClosingDoorActive) return@BackHandler
         storyAudio.playStoryTapSfx()
-        if (isRedBookOverlayOpen) {
+        if (isBasePlacementMode) {
+            isBasePlacementMode = false
+            isHoldingBaseDrop = false
+        } else if (isRedBookOverlayOpen) {
             if (!isTutorialMode || tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
                 isRedBookOverlayOpen = false
                 redBookCooldownRemainingSec = RED_BOOK_COOLDOWN_DURATION_SEC
@@ -2518,6 +2629,26 @@ fun StoryGameScreen(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = android.graphics.Color.WHITE
+        }
+    }
+    val dustCloudPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.rgb(235, 224, 200)
+        }
+    }
+    val placeLabelPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+    }
+    val placeLabelOutlinePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            style = Paint.Style.STROKE
+            color = android.graphics.Color.rgb(18, 10, 5)
         }
     }
     val flashPaint = remember {
@@ -2591,7 +2722,6 @@ fun StoryGameScreen(
         tutorialState.showRedBook)
 
     val showMiddleRightBaseButton = !isCinematicOrEndOverlay &&
-        !isBasePlaced &&
         (!isTutorialMode || tutorialState.showBaseButton)
 
     val canSummonFromBase = isBasePlaced && !isBaseDestroyed && baseCurrentHp > 0
@@ -2607,15 +2737,24 @@ fun StoryGameScreen(
             .fillMaxSize()
             .background(Color(0xFF4CA8E0))
     ) {
-        // 1. Sân khấu 2D + Chạm nhặt NP rơi hoặc điều khiển di chuyển
+        // 1. Sân khấu 2D + Đặt Base bằng nhấn giữ & kéo + Nhặt NP + Di chuyển
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(outcome, isPaused, anyBookOverlayOpen, tutorialCanMove) {
+                .pointerInput(
+                    outcome,
+                    isPaused,
+                    anyBookOverlayOpen,
+                    isBasePlacementMode,
+                    tutorialCanMove,
+                    minBaseZoneWorldX,
+                    maxBaseZoneWorldX
+                ) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (outcome != BattleOutcome.ONGOING || isPaused || anyBookOverlayOpen) {
                             touchMoveDirection = 0
+                            isHoldingBaseDrop = false
                             return@awaitEachGesture
                         }
 
@@ -2624,8 +2763,39 @@ fun StoryGameScreen(
                         val baseGroundY = size.height * 0.77f
                         val zoomPivotY = size.height * 0.64f
                         val gY = zoomPivotY + (baseGroundY - zoomPivotY) * cameraZoom
-                        val tapRadiusPx = 46.dp.toPx()
 
+                        // CHẾ ĐỘ ĐẶT BASE: Nhấn giữ hiện mũi tên Đỏ-Vàng nhấp nháy + chữ "Đặt", thả tay để dựng Base
+                        if (isBasePlacementMode) {
+                            touchMoveDirection = 0
+                            isHoldingBaseDrop = true
+                            val initialRawWorldX = cameraWorldX + (down.position.x / scale)
+                            basePreviewWorldX = initialRawWorldX.coerceIn(minBaseZoneWorldX, maxBaseZoneWorldX)
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val activeChange = event.changes.firstOrNull { it.pressed }
+                                    if (activeChange == null ||
+                                        outcome != BattleOutcome.ONGOING ||
+                                        isPaused ||
+                                        !isBasePlacementMode
+                                    ) {
+                                        break
+                                    }
+                                    val dragRawWorldX = cameraWorldX + (activeChange.position.x / scale)
+                                    basePreviewWorldX = dragRawWorldX.coerceIn(minBaseZoneWorldX, maxBaseZoneWorldX)
+                                }
+                            } finally {
+                                if (isBasePlacementMode && outcome == BattleOutcome.ONGOING && !isPaused) {
+                                    commitPlaceBaseAt(basePreviewWorldX)
+                                } else {
+                                    isHoldingBaseDrop = false
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+
+                        val tapRadiusPx = 46.dp.toPx()
                         val canTapNp = !isTutorialMode ||
                             tutorialState.step == TutorialStep.STEP_4_COLLECT_NP ||
                             tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE
@@ -2675,6 +2845,7 @@ fun StoryGameScreen(
                                     outcome != BattleOutcome.ONGOING ||
                                     isPaused ||
                                     anyBookOverlayOpen ||
+                                    isBasePlacementMode ||
                                     !tutorialCanMove
                                 ) {
                                     break
@@ -2736,7 +2907,7 @@ fun StoryGameScreen(
                         1.0f to Color(0xFF3A6F1E)
                     ),
                     topLeft = Offset(0f, gY - 8f * scale),
-                    size = androidx.compose.ui.geometry.Size(size.width, size.height - (gY - 8f * scale))
+                    size = Size(size.width, size.height - (gY - 8f * scale))
                 )
             }
 
@@ -2765,7 +2936,7 @@ fun StoryGameScreen(
                         npScreenX - coinRadiusPx * 0.85f * shadowScale,
                         gY - 4f * scale * shadowScale
                     ),
-                    size = androidx.compose.ui.geometry.Size(
+                    size = Size(
                         coinRadiusPx * 1.7f * shadowScale,
                         7f * scale * shadowScale
                     )
@@ -2798,19 +2969,19 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Base (Cọc Triệu Hồi) dựng lên từ mặt đất
+            // Vẽ Base (Cọc Triệu Hồi) — kích thước lớn hơn, trồi từ mặt đất lên
             if (isBasePlaced && (!isBaseDestroyed || baseDestroyElapsedSec < BASE_DESTROY_DURATION_SEC)) {
                 val bScreenX = (baseWorldX - cameraWorldX) * scale
-                if (bScreenX > -320f * cameraZoom && bScreenX < size.width + 320f * cameraZoom) {
+                if (bScreenX > -420f * cameraZoom && bScreenX < size.width + 420f * cameraZoom) {
                     val riseEase = 1f - (1f - baseRiseProgress.coerceIn(0f, 1f)).pow(3f)
                     val destroyP = (baseDestroyElapsedSec / BASE_DESTROY_DURATION_SEC).coerceIn(0f, 1f)
 
                     val tBmp = baseTowerBitmap
-                    val towerH = 168f * scale
+                    val towerH = 252f * scale
                     val towerW = if (tBmp != null && tBmp.width > 0 && tBmp.height > 0) {
                         towerH * (tBmp.width.toFloat() / tBmp.height.toFloat())
                     } else {
-                        92f * scale
+                        136f * scale
                     }
 
                     val sinkOffset = if (isBaseDestroyed) {
@@ -2819,9 +2990,9 @@ fun StoryGameScreen(
                         towerH * (1f - riseEase)
                     }
                     val shakeX = if (isBaseDestroyed && destroyP < 0.72f) {
-                        sin(destroyP * 52f) * 6f * scale
+                        sin(destroyP * 52f) * 7f * scale
                     } else if (baseHitFlashFrames > 0f) {
-                        sin(baseHitFlashFrames * 2.4f) * 3.5f * scale
+                        sin(baseHitFlashFrames * 2.4f) * 4f * scale
                     } else {
                         0f
                     }
@@ -2833,17 +3004,17 @@ fun StoryGameScreen(
 
                     // Bóng chân cọc trên mặt đất
                     drawOval(
-                        color = Color.Black.copy(alpha = 0.34f * riseEase * towerAlpha),
-                        topLeft = Offset(bScreenX - towerW * 0.48f, gY - 5f * scale),
-                        size = androidx.compose.ui.geometry.Size(towerW * 0.96f, 11f * scale)
+                        color = Color.Black.copy(alpha = 0.36f * riseEase * towerAlpha),
+                        topLeft = Offset(bScreenX - towerW * 0.48f, gY - 6f * scale),
+                        size = Size(towerW * 0.96f, 13f * scale)
                     )
 
-                    // Cắt mặt đất ở gY để Base trồi thẳng từ mặt đất lên
+                    // Cắt mặt đất tại gY để Base trồi thẳng từ mặt đất lên
                     clipRect(
                         left = 0f,
                         top = 0f,
                         right = size.width,
-                        bottom = gY + 4f * scale
+                        bottom = gY + 5f * scale
                     ) {
                         val drawLeft = bScreenX - towerW * 0.5f + shakeX
                         val drawTop = gY - towerH + sinkOffset
@@ -2854,23 +3025,22 @@ fun StoryGameScreen(
                                 srcOffset = IntOffset.Zero,
                                 srcSize = IntSize(tBmp.width, tBmp.height),
                                 dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
-                                dstSize = IntSize(towerW.roundToInt().coerceAtLeast(12), towerH.roundToInt().coerceAtLeast(12)),
+                                dstSize = IntSize(towerW.roundToInt().coerceAtLeast(16), towerH.roundToInt().coerceAtLeast(16)),
                                 alpha = towerAlpha
                             )
                         } else {
-                            // Dự phòng nếu chưa chép tệp base_tower.png
                             drawRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(Color(0xFF8D5524), Color(0xFF5C3310))
                                 ),
                                 topLeft = Offset(drawLeft + towerW * 0.22f, drawTop + towerH * 0.16f),
-                                size = androidx.compose.ui.geometry.Size(towerW * 0.56f, towerH * 0.84f),
+                                size = Size(towerW * 0.56f, towerH * 0.84f),
                                 alpha = towerAlpha
                             )
                             drawRect(
                                 color = Color(0xFFFFB703),
                                 topLeft = Offset(drawLeft + towerW * 0.14f, drawTop + towerH * 0.08f),
-                                size = androidx.compose.ui.geometry.Size(towerW * 0.72f, towerH * 0.14f),
+                                size = Size(towerW * 0.72f, towerH * 0.14f),
                                 alpha = towerAlpha
                             )
                         }
@@ -2882,17 +3052,17 @@ fun StoryGameScreen(
                             val native = composeCanvas.nativeCanvas
                             val smokeAlpha = (sin(destroyP * Math.PI).toFloat() * 195f).toInt().coerceIn(0, 200)
                             vaporSmokePaint.alpha = smokeAlpha
-                            val riseY = destroyP * 44f * scale
-                            val puffR = (14f + destroyP * 18f) * scale
-                            native.drawCircle(bScreenX - 20f * scale, gY - 24f * scale - riseY, puffR * 0.9f, vaporSmokePaint)
-                            native.drawCircle(bScreenX + 18f * scale, gY - 30f * scale - riseY * 1.1f, puffR * 0.85f, vaporSmokePaint)
-                            native.drawCircle(bScreenX, gY - 42f * scale - riseY * 1.25f, puffR * 1.1f, vaporSmokePaint)
+                            val riseY = destroyP * 54f * scale
+                            val puffR = (18f + destroyP * 24f) * scale
+                            native.drawCircle(bScreenX - 28f * scale, gY - 28f * scale - riseY, puffR * 0.9f, vaporSmokePaint)
+                            native.drawCircle(bScreenX + 26f * scale, gY - 36f * scale - riseY * 1.1f, puffR * 0.85f, vaporSmokePaint)
+                            native.drawCircle(bScreenX, gY - 52f * scale - riseY * 1.25f, puffR * 1.15f, vaporSmokePaint)
                         }
                     } else if (riseEase > 0.65f) {
-                        // Thanh HP của Base phía trên đầu cọc
-                        val barW = 76f * scale
-                        val barH = 7f * scale
-                        val headY = gY - towerH - 14f * scale
+                        // Thanh HP của Base phía trên đỉnh cọc
+                        val barW = 92f * scale
+                        val barH = 8f * scale
+                        val headY = gY - towerH - 16f * scale
                         val hpFrac = (baseCurrentHp.toFloat() / StoryPlayerPrefs.BASE_MAX_HP.toFloat()).coerceIn(0f, 1f)
                         val barColor = when {
                             hpFrac > 0.5f -> Color(0xFFFFC107)
@@ -2902,13 +3072,34 @@ fun StoryGameScreen(
                         drawRect(
                             color = Color(0xDD140C06),
                             topLeft = Offset(bScreenX - barW * 0.5f - 2f, headY - 2f),
-                            size = androidx.compose.ui.geometry.Size(barW + 4f, barH + 4f)
+                            size = Size(barW + 4f, barH + 4f)
                         )
                         drawRect(
                             color = barColor,
                             topLeft = Offset(bScreenX - barW * 0.5f, headY),
-                            size = androidx.compose.ui.geometry.Size(barW * hpFrac, barH)
+                            size = Size(barW * hpFrac, barH)
                         )
+                    }
+                }
+            }
+
+            // Hiệu ứng bụi tung lên từ mặt đất khi dựng hoặc thu hồi Base
+            if (baseDustElapsedSec < BASE_DUST_DURATION_SEC) {
+                val dScreenX = (baseDustWorldX - cameraWorldX) * scale
+                val p = (baseDustElapsedSec / BASE_DUST_DURATION_SEC).coerceIn(0f, 1f)
+                val easeOut = 1f - (1f - p).pow(2.2f)
+                val dustAlpha = ((1f - p).pow(1.3f) * 225f).toInt().coerceIn(0, 230)
+
+                drawIntoCanvas { composeCanvas ->
+                    val native = composeCanvas.nativeCanvas
+                    dustCloudPaint.alpha = dustAlpha
+                    for (k in 0 until 10) {
+                        val side = if (k % 2 == 0) -1f else 1f
+                        val tier = (k / 2) + 1
+                        val spreadX = side * (16f + tier * 17f) * easeOut * scale
+                        val liftY = (6f + (k % 3) * 10f) * easeOut * scale
+                        val radius = ((14f - tier * 1.4f) + easeOut * 11f).coerceAtLeast(6f) * scale
+                        native.drawCircle(dScreenX + spreadX, gY - liftY, radius, dustCloudPaint)
                     }
                 }
             }
@@ -2999,7 +3190,7 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Nhân vật hỗ trợ ở Ô Trái (nếu đã mở khóa và lắp trong Formation)
+            // Vẽ Nhân vật hỗ trợ ở Ô Trái
             val supStatsDraw = leftSupportHeroStats
             val sBundle = leftSupportBundle
             val sMetrics = leftSupportMetrics
@@ -3045,7 +3236,6 @@ fun StoryGameScreen(
                     )
                 }
 
-                // Thanh HP mini trên đầu Nhân vật hỗ trợ
                 if (supportHp > 0) {
                     val barW = 54f * scale
                     val barH = 5.5f * scale
@@ -3054,17 +3244,17 @@ fun StoryGameScreen(
                     drawRect(
                         color = Color(0xCC101820),
                         topLeft = Offset(sScreenX - barW * 0.5f - 1.5f, headY - 1.5f),
-                        size = androidx.compose.ui.geometry.Size(barW + 3f, barH + 3f)
+                        size = Size(barW + 3f, barH + 3f)
                     )
                     drawRect(
                         color = Color(0xFF00E5FF),
                         topLeft = Offset(sScreenX - barW * 0.5f, headY),
-                        size = androidx.compose.ui.geometry.Size(barW * hpFrac, barH)
+                        size = Size(barW * hpFrac, barH)
                     )
                 }
             }
 
-            // Vẽ Đội trưởng (Ô đứng giữa — mặc định Bahamut Form 2)
+            // Vẽ Đội trưởng (Ô đứng giữa)
             val bBundle = captainBundle
             val bMetrics = captainMetrics
             if (bBundle != null && bMetrics != null) {
@@ -3214,6 +3404,137 @@ fun StoryGameScreen(
                 }
             }
 
+            // Lớp phủ đặt Base: làm tối nhẹ màn hình + làm phát sáng phạm vi mặt đất 3 PNG map giữa sân
+            if (isBasePlacementMode && outcome == BattleOutcome.ONGOING) {
+                drawRect(
+                    color = Color.Black.copy(alpha = 0.42f),
+                    size = size
+                )
+
+                val zoneLeftPx = (minBaseZoneWorldX - cameraWorldX) * scale
+                val zoneRightPx = (maxBaseZoneWorldX - cameraWorldX) * scale
+                val clampedLeft = zoneLeftPx.coerceIn(0f, size.width)
+                val clampedRight = zoneRightPx.coerceIn(0f, size.width)
+
+                if (clampedRight > clampedLeft) {
+                    val glowPulse = 0.68f + 0.32f * sin(elapsedVisualSec * 6.5f)
+                    val zoneW = clampedRight - clampedLeft
+
+                    // Cột ánh sáng dịu từ mặt đất hắt lên
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.55f to Color(0xFFFFD600).copy(alpha = 0.14f * glowPulse),
+                            1.0f to Color(0xFFFFEA00).copy(alpha = 0.48f * glowPulse)
+                        ),
+                        topLeft = Offset(clampedLeft, gY - 120f * scale),
+                        size = Size(zoneW, 120f * scale)
+                    )
+
+                    // Dải mặt đất phát sáng rực rỡ
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color(0xFFFFF59D).copy(alpha = 0.90f * glowPulse),
+                            0.35f to Color(0xFFFFD600).copy(alpha = 0.72f * glowPulse),
+                            1.0f to Color(0xFFFF9100).copy(alpha = 0.25f)
+                        ),
+                        topLeft = Offset(clampedLeft, gY - 10f * scale),
+                        size = Size(zoneW, 38f * scale)
+                    )
+
+                    // Đường viền sáng rực ngay bề mặt cỏ
+                    drawLine(
+                        color = Color(0xFFFFFF8D).copy(alpha = 0.95f),
+                        start = Offset(clampedLeft, gY - 4f * scale),
+                        end = Offset(clampedRight, gY - 4f * scale),
+                        strokeWidth = 4.dp.toPx()
+                    )
+
+                    // Cọc mốc ranh giới trái / phải của phạm vi 3 map
+                    if (zoneLeftPx in 0f..size.width) {
+                        drawLine(
+                            color = Color(0xFFFFEA00).copy(alpha = 0.85f),
+                            start = Offset(zoneLeftPx, gY - 76f * scale),
+                            end = Offset(zoneLeftPx, gY + 26f * scale),
+                            strokeWidth = 3.dp.toPx()
+                        )
+                    }
+                    if (zoneRightPx in 0f..size.width) {
+                        drawLine(
+                            color = Color(0xFFFFEA00).copy(alpha = 0.85f),
+                            start = Offset(zoneRightPx, gY - 76f * scale),
+                            end = Offset(zoneRightPx, gY + 26f * scale),
+                            strokeWidth = 3.dp.toPx()
+                        )
+                    }
+                }
+
+                // Khi người chơi đang nhấn giữ: hiện mũi tên chỉ xuống nhấp nháy Đỏ - Vàng + chữ "Đặt"
+                if (isHoldingBaseDrop) {
+                    val targetScreenX = (basePreviewWorldX - cameraWorldX) * scale
+                    val blinkPhase = 0.5f + 0.5f * sin(elapsedVisualSec * 16f)
+                    val bounceOffsetY = sin(elapsedVisualSec * 12f) * 6.dp.toPx()
+
+                    val fillCol = if (blinkPhase >= 0.5f) Color(0xFFFF1744) else Color(0xFFFFD600)
+                    val rimCol = if (blinkPhase >= 0.5f) Color(0xFFFFD600) else Color(0xFFFF1744)
+
+                    val tipY = gY - 10.dp.toPx() + bounceOffsetY
+                    val arrowW = 42.dp.toPx()
+                    val arrowH = 48.dp.toPx()
+                    val arrowTopY = tipY - arrowH
+
+                    val arrowPath = Path().apply {
+                        moveTo(targetScreenX - arrowW * 0.24f, arrowTopY)
+                        lineTo(targetScreenX + arrowW * 0.24f, arrowTopY)
+                        lineTo(targetScreenX + arrowW * 0.24f, arrowTopY + arrowH * 0.52f)
+                        lineTo(targetScreenX + arrowW * 0.50f, arrowTopY + arrowH * 0.52f)
+                        lineTo(targetScreenX, tipY)
+                        lineTo(targetScreenX - arrowW * 0.50f, arrowTopY + arrowH * 0.52f)
+                        lineTo(targetScreenX - arrowW * 0.24f, arrowTopY + arrowH * 0.52f)
+                        close()
+                    }
+
+                    // Vòng sáng định vị ngay tại điểm tiếp đất
+                    drawOval(
+                        color = fillCol.copy(alpha = 0.65f),
+                        topLeft = Offset(targetScreenX - 34.dp.toPx(), gY - 9.dp.toPx()),
+                        size = Size(68.dp.toPx(), 18.dp.toPx())
+                    )
+
+                    drawPath(
+                        path = arrowPath,
+                        color = TbcPalette.Ink,
+                        style = Stroke(width = 6.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
+                    )
+                    drawPath(
+                        path = arrowPath,
+                        color = fillCol
+                    )
+                    drawPath(
+                        path = arrowPath,
+                        color = rimCol,
+                        style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round)
+                    )
+
+                    drawIntoCanvas { composeCanvas ->
+                        val native = composeCanvas.nativeCanvas
+                        val labelY = arrowTopY - 10.dp.toPx()
+                        placeLabelOutlinePaint.textSize = 20.sp.toPx()
+                        placeLabelOutlinePaint.strokeWidth = 4.5.dp.toPx()
+
+                        placeLabelPaint.textSize = 20.sp.toPx()
+                        placeLabelPaint.color = if (blinkPhase >= 0.5f) {
+                            android.graphics.Color.rgb(255, 234, 0)
+                        } else {
+                            android.graphics.Color.rgb(255, 82, 82)
+                        }
+
+                        native.drawText("Đặt", targetScreenX, labelY, placeLabelOutlinePaint)
+                        native.drawText("Đặt", targetScreenX, labelY, placeLabelPaint)
+                    }
+                }
+            }
+
             if (floatingTexts.isNotEmpty()) {
                 drawIntoCanvas { composeCanvas ->
                     val native = composeCanvas.nativeCanvas
@@ -3243,6 +3564,24 @@ fun StoryGameScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFF140A04).copy(alpha = 0.88f * playerKoDarkenProgress))
+            )
+        }
+
+        // Nhắc nhở ngắn khi đang mở chế độ chọn vị trí đặt Base
+        AnimatedVisibility(
+            visible = isBasePlacementMode && outcome == BattleOutcome.ONGOING && !isPaused,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 74.dp)
+        ) {
+            TbcOutlinedText(
+                text = "NHẤN GIỮ VÀO VÙNG MẶT ĐẤT SÁNG ĐỂ ĐẶT BASE • THẢ TAY ĐỂ DỰNG",
+                fontSize = 12.sp,
+                fillColor = Color(0xFFFFEA00),
+                outlineColor = TbcPalette.Ink,
+                strokeWidthDp = 2.8.dp
             )
         }
 
@@ -3530,7 +3869,7 @@ fun StoryGameScreen(
 
         // Banner cảnh báo Boss đầu trận
         AnimatedVisibility(
-            visible = showBossIntroBanner && outcome == BattleOutcome.ONGOING && !isPaused,
+            visible = showBossIntroBanner && outcome == BattleOutcome.ONGOING && !isPaused && !isBasePlacementMode,
             enter = fadeIn(tween(250)) + scaleIn(initialScale = 0.88f),
             exit = fadeOut(tween(350)),
             modifier = Modifier
@@ -3554,7 +3893,7 @@ fun StoryGameScreen(
             }
         }
 
-        // Nút Base (Cọc Triệu Hồi) ở cạnh phải giữa màn hình
+        // Nút Base icon trần trụi (không khung) ở cạnh phải giữa màn hình
         AnimatedVisibility(
             visible = showMiddleRightBaseButton,
             enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.88f),
@@ -3567,22 +3906,17 @@ fun StoryGameScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (isTutorialMode && tutorialState.showBaseButtonArrow) {
-                    TutorialRightPointerBadge(label = "ĐẶT BASE!")
+                if (isTutorialMode && tutorialState.showBaseButtonArrow && !isBasePlacementMode) {
+                    TutorialRightPointerBadge(label = "CHẠM ĐỂ ĐẶT!")
                 }
 
-                BaseSummonActionButton(
+                NakedBaseActionButton(
                     iconBitmap = baseIconBitmap,
-                    currentHp = baseCurrentHp,
-                    maxHp = StoryPlayerPrefs.BASE_MAX_HP,
-                    enabled = !isPaused &&
-                        !anyBookOverlayOpen &&
-                        !isBaseDestroyed &&
-                        baseCurrentHp > 0 &&
-                        (!isTutorialMode ||
-                            tutorialState.step == TutorialStep.STEP_3_PLACE_BASE ||
-                            tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE),
-                    onClick = { handlePlaceBase() }
+                    isPlaced = isBasePlaced,
+                    isPlacementMode = isBasePlacementMode,
+                    isDestroyed = isBaseDestroyed || baseCurrentHp <= 0,
+                    cooldownRemainingSec = baseCooldownRemainingSec,
+                    onClick = { handleBaseIconPressed() }
                 )
             }
         }
@@ -3606,7 +3940,12 @@ fun StoryGameScreen(
                         cooldownRemainingSec = skillState.cooldownRemainingSec,
                         isSkillBuffActive = skillState.isBuffActive,
                         onOpenSkillOverlay = {
-                            if (outcome == BattleOutcome.ONGOING && !isPaused && !skillState.isCoolingDown && !isRedBookOverlayOpen) {
+                            if (outcome == BattleOutcome.ONGOING &&
+                                !isPaused &&
+                                !isBasePlacementMode &&
+                                !skillState.isCoolingDown &&
+                                !isRedBookOverlayOpen
+                            ) {
                                 touchMoveDirection = 0
                                 combatSfx.playSkillOpenSfx { storyAudio.playStoryTapSfx() }
                                 skillState = skillState.copy(
@@ -3674,6 +4013,7 @@ fun StoryGameScreen(
                                     if (outcome == BattleOutcome.ONGOING &&
                                         !isPaused &&
                                         !anyBookOverlayOpen &&
+                                        !isBasePlacementMode &&
                                         !isTutorialLockedSlot &&
                                         canSummonFromBase &&
                                         rawRemainingSec <= 0f &&
@@ -3769,6 +4109,7 @@ fun StoryGameScreen(
                             onOpenUpgradeOverlay = {
                                 if (outcome == BattleOutcome.ONGOING &&
                                     !isPaused &&
+                                    !isBasePlacementMode &&
                                     redBookCooldownRemainingSec <= 0f &&
                                     !skillState.isOverlayOpen
                                 ) {
@@ -3868,7 +4209,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 4B. Bảng nâng cấp Sách Đỏ (Nâng cấp tạm thời trong trận bằng NP)
+        // 4B. Bảng nâng cấp Sách Đỏ
         if (isRedBookOverlayOpen && outcome == BattleOutcome.ONGOING && !isPaused) {
             RedBookUpgradeOverlay(
                 baseCatSlots = normalCatSlots,
@@ -4070,7 +4411,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 10. Màn che tối dần sang đen khi nhấn XÁC NHẬN quay về chọn Stage (chế độ thường)
+        // 10. Màn che tối dần sang đen khi nhấn XÁC NHẬN quay về chọn Stage
         if (exitBlackoutAlpha > 0.001f) {
             LaunchedEffect(isExitingWithBlackout) {
                 if (isExitingWithBlackout) {
@@ -4089,98 +4430,122 @@ fun StoryGameScreen(
 }
 
 @Composable
-private fun BaseSummonActionButton(
+private fun NakedBaseActionButton(
     iconBitmap: ImageBitmap?,
-    currentHp: Int,
-    maxHp: Int,
-    enabled: Boolean,
+    isPlaced: Boolean,
+    isPlacementMode: Boolean,
+    isDestroyed: Boolean,
+    cooldownRemainingSec: Float,
     onClick: () -> Unit
 ) {
-    val isBroken = currentHp <= 0
-    val boxShape = RoundedCornerShape(14.dp)
+    val isCoolingDown = isPlaced && !isDestroyed && cooldownRemainingSec > 0f
+    val cooldownFraction = if (isCoolingDown) {
+        (cooldownRemainingSec / BASE_RECALL_COOLDOWN_SEC).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
-    Box(
+    val darkTintFilter = remember {
+        ColorFilter.colorMatrix(
+            ColorMatrix().apply {
+                setToScale(0.45f, 0.45f, 0.45f, 1f)
+            }
+        )
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier
-            .size(width = 66.dp, height = 74.dp)
-            .alpha(if (isBroken) 0.55f else 1f)
+            .alpha(if (isDestroyed) 0.45f else 1f)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
             )
     ) {
-        // Bóng đổ cứng kiểu truyện tranh
         Box(
-            modifier = Modifier
-                .matchParentSize()
-                .offset(x = 2.5.dp, y = 3.5.dp)
-                .clip(boxShape)
-                .background(TbcPalette.Ink)
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(boxShape)
-                .background(
-                    Brush.verticalGradient(
-                        colors = if (isBroken) {
-                            listOf(Color(0xFF4A2020), Color(0xFF2B1010))
-                        } else if (enabled) {
-                            listOf(TbcPalette.CreamTop, TbcPalette.CreamMid)
-                        } else {
-                            listOf(Color(0xFF9E9484), Color(0xFF7A7062))
-                        }
-                    )
-                )
-                .border(2.5.dp, TbcPalette.Ink, boxShape)
-                .padding(3.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .border(1.6.dp, if (isBroken) Color(0xFFFF5252) else TbcPalette.GoldMid, RoundedCornerShape(11.dp))
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.size(60.dp),
+            contentAlignment = Alignment.Center
         ) {
-            TbcOutlinedText(
-                text = if (isBroken) "HỎNG" else "BASE",
-                fontSize = 9.sp,
-                fillColor = if (isBroken) Color(0xFFFF6E6E) else TbcPalette.GoldTop,
-                outlineColor = TbcPalette.Ink,
-                strokeWidthDp = 2.dp
-            )
-
             if (iconBitmap != null) {
                 Image(
                     bitmap = iconBitmap,
                     contentDescription = "Base",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(36.dp)
+                    colorFilter = if (isDestroyed || isCoolingDown) darkTintFilter else null,
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF6D4C41))
-                        .border(1.5.dp, TbcPalette.Ink, RoundedCornerShape(6.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    TbcOutlinedText(
-                        text = "TOWER",
-                        fontSize = 7.5.sp,
-                        fillColor = Color.White,
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 1.6.dp
-                    )
-                }
+                TbcOutlinedText(
+                    text = "BASE",
+                    fontSize = 14.sp,
+                    fillColor = if (isDestroyed || isCoolingDown) Color.Gray else TbcPalette.GoldTop,
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 2.6.dp
+                )
             }
 
+            // Thanh cooldown 120s đè ngang icon khi đã đặt Base
+            if (isCoolingDown) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    TbcOutlinedText(
+                        text = "${ceil(cooldownRemainingSec).toInt()}s",
+                        fontSize = 11.sp,
+                        fillColor = Color(0xFFFFD54F),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.4.dp
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xDD140C06))
+                            .border(1.dp, TbcPalette.Ink, RoundedCornerShape(3.dp))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(1f - cooldownFraction)
+                                .background(Color(0xFF00E5FF))
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isDestroyed) {
             TbcOutlinedText(
-                text = if (isBroken) "0/$maxHp" else "$currentHp",
-                fontSize = 8.5.sp,
-                fillColor = if (isBroken) Color(0xFFFF8A80) else Color.White,
+                text = "HỎNG",
+                fontSize = 9.5.sp,
+                fillColor = Color(0xFFFF5252),
                 outlineColor = TbcPalette.Ink,
-                strokeWidthDp = 1.8.dp
+                strokeWidthDp = 2.2.dp
+            )
+        } else if (isPlacementMode) {
+            TbcOutlinedText(
+                text = "HỦY",
+                fontSize = 9.5.sp,
+                fillColor = Color(0xFFFF8A80),
+                outlineColor = TbcPalette.Ink,
+                strokeWidthDp = 2.2.dp
+            )
+        } else if (isPlaced && !isCoolingDown) {
+            TbcOutlinedText(
+                text = "THU HỒI",
+                fontSize = 9.5.sp,
+                fillColor = Color(0xFF69F0AE),
+                outlineColor = TbcPalette.Ink,
+                strokeWidthDp = 2.2.dp
             )
         }
     }
