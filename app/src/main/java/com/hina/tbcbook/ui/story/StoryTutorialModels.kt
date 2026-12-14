@@ -18,11 +18,13 @@ enum class TutorialStep {
     STEP_2_POST_KILL_DELAY,        // Delay 3s sau khi giết Doge
     STEP_3_CAMERA_TO_3_DOGES,      // 3 Doge đứng yên xuất hiện, camera lia vào con giữa 2s
     STEP_3_CAMERA_RETURN,          // Camera quay về người chơi
-    STEP_3_DIALOGUE,               // Màn tối mờ + ??? trao quyền năng (mở 5 slot + Cost 400/1500 đứng yên)
+    STEP_3_DIALOGUE,               // Màn tối mờ + ??? trao quyền năng (mở 5 slot tối màu + nút Base + Cost 400/1500)
+    STEP_3_PLACE_BASE,             // Mũi tên chỉ nút Base cạnh phải giữa màn hình -> nhấn để đặt Base lên mặt đất
+    STEP_3_BASE_PLACED_DIALOGUE,   // ??? giải thích cọc triệu hồi Base sau khi đặt xong
     STEP_3_SUMMON_AXE_CAT,         // Mũi tên chỉ Slot 3 (Axe Cat), slot khác là nút chết
-    STEP_3_FIGHT_3_DOGES,          // Gọi Axe Cat -> 3 Doge tiến lên; hạ xong Axe Cat đột tử & khóa 5 slot
+    STEP_3_FIGHT_3_DOGES,          // Gọi Axe Cat từ Base -> 3 Doge tiến lên; hạ xong Axe Cat đột tử & khóa 5 slot
     STEP_3_AXE_SUDDEN_DEATH_BEAT,  // Nhịp dừng ngắn sau khi Axe Cat đột tử
-    STEP_3_AXE_DEATH_DIALOGUE,     // Màn tối mờ + ??? giải thích cơ chế rót Cost liên tục
+    STEP_3_AXE_DEATH_DIALOGUE,     // Màn tối mờ + ??? giải thích cơ chế rót Cost + độ bền Base & Shop
     STEP_3_IDLE_5S,                // Quay lại gameplay, idle 5s
     STEP_4_NP_DROP_DIALOGUE,       // NP rơi phía trước + màn tối mờ + ??? thoại 2 khung
     STEP_4_COLLECT_NP,             // Quay lại gameplay, người chơi di chuyển tới nhặt NP
@@ -93,6 +95,8 @@ data class TutorialRuntimeState(
             TutorialStep.STEP_3_CAMERA_TO_3_DOGES,
             TutorialStep.STEP_3_CAMERA_RETURN,
             TutorialStep.STEP_3_DIALOGUE,
+            TutorialStep.STEP_3_PLACE_BASE,
+            TutorialStep.STEP_3_BASE_PLACED_DIALOGUE,
             TutorialStep.STEP_3_SUMMON_AXE_CAT,
             TutorialStep.STEP_3_AXE_SUDDEN_DEATH_BEAT,
             TutorialStep.STEP_3_AXE_DEATH_DIALOGUE,
@@ -122,6 +126,8 @@ data class TutorialRuntimeState(
     val showCostCounter: Boolean
         get() = when (step) {
             TutorialStep.STEP_3_DIALOGUE -> chatPageIndex >= 1
+            TutorialStep.STEP_3_PLACE_BASE,
+            TutorialStep.STEP_3_BASE_PLACED_DIALOGUE,
             TutorialStep.STEP_3_SUMMON_AXE_CAT,
             TutorialStep.STEP_3_FIGHT_3_DOGES,
             TutorialStep.STEP_3_AXE_SUDDEN_DEATH_BEAT,
@@ -140,6 +146,12 @@ data class TutorialRuntimeState(
 
     val showBottomCatSlots: Boolean
         get() = showCostCounter
+
+    val showBaseButton: Boolean
+        get() = showCostCounter
+
+    val showBaseButtonArrow: Boolean
+        get() = step == TutorialStep.STEP_3_PLACE_BASE
 
     val showRedBook: Boolean
         get() = when (step) {
@@ -221,9 +233,17 @@ object StoryTutorialScript {
         ),
         TutorialChatBoxPage(
             segments = listOf(
-                "Đã xong! Hãy gọi thử một đồng minh để hỗ trợ bạn nhé!"
+                "Đã xong! Trước khi gọi đồng minh, hãy chạm vào biểu tượng Cọc Triệu Hồi ở cạnh phải giữa màn hình để dựng căn cứ nhé!"
             ),
             actionOnEnter = TutorialChatAction.GRANT_SLOTS_AND_400_COST
+        )
+    )
+
+    fun step3BasePlacedPages(): List<TutorialChatBoxPage> = listOf(
+        TutorialChatBoxPage(
+            segments = listOf(
+                "Đồng minh của cậu sẽ xuất hiện từ cái cọc ấy, đừng để nó bị phá hủy nhé! Nếu không cả trận đó bạn sẽ không thể gọi đồng minh được đâu."
+            )
         )
     )
 
@@ -231,6 +251,18 @@ object StoryTutorialScript {
         TutorialChatBoxPage(
             segments = listOf(
                 "Nhưng cái gì cũng có giá của nó nhé, $username... tất nhiên tôi sẽ cho bạn cost vĩnh viễn rồi, nhưng tôi chỉ có thể rót cost cho bạn liên tục chứ không cho một cục được hihi."
+            )
+        ),
+        TutorialChatBoxPage(
+            segments = listOf(
+                "Cái base này sẽ không bao giờ được xây mới mỗi lần cậu sử dụng nó ở các trận chiến sắp tới.",
+                " Nếu muốn sửa nó thì hãy đến Shop của tôi để sửa nó nhé."
+            )
+        ),
+        TutorialChatBoxPage(
+            segments = listOf(
+                "Vì là người quen tôi lấy giá hời thôi... đừng trách tôi nhé...",
+                " Tôi vẫn chỉ muốn kiếm sống thôi."
             )
         )
     )
