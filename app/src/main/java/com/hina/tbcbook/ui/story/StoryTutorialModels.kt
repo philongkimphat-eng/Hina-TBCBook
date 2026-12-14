@@ -19,7 +19,7 @@ enum class TutorialStep {
     STEP_3_CAMERA_TO_3_DOGES,      // 3 Doge đứng yên xuất hiện, camera lia vào con giữa 2s
     STEP_3_CAMERA_RETURN,          // Camera quay về người chơi
     STEP_3_DIALOGUE,               // Màn tối mờ + ??? trao quyền năng (mở 5 slot tối màu + nút Base + Cost 400/1500)
-    STEP_3_PLACE_BASE,             // Mũi tên chỉ nút Base cạnh phải giữa màn hình -> nhấn để đặt Base lên mặt đất
+    STEP_3_PLACE_BASE,             // Mũi tên chỉ nút Base cạnh phải giữa màn hình -> nhấn giữ vùng sáng để đặt Base
     STEP_3_BASE_PLACED_DIALOGUE,   // ??? giải thích cọc triệu hồi Base sau khi đặt xong
     STEP_3_SUMMON_AXE_CAT,         // Mũi tên chỉ Slot 3 (Axe Cat), slot khác là nút chết
     STEP_3_FIGHT_3_DOGES,          // Gọi Axe Cat từ Base -> 3 Doge tiến lên; hạ xong Axe Cat đột tử & khóa 5 slot
@@ -233,7 +233,7 @@ object StoryTutorialScript {
         ),
         TutorialChatBoxPage(
             segments = listOf(
-                "Đã xong! Trước khi gọi đồng minh, hãy chạm vào biểu tượng Cọc Triệu Hồi ở cạnh phải giữa màn hình để dựng căn cứ nhé!"
+                "Đã xong! Trước khi gọi đồng minh, hãy chạm vào biểu tượng Base ở cạnh phải giữa màn hình rồi nhấn giữ lên vùng đất phát sáng để đặt cọc nhé!"
             ),
             actionOnEnter = TutorialChatAction.GRANT_SLOTS_AND_400_COST
         )
