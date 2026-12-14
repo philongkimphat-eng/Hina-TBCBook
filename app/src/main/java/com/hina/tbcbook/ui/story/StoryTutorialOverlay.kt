@@ -248,6 +248,74 @@ fun TutorialBounceArrowBadge(
 }
 
 @Composable
+fun TutorialRightPointerBadge(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "tbcRightPointerAnim")
+    val bounceX by infinite.animateFloat(
+        initialValue = -7f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 440, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tbcRightPointerBounce"
+    )
+
+    Row(
+        modifier = modifier
+            .wrapContentSize(unbounded = true)
+            .graphicsLayer { translationX = bounceX.dp.toPx() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(TbcPalette.WoodDark)
+                .border(2.dp, TbcPalette.GoldTop, RoundedCornerShape(7.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = label,
+                color = TbcPalette.GoldTop,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.4.sp
+            )
+        }
+
+        Canvas(modifier = Modifier.size(28.dp, 34.dp)) {
+            val w = size.width
+            val h = size.height
+            val arrowPath = Path().apply {
+                moveTo(w * 0.06f, h * 0.34f)
+                lineTo(w * 0.50f, h * 0.34f)
+                lineTo(w * 0.50f, h * 0.12f)
+                lineTo(w * 0.94f, h * 0.50f)
+                lineTo(w * 0.50f, h * 0.88f)
+                lineTo(w * 0.50f, h * 0.66f)
+                lineTo(w * 0.06f, h * 0.66f)
+                close()
+            }
+
+            drawPath(
+                path = arrowPath,
+                color = TbcPalette.Ink,
+                style = Stroke(width = 6.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
+            )
+            drawPath(
+                path = arrowPath,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(TbcPalette.GoldTop, TbcPalette.OrangeHot)
+                )
+            )
+        }
+    }
+}
+
+@Composable
 private fun TbcUnit089Chatbox(
     state: TutorialRuntimeState,
     guideIcon: ImageBitmap?,
@@ -298,7 +366,6 @@ private fun TbcUnit089Chatbox(
                 }
             )
     ) {
-        // Đổ bóng mực đen đặc trưng TBC
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -307,7 +374,6 @@ private fun TbcUnit089Chatbox(
                 .background(TbcPalette.Ink)
         )
 
-        // Thân hộp chat viền kép vàng đồng + nền giấy kem TBC
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -325,7 +391,6 @@ private fun TbcUnit089Chatbox(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Icon trần trụi & phóng to, không đóng khung viền
             if (guideIcon != null) {
                 Image(
                     bitmap = guideIcon,
