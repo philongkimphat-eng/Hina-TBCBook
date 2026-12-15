@@ -1,12 +1,22 @@
 package com.hina.tbcbook.ui.formation
 
 import android.graphics.Paint
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -43,12 +53,9 @@ import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 
 /**
  * Sân khấu trung tâm kiểu Blue Archive:
- * - 3 nhân vật đứng ở trung tâm màn hình trên 3 bệ đội hình.
- * - Không cắt khung (clip) để nhân vật quá cao như Eva Unit-02 hiển thị nguyên kích thước gốc tràn ra màn hình.
- * - Bahamut luôn hiển thị nhãn tên là username của người chơi.
- * - Ô giữa được đánh dấu là ô người chơi điều khiển.
- * - Chạm: mở danh sách đồng minh đứng để thay đổi.
- * - Nhấn giữ & kéo: di chuyển / hoán đổi nhân vật giữa các slot.
+ * - Áp dụng CÙNG MỘT hệ số tỷ lệ thực tế (sharedWorldScale) cho cả 3 nhân vật:
+ *   Eva Unit-02 cao vượt trội so với Crazed Bahamut Cat đúng như kích thước thật trong game,
+ *   vừa vặn trọn vẹn từ đầu tới chân trong khung spotlight mà không đè lên thanh TopBar.
  */
 @Composable
 fun FormationHeroStage(
@@ -77,17 +84,66 @@ fun FormationHeroStage(
         )
     }
 
-    // Không dùng .clip() ở container ngoài để sprite cao như Eva-02 tự do vươn lên trên màn hình
-    Box(
+    val infinite = rememberInfiniteTransition(label = "heroStageAura")
+    val pedestalPulse by infinite.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pedestalPulse"
+    )
+
+    // Đo kích thước gốc (raw animation bounds) của toàn bộ hero đã nạp để giữ tỷ lệ thật 1:1 giữa các con
+    val worldBoundsSummary = remember(heroWalkBundles.keys.toSet(), snapshot.heroSlots) {
+        var maxRawH = 380f // Trần chuẩn theo chiều cao thực của Eva Unit-02 trong game
+        var maxEquippedRawW = 210f
+        heroWalkBundles.values.forEach { bundle ->
+            val m = UnitAnimRenderer.measureCanonicalMetrics(bundle)
+            if (m.bodyBounds.height() > maxRawH) {
+                maxRawH = m.bodyBounds.height()
+            }
+        }
+        orderedSlots.forEach { slot ->
+            if (slot.isOccupied) {
+                heroWalkBundles["${slot.catId}_${slot.formIndex}"]?.let { bundle ->
+                    val m = UnitAnimRenderer.measureCanonicalMetrics(bundle)
+                    if (m.bodyBounds.width() > maxEquippedRawW) {
+                        maxEquippedRawW = m.bodyBounds.width()
+                    }
+                }
+            }
+        }
+        maxRawH to maxEquippedRawW
+    }
+
+    BoxWithConstraints(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter
     ) {
+        val stageHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(140f)
+        val stageWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(240f)
+        val columnWidthPx = ((stageWidthPx - with(density) { 56.dp.toPx() }) / 3f).coerceAtLeast(72f)
+
+        val groundBottomOffsetPx = with(density) { 26.dp.toPx() }
+        val topClearancePx = with(density) { 4.dp.toPx() }
+        val usableVerticalPx = (stageHeightPx - groundBottomOffsetPx - topClearancePx).coerceAtLeast(110f)
+
+        val (tallestRawHeight, widestEquippedRawWidth) = worldBoundsSummary
+        val scaleByHeight = usableVerticalPx / tallestRawHeight
+        val scaleByWidth = (columnWidthPx * 1.16f) / widestEquippedRawWidth
+
+        // Hệ số thu phóng đồng nhất cho mọi unit trên sân khấu -> giữ nguyên chênh lệch chiều cao thật trong game
+        val sharedWorldScale = minOf(scaleByHeight, scaleByWidth)
+            .coerceIn(0.26f * density.density, 1.15f * density.density)
+
         // Sàn đội hình chiến thuật phía dưới chân 3 nhân vật
         Canvas(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(0.94f)
-                .height(86.dp)
+                .height(74.dp)
         ) {
             val w = size.width
             val h = size.height
@@ -157,6 +213,8 @@ fun FormationHeroStage(
                     badgeLabel = badgeLabel,
                     walkBundle = bundle,
                     walkFrame = walkFrame,
+                    sharedWorldScale = sharedWorldScale,
+                    pedestalPulse = pedestalPulse,
                     isBeingDragged = isBeingDragged,
                     dragOffset = if (isBeingDragged) dragDelta else Offset.Zero,
                     isDropHovered = isDropHovered,
@@ -235,6 +293,8 @@ private fun HeroStageColumn(
     badgeLabel: String,
     walkBundle: UnitAnimBundle?,
     walkFrame: Float,
+    sharedWorldScale: Float,
+    pedestalPulse: Float,
     isBeingDragged: Boolean,
     dragOffset: Offset,
     isDropHovered: Boolean,
@@ -252,12 +312,23 @@ private fun HeroStageColumn(
     }
     var myBoundsInRoot by remember(slot.slotIndex) { mutableStateOf(Rect.Zero) }
 
+    val interaction = remember { MutableInteractionSource() }
+    val isPressed by interaction.collectIsPressedAsState()
+    val tapBounce by animateFloatAsState(
+        targetValue = if (isPressed && !isBeingDragged) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "heroTapBounce"
+    )
+
     val skewPx = with(density) { 8.dp.toPx() }
     val plateShape = remember(skewPx) { tbcSlantedShape(skewPx) }
 
-    // KHÔNG dùng .clip() để Eva Unit-02 cao tràn ra ngoài thoải mái
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = tapBounce
+                scaleY = tapBounce
+            }
             .onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
                 myBoundsInRoot = b
@@ -278,19 +349,19 @@ private fun HeroStageColumn(
                 )
             }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 onClick = onTap
             )
-            .padding(bottom = 10.dp),
+            .padding(bottom = 8.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         // 1. Đĩa bệ đứng kiểu Blue Archive dưới chân nhân vật
         Canvas(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth(0.78f)
-                .height(34.dp)
+                .fillMaxWidth(0.76f)
+                .height(32.dp)
         ) {
             val ringColor = when {
                 isDropHovered -> TbcPalette.GreenTop
@@ -299,9 +370,14 @@ private fun HeroStageColumn(
                 isCenterControl -> TbcPalette.GoldMid
                 else -> TbcPalette.CreamBot
             }
-            // Vòng ngoài elip
+            val pulseAlpha = if (isCenterControl || isDropHovered) {
+                (0.24f * pedestalPulse).coerceIn(0.16f, 0.42f)
+            } else {
+                0.22f
+            }
+
             drawOval(
-                color = ringColor.copy(alpha = if (isDropHovered || isBeingDragged) 0.45f else 0.24f),
+                color = ringColor.copy(alpha = if (isDropHovered || isBeingDragged) 0.45f else pulseAlpha),
                 topLeft = Offset(0f, size.height * 0.18f),
                 size = Size(size.width, size.height * 0.72f)
             )
@@ -311,7 +387,6 @@ private fun HeroStageColumn(
                 size = Size(size.width, size.height * 0.72f),
                 style = Stroke(width = if (isCenterControl || isDropHovered) 2.8.dp.toPx() else 2.dp.toPx())
             )
-            // Vòng lõi trong
             drawOval(
                 color = TbcPalette.Ink.copy(alpha = 0.65f),
                 topLeft = Offset(size.width * 0.16f, size.height * 0.30f),
@@ -319,24 +394,24 @@ private fun HeroStageColumn(
             )
         }
 
-        // 2. Nhân vật đứng chạy animation WALK (tỷ lệ gốc, không ép nhỏ theo chiều cao để Eva-02 tràn tự nhiên)
+        // 2. Nhân vật đứng chạy animation WALK với sharedWorldScale đồng nhất
         if (!isUnlocked) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 18.dp),
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 36.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(TbcPalette.WoodDark.copy(alpha = 0.9f))
                         .border(2.dp, TbcPalette.Ink, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "🔒", fontSize = 20.sp)
+                    Text(text = "🔒", fontSize = 19.sp)
                 }
             }
         } else if (slot.isOccupied && walkBundle != null && metrics != null) {
@@ -346,8 +421,8 @@ private fun HeroStageColumn(
                     .graphicsLayer {
                         translationX = dragOffset.x
                         translationY = dragOffset.y - (if (isBeingDragged) 14.dp.toPx() else 0f)
-                        scaleX = if (isBeingDragged) 1.08f else 1f
-                        scaleY = if (isBeingDragged) 1.08f else 1f
+                        scaleX = if (isBeingDragged) 1.06f else 1f
+                        scaleY = if (isBeingDragged) 1.06f else 1f
                     }
             ) {
                 val walkAnim = walkBundle.animations[AnimType.WALK]
@@ -356,16 +431,10 @@ private fun HeroStageColumn(
                 val totalF = (walkAnim?.totalFrames ?: 1).coerceAtLeast(1)
                 val frame = walkFrame % totalF
 
-                // Tính scale theo chiều ngang chuẩn thay vì bóp nghẹt theo chiều cao của Eva-02
-                val bw = metrics.bodyBounds.width().coerceAtLeast(56f)
-                val referenceWidth = bw.coerceAtMost(210f)
-                val baseScale = ((size.width * 0.72f) / referenceWidth)
-                    .coerceIn(0.42f * density.density, 1.35f * density.density)
-
-                val groundY = size.height - 20.dp.toPx()
+                val groundY = size.height - 18.dp.toPx()
                 val centerX = size.width * 0.50f
-                val originX = centerX + metrics.anchorOffsetX * baseScale
-                val originY = groundY - metrics.bodyBounds.bottom * baseScale
+                val originX = centerX + metrics.anchorOffsetX * sharedWorldScale
+                val originY = groundY - metrics.bodyBounds.bottom * sharedWorldScale
 
                 drawIntoCanvas { c ->
                     UnitAnimRenderer.drawUnitFrame(
@@ -375,7 +444,7 @@ private fun HeroStageColumn(
                         frame = frame,
                         originX = originX,
                         originY = originY,
-                        renderScale = baseScale,
+                        renderScale = sharedWorldScale,
                         flipHorizontal = true,
                         paint = unitPaint
                     )
@@ -384,7 +453,8 @@ private fun HeroStageColumn(
         } else if (slot.isOccupied) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 42.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(TbcPalette.WoodDark)
                     .border(2.dp, TbcPalette.GoldMid, RoundedCornerShape(8.dp))
@@ -401,17 +471,17 @@ private fun HeroStageColumn(
             // Ô trống đã mở khóa (ví dụ Ô Trái sau khi xong Tutorial)
             Column(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 14.dp)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 38.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(TbcPalette.WoodDark.copy(alpha = 0.78f))
+                    .background(TbcPalette.WoodDark.copy(alpha = 0.82f))
                     .border(2.dp, TbcPalette.GoldMid, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 11.dp, vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 TbcOutlinedText(
                     text = "+ THÊM ĐỒNG MINH",
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fillColor = TbcPalette.GoldTop,
                     strokeWidthDp = 2.2.dp
                 )
@@ -422,11 +492,10 @@ private fun HeroStageColumn(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .offset(y = 6.dp),
+                .offset(y = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Nhãn "ĐIỀU KHIỂN" cố định ở ô trung tâm
             if (isCenterControl) {
                 Box(
                     modifier = Modifier
@@ -438,13 +507,12 @@ private fun HeroStageColumn(
                     Text(
                         text = "★ ĐIỀU KHIỂN",
                         color = Color.White,
-                        fontSize = 8.sp,
+                        fontSize = 7.5.sp,
                         fontWeight = FontWeight.Black
                     )
                 }
             }
 
-            // Bảng tên nhân vật (Bahamut luôn hiện username người chơi)
             Box(
                 modifier = Modifier
                     .clip(plateShape)
@@ -465,11 +533,11 @@ private fun HeroStageColumn(
                         }
                     )
                     .border(2.dp, TbcPalette.Ink, plateShape)
-                    .padding(horizontal = 12.dp, vertical = 2.5.dp)
+                    .padding(horizontal = 11.dp, vertical = 2.dp)
             ) {
                 TbcOutlinedText(
                     text = badgeLabel,
-                    fontSize = if (isBahamut || isCenterControl) 10.5.sp else 9.sp,
+                    fontSize = if (isBahamut || isCenterControl) 10.sp else 8.5.sp,
                     fillColor = when {
                         isBahamut -> Color.White
                         isCenterControl -> TbcPalette.GoldTop
