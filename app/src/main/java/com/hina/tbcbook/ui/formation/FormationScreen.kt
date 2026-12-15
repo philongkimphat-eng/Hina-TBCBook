@@ -49,6 +49,7 @@ fun FormationScreen(
     onHome: () -> Unit,
     onConfirmProceed: (() -> Unit)? = null,
     onOpenShop: () -> Unit = {},
+    onHighRarityShopRolled: (List<ShopOfferItem>, Long) -> Unit = { _, _ -> },
     playerUsername: String = ""
 ) {
     val context = LocalContext.current
@@ -62,6 +63,7 @@ fun FormationScreen(
     var snapshot by remember(catGroups) { mutableStateOf(initialSnapshot) }
 
     // Trạng thái các bảng chọn nổi (popup) kèm bộ nhớ đệm để hoạt ảnh đóng mượt mà
+    var isShopModalOpen by remember { mutableStateOf(false) }
     var pickerHeroSlotIndex by remember { mutableIntStateOf(-1) }
     var pickerCatSlotIndex by remember { mutableIntStateOf(-1) }
     var pendingUnlockCatId by remember { mutableStateOf<Int?>(null) }
@@ -134,13 +136,14 @@ fun FormationScreen(
         selectableHeroPool.forEach { (id, form) -> ensureUnitIcon(id, form) }
     }
 
-    // Nạp animation WALK cho 3 nhân vật đứng và pool nhân vật để giữ tỷ lệ kích thước thật đồng nhất
+    // Nạp animation WALK/IDLE cho 3 nhân vật đứng, pool nhân vật và chủ quầy Nina (089 form 2)
     val heroWalkBundles = remember { mutableStateMapOf<String, UnitAnimBundle>() }
-    LaunchedEffect(snapshot.heroSlots, selectableHeroPool, animLoader) {
+    LaunchedEffect(snapshot.heroSlots, selectableHeroPool, isShopModalOpen, animLoader) {
         if (animLoader == null) return@LaunchedEffect
         val pairsToLoad = buildSet {
             snapshot.heroSlots.filter { it.isOccupied }.forEach { add(it.catId to it.formIndex) }
             selectableHeroPool.forEach { add(it) }
+            add(MysteryShopRules.SHOPKEEPER_NINA_ID to MysteryShopRules.SHOPKEEPER_NINA_FORM)
         }
         for ((catId, formIndex) in pairsToLoad) {
             val key = "${catId}_${formIndex}"
@@ -208,6 +211,7 @@ fun FormationScreen(
         when {
             pendingUnlockCatId != null -> pendingUnlockCatId = null
             inspectedUnit != null -> inspectedUnit = null
+            isShopModalOpen -> isShopModalOpen = false
             pickerHeroSlotIndex >= 0 -> pickerHeroSlotIndex = -1
             pickerCatSlotIndex >= 0 -> pickerCatSlotIndex = -1
             else -> cancelAndRevertChanges()
@@ -229,8 +233,9 @@ fun FormationScreen(
                 totalXp = snapshot.totalXp,
                 onOpenShop = {
                     LobbyMediaManager.playButtonClick(context)
+                    snapshot = repository.loadSnapshot(catGroups)
+                    isShopModalOpen = true
                     onOpenShop()
-                    toastMessage = "SHOP — Sắp mở khóa ở bản cập nhật tới!"
                 },
                 onConfirmDone = { confirmAndDone() },
                 onCancelBack = { cancelAndRevertChanges() },
@@ -280,7 +285,25 @@ fun FormationScreen(
             )
         }
 
-        // 3. Bảng chọn Đồng Minh Slot (có hoạt ảnh bật mở & đóng mượt)
+        // 3. Quầy hàng ??? Shop của Nina (mở khi bấm nút SHOP)
+        val ninaBundle = heroWalkBundles["${MysteryShopRules.SHOPKEEPER_NINA_ID}_${MysteryShopRules.SHOPKEEPER_NINA_FORM}"]
+            ?: heroWalkBundles["${MysteryShopRules.SHOPKEEPER_NINA_ID}_0"]
+        MysteryShopModal(
+            visible = isShopModalOpen,
+            snapshot = snapshot,
+            repository = repository,
+            catGroups = catGroups,
+            iconCache = iconCache,
+            ninaBundle = ninaBundle,
+            animFrame = heroWalkFrame,
+            onEnsureIcon = { id, form -> ensureUnitIcon(id, form) },
+            onSnapshotChanged = { updated -> snapshot = updated },
+            onHighRarityRolled = onHighRarityShopRolled,
+            onShowToast = { msg -> toastMessage = msg },
+            onDismiss = { isShopModalOpen = false }
+        )
+
+        // 4. Bảng chọn Đồng Minh Slot (có hoạt ảnh bật mở & đóng mượt)
         CatSlotAllyPickerModal(
             visible = pickerCatSlotIndex >= 0,
             targetSlotIndex = pickerCatSlotIndex,
@@ -316,7 +339,7 @@ fun FormationScreen(
             }
         )
 
-        // 4. Bảng chọn Đồng Minh Đứng (có hoạt ảnh bật mở & đóng mượt)
+        // 5. Bảng chọn Đồng Minh Đứng (có hoạt ảnh bật mở & đóng mượt)
         HeroAllyPickerModal(
             visible = pickerHeroSlotIndex >= 0,
             targetHeroSlotIndex = pickerHeroSlotIndex,
@@ -341,7 +364,7 @@ fun FormationScreen(
             }
         )
 
-        // 5. Hộp thoại mở khóa mèo Normal bằng 5,000 XP
+        // 6. Hộp thoại mở khóa mèo Normal bằng 5,000 XP
         val unlockName = resolveUnitName(lastUnlockCatId, 0)
         UnlockNormalCatModal(
             visible = pendingUnlockCatId != null,
@@ -364,7 +387,7 @@ fun FormationScreen(
             }
         )
 
-        // 6. Hộp thoại xem chỉ số Level 1 & đổi Form
+        // 7. Hộp thoại xem chỉ số Level 1 & đổi Form
         UnitStatsFormInspectModal(
             visible = inspectedUnit != null,
             catId = lastInspectedUnit.first,
@@ -383,7 +406,7 @@ fun FormationScreen(
             }
         )
 
-        // 7. Toast thông báo
+        // 8. Toast thông báo
         AnimatedVisibility(
             visible = toastMessage != null,
             enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
