@@ -61,6 +61,7 @@ fun FormationScreen(
 
     val initialSnapshot = remember(catGroups) { repository.loadSnapshot(catGroups) }
     var snapshot by remember(catGroups) { mutableStateOf(initialSnapshot) }
+    BindMysteryShopNotifications(repository = repository, snapshot = snapshot, catGroups = catGroups)
 
     // Trạng thái các bảng chọn nổi (popup) kèm bộ nhớ đệm để hoạt ảnh đóng mượt mà
     var isShopModalOpen by remember { mutableStateOf(false) }
