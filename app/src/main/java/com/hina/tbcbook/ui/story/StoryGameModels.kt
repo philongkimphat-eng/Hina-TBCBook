@@ -1410,4 +1410,16 @@ object StoryProgressionManager {
             )
         }
     }
+    fun getBattleStakeMaxHp(): Int = StoryPlayerPrefs.BASE_MAX_HP
+
+    fun getBattleStakeHp(context: Context): Int =
+        StoryPlayerPrefs.getBaseCurrentHp(context)
+
+    fun setBattleStakeHp(context: Context, currentHp: Int): Int =
+        StoryPlayerPrefs.setBaseCurrentHp(context, currentHp)
+
+    fun repairBattleStakeWithCatfood(
+        context: Context,
+        allCatGroups: List<CatGroup> = emptyList()
+    ): Boolean = repo(context).repairBattleStakeWithCatfood(allCatGroups).second
 }
