@@ -7,6 +7,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,29 +16,28 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hina.tbcbook.ui.common.TbcOutlinedText
-import com.hina.tbcbook.ui.common.TbcPalette
-import java.util.Locale
-import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * Hiệu ứng Cảnh báo Boss 4 giây đầu trận:
- * - 0.00s -> 0.55s: Đầu lâu mặt quỷ cách điệu (vẽ Canvas) hiện lên với hào quang đỏ sẫm & tàn lửa.
- * - 0.50s -> 1.35s: Hai hốc mắt lóe sáng và bắn tia sáng ngang ra 2 bên rồi tắt dần.
- * - 1.15s -> 2.35s: Dòng chữ cảnh báo & tên Boss dần hiện ra phía dưới đầu lâu.
- * - 2.45s -> 3.45s: Vết chém ngang ở trung tâm nở rộng và ép dẹt toàn bộ chữ.
- * - 3.40s -> 4.00s: Toàn bộ mặt quỷ và tàn lửa tan biến vào không trung.
+ * Cảnh báo Boss nhỏ gọn (3.85s):
+ * - 0.00s -> 0.55s: Lóe sáng 4 cánh + vòng sóng mỏng; biểu tượng mặt quỷ trắng nhỏ gọn
+ *                   và 2 dòng chữ (Tên Boss + mô tả) hiện lên ngay dưới thanh HUD.
+ * - 0.55s -> 2.55s: Giữ ổn định với quầng sáng đỏ nhẹ sau mặt quỷ.
+ * - 2.55s -> 3.05s: Mặt quỷ lóe sáng nhẹ và tan biến trước.
+ * - 3.05s -> 3.85s: Vết chém nhọn 2 đầu (lõi đen viền đỏ) cắt ngang giữa chữ,
+ *                   ép dẹt chữ theo chiều dọc rồi khép lại biến mất.
  */
 @Composable
 fun StoryBossWarningOverlay(
@@ -51,7 +51,6 @@ fun StoryBossWarningOverlay(
     val context = LocalContext.current
     val timeline = remember { Animatable(0f) }
 
-    // Tự động nạp & phát SFX từ assets/battle/sfx/boss_warning.ogg (.mp3/.wav)
     DisposableEffect(visible) {
         val player = if (visible && !isMuted) {
             createBossWarningMediaPlayer(context)?.apply {
@@ -79,392 +78,294 @@ fun StoryBossWarningOverlay(
         )
     }
 
-    val tSec = timeline.value * 4.0f
+    val totalSec = BOSS_WARNING_DURATION_MS / 1000f
+    val tSec = timeline.value * totalSec
 
-    // Pha 1: Mặt quỷ xuất hiện (0.00s -> 0.55s)
-    val skullAppearP = (tSec / 0.55f).coerceIn(0f, 1f)
-    val skullEnterScale = 1.38f - 0.38f * (1f - (1f - skullAppearP).pow(3f))
+    // Pha 1: Lóe sáng + mặt quỷ & chữ xuất hiện (0.00s -> 0.55s)
+    val enterP = (tSec / 0.45f).coerceIn(0f, 1f)
+    val smoothEnter = 1f - (1f - enterP).pow(3f)
 
-    // Pha 2: Hai hốc mắt lóe tia sáng ngang 2 bên rồi tắt (0.50s -> 1.35s)
-    val eyeBeamP = ((tSec - 0.50f) / 0.85f).coerceIn(0f, 1f)
-    val eyeBeamIntensity = if (eyeBeamP in 0.001f..0.999f) {
-        sin(eyeBeamP * Math.PI).toFloat().pow(0.72f)
-    } else {
-        0f
-    }
-    val eyeBeamReach = (eyeBeamP / 0.42f).coerceIn(0f, 1f)
-
-    // Pha 3: Chữ dần hiện ra phía dưới đầu lâu (1.15s -> 2.35s)
-    val textRevealP = ((tSec - 1.15f) / 1.20f).coerceIn(0f, 1f)
-    val smoothTextReveal = textRevealP * textRevealP * (3f - 2f * textRevealP)
-
-    // Pha 4: Vết gạch ngang trung tâm nở ra và ép hẹp toàn bộ chữ (2.45s -> 3.45s)
-    val slashExpandP = ((tSec - 2.45f) / 0.32f).coerceIn(0f, 1f)
-    val textCrushP = ((tSec - 2.74f) / 0.52f).coerceIn(0f, 1f)
-    val slashCloseP = ((tSec - 3.22f) / 0.24f).coerceIn(0f, 1f)
-
-    val textVerticalScale = (1f - textCrushP * textCrushP).coerceIn(0f, 1f)
-    val textHorizontalStretch = 1f + textCrushP * 0.16f
-    val textVisibleAlpha = if (tSec < 1.15f) {
-        0f
-    } else {
-        (1f - ((textCrushP - 0.72f) / 0.28f).coerceIn(0f, 1f))
-    }
-
-    // Pha 5: Tan biến hoàn toàn (3.40s -> 4.00s)
-    val dissolveP = ((tSec - 3.40f) / 0.60f).coerceIn(0f, 1f)
-    val masterAlpha = (skullAppearP * (1f - dissolveP)).coerceIn(0f, 1f)
-    val dissolveRiseDp = dissolveP * 22f
-    val dissolveScale = 1f + dissolveP * 0.12f
-
-    val microTremorX = if (tSec in 0.45f..1.35f) {
-        sin(tSec * 58f) * 2.5f * eyeBeamIntensity
+    val burstP = (tSec / 0.52f).coerceIn(0f, 1f)
+    val burstAlpha = if (burstP in 0.001f..0.999f) {
+        sin(burstP * Math.PI).toFloat().pow(0.75f)
     } else {
         0f
     }
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
+    // Pha 2: Mặt quỷ lóe nhẹ rồi biến mất trước (2.55s -> 3.05s)
+    val iconExitP = ((tSec - 2.55f) / 0.50f).coerceIn(0f, 1f)
+    val iconExitFlash = if (iconExitP in 0.05f..0.65f) {
+        sin(((iconExitP - 0.05f) / 0.60f) * Math.PI).toFloat()
+    } else {
+        0f
+    }
+    val iconAlpha = (smoothEnter * (1f - iconExitP)).coerceIn(0f, 1f)
+    val iconScale = (0.82f + 0.18f * smoothEnter) + iconExitFlash * 0.14f
+
+    // Pha 3: Vết chém nhọn 2 đầu cắt ngang & ép dẹt chữ (3.05s -> 3.85s)
+    val slashGrowP = ((tSec - 3.05f) / 0.24f).coerceIn(0f, 1f)
+    val textSquashP = ((tSec - 3.22f) / 0.40f).coerceIn(0f, 1f)
+    val slashCloseP = ((tSec - 3.58f) / 0.27f).coerceIn(0f, 1f)
+
+    val textScaleY = (1f - textSquashP * textSquashP).coerceIn(0f, 1f)
+    val textScaleX = (0.94f + 0.06f * smoothEnter) + textSquashP * 0.10f
+    val textAlpha = (smoothEnter * (1f - ((textSquashP - 0.78f) / 0.22f).coerceIn(0f, 1f)))
+        .coerceIn(0f, 1f)
+
+    val auraPulse = 0.82f + 0.18f * sin(tSec * 5.5f)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 64.dp), // Nằm gọn bên dưới nút Pause & đồng hồ 05:00
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Lớp Canvas vẽ hào quang tối nền, đầu lâu mặt quỷ, tia sáng mắt & tàn lửa
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    alpha = masterAlpha
-                }
+        // 1. Biểu tượng mặt quỷ trắng nhỏ gọn + hiệu ứng lóe sáng mở đầu
+        Box(
+            modifier = Modifier.size(width = 180.dp, height = 46.dp),
+            contentAlignment = Alignment.Center
         ) {
-            val cx = size.width * 0.5f + microTremorX.dp.toPx()
-            val skullCy = size.height * 0.27f - dissolveRiseDp.dp.toPx()
-            val unit = (size.minDimension * 0.145f) * skullEnterScale * dissolveScale
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.54f
+                val u = 15.dp.toPx() * iconScale
 
-            // Hào quang tối đỏ sẫm tập trung sau đầu lâu
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xB8240308),
-                        Color(0x66120205),
-                        Color.Transparent
-                    ),
-                    center = Offset(cx, skullCy + unit * 0.35f),
-                    radius = size.width * 0.52f
-                ),
-                size = size
-            )
+                // Quầng sáng đỏ nhẹ phía sau mặt quỷ
+                if (iconAlpha > 0.01f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0x99FF1744).copy(alpha = 0.65f * iconAlpha * auraPulse),
+                                Color(0x33D50000).copy(alpha = 0.30f * iconAlpha),
+                                Color.Transparent
+                            ),
+                            center = Offset(cx, cy),
+                            radius = u * 2.1f
+                        ),
+                        radius = u * 2.1f,
+                        center = Offset(cx, cy)
+                    )
+                }
 
-            // Hạt tàn lửa bay lên xung quanh mặt quỷ
-            for (i in 0 until 14) {
-                val angle = (i * 0.47f) + tSec * 1.4f
-                val radiusX = unit * (1.15f + (i % 4) * 0.38f)
-                val emberX = cx + cos(angle) * radiusX
-                val floatProgress = ((tSec * 0.55f + i * 0.13f) % 1f)
-                val emberY = skullCy + unit * 0.8f - floatProgress * unit * 2.4f
-                val emberAlpha = sin(floatProgress * Math.PI).toFloat().coerceIn(0f, 1f) * 0.78f
-                val emberR = (2.2f + (i % 3) * 1.1f).dp.toPx()
+                // Vòng sóng xung kích + tia lóe sáng ngang khi mới xuất hiện
+                if (burstAlpha > 0.01f) {
+                    val ringRadius = (10.dp.toPx() + 44.dp.toPx() * burstP)
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.45f * burstAlpha),
+                        radius = ringRadius,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
 
-                drawCircle(
-                    color = if (i % 2 == 0) {
-                        Color(0xFFFF5252).copy(alpha = emberAlpha)
-                    } else {
-                        Color(0xFFFFD54F).copy(alpha = emberAlpha)
-                    },
-                    radius = emberR,
-                    center = Offset(emberX, emberY)
-                )
-            }
+                    val streakHalfW = 86.dp.toPx() * (0.35f + 0.65f * burstP)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.75f * burstAlpha),
+                                Color.Transparent
+                            ),
+                            startX = cx - streakHalfW,
+                            endX = cx + streakHalfW
+                        ),
+                        topLeft = Offset(cx - streakHalfW, cy - 1.5.dp.toPx()),
+                        size = Size(streakHalfW * 2f, 3.dp.toPx())
+                    )
+                }
 
-            // 1. Cặp sừng quỷ uốn cong đối xứng 2 bên
-            val leftHorn = Path().apply {
-                moveTo(cx - unit * 0.46f, skullCy - unit * 0.38f)
-                cubicTo(
-                    cx - unit * 1.18f, skullCy - unit * 0.46f,
-                    cx - unit * 1.32f, skullCy - unit * 1.08f,
-                    cx - unit * 0.84f, skullCy - unit * 1.36f
-                )
-                cubicTo(
-                    cx - unit * 0.94f, skullCy - unit * 0.94f,
-                    cx - unit * 0.78f, skullCy - unit * 0.68f,
-                    cx - unit * 0.28f, skullCy - unit * 0.58f
-                )
-                close()
-            }
-            val rightHorn = Path().apply {
-                moveTo(cx + unit * 0.46f, skullCy - unit * 0.38f)
-                cubicTo(
-                    cx + unit * 1.18f, skullCy - unit * 0.46f,
-                    cx + unit * 1.32f, skullCy - unit * 1.08f,
-                    cx + unit * 0.84f, skullCy - unit * 1.36f
-                )
-                cubicTo(
-                    cx + unit * 0.94f, skullCy - unit * 0.94f,
-                    cx + unit * 0.78f, skullCy - unit * 0.68f,
-                    cx + unit * 0.28f, skullCy - unit * 0.58f
-                )
-                close()
-            }
+                // Mặt quỷ trắng tối giản (phong cách Guardian Tales)
+                if (iconAlpha > 0.01f) {
+                    val demonHead = Path().apply {
+                        // Đỉnh đầu tròn
+                        moveTo(cx - u * 0.46f, cy - u * 0.46f)
+                        cubicTo(
+                            cx - u * 0.22f, cy - u * 0.62f,
+                            cx + u * 0.22f, cy - u * 0.62f,
+                            cx + u * 0.46f, cy - u * 0.46f
+                        )
+                        // Sừng phải uốn cong lên
+                        cubicTo(
+                            cx + u * 0.88f, cy - u * 0.56f,
+                            cx + u * 0.96f, cy - u * 0.96f,
+                            cx + u * 0.64f, cy - u * 1.16f
+                        )
+                        cubicTo(
+                            cx + u * 0.72f, cy - u * 0.86f,
+                            cx + u * 0.62f, cy - u * 0.68f,
+                            cx + u * 0.34f, cy - u * 0.56f
+                        )
+                        // Má phải & cằm thuôn gọn
+                        moveTo(cx + u * 0.46f, cy - u * 0.46f)
+                        cubicTo(
+                            cx + u * 0.76f, cy - u * 0.24f,
+                            cx + u * 0.74f, cy + u * 0.24f,
+                            cx + u * 0.42f, cy + u * 0.48f
+                        )
+                        cubicTo(
+                            cx + u * 0.20f, cy + u * 0.64f,
+                            cx - u * 0.20f, cy + u * 0.64f,
+                            cx - u * 0.42f, cy + u * 0.48f
+                        )
+                        // Má trái
+                        cubicTo(
+                            cx - u * 0.74f, cy + u * 0.24f,
+                            cx - u * 0.76f, cy - u * 0.24f,
+                            cx - u * 0.46f, cy - u * 0.46f
+                        )
+                        // Sừng trái uốn cong lên
+                        cubicTo(
+                            cx - u * 0.88f, cy - u * 0.56f,
+                            cx - u * 0.96f, cy - u * 0.96f,
+                            cx - u * 0.64f, cy - u * 1.16f
+                        )
+                        cubicTo(
+                            cx - u * 0.72f, cy - u * 0.86f,
+                            cx - u * 0.62f, cy - u * 0.68f,
+                            cx - u * 0.34f, cy - u * 0.56f
+                        )
+                        close()
+                    }
 
-            val hornBrush = Brush.verticalGradient(
-                colors = listOf(Color(0xFFFF5252), Color(0xFF7F0000), Color(0xFF210408)),
-                startY = skullCy - unit * 1.36f,
-                endY = skullCy - unit * 0.35f
-            )
-            drawPath(leftHorn, brush = hornBrush)
-            drawPath(leftHorn, color = TbcPalette.Ink, style = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round))
-            drawPath(rightHorn, brush = hornBrush)
-            drawPath(rightHorn, color = TbcPalette.Ink, style = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round))
+                    // Đổ bóng mềm phía sau biểu tượng trắng
+                    drawPath(
+                        path = demonHead,
+                        color = Color(0x991A0308).copy(alpha = 0.65f * iconAlpha),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                    drawPath(
+                        path = demonHead,
+                        color = Color.White.copy(alpha = iconAlpha)
+                    )
 
-            // 2. Hộp sọ mặt quỷ cách điệu (gò má góc cạnh + hàm răng nanh)
-            val jawClench = sin(tSec * 9f) * unit * 0.025f
-            val skullPath = Path().apply {
-                moveTo(cx, skullCy - unit * 0.74f)
-                cubicTo(
-                    cx + unit * 0.58f, skullCy - unit * 0.74f,
-                    cx + unit * 0.82f, skullCy - unit * 0.34f,
-                    cx + unit * 0.72f, skullCy + unit * 0.06f
-                )
-                // Gò má phải nhọn
-                lineTo(cx + unit * 0.86f, skullCy + unit * 0.24f)
-                lineTo(cx + unit * 0.54f, skullCy + unit * 0.44f)
-                // Hàm dưới & răng nanh
-                lineTo(cx + unit * 0.42f, skullCy + unit * 0.78f + jawClench)
-                lineTo(cx + unit * 0.24f, skullCy + unit * 0.64f + jawClench)
-                lineTo(cx + unit * 0.12f, skullCy + unit * 0.82f + jawClench)
-                lineTo(cx, skullCy + unit * 0.68f + jawClench)
-                lineTo(cx - unit * 0.12f, skullCy + unit * 0.82f + jawClench)
-                lineTo(cx - unit * 0.24f, skullCy + unit * 0.64f + jawClench)
-                lineTo(cx - unit * 0.42f, skullCy + unit * 0.78f + jawClench)
-                // Gò má trái nhọn
-                lineTo(cx - unit * 0.54f, skullCy + unit * 0.44f)
-                lineTo(cx - unit * 0.86f, skullCy + unit * 0.24f)
-                lineTo(cx - unit * 0.72f, skullCy + unit * 0.06f)
-                cubicTo(
-                    cx - unit * 0.82f, skullCy - unit * 0.34f,
-                    cx - unit * 0.58f, skullCy - unit * 0.74f,
-                    cx, skullCy - unit * 0.74f
-                )
-                close()
-            }
+                    // Hai mắt xếch sắc cạnh khoét vào trong mặt quỷ
+                    val eyeColor = Color(0xFF2B070E).copy(alpha = iconAlpha)
+                    val leftEye = Path().apply {
+                        moveTo(cx - u * 0.12f, cy + u * 0.06f)
+                        lineTo(cx - u * 0.46f, cy - u * 0.14f)
+                        lineTo(cx - u * 0.40f, cy + u * 0.14f)
+                        lineTo(cx - u * 0.16f, cy + u * 0.18f)
+                        close()
+                    }
+                    val rightEye = Path().apply {
+                        moveTo(cx + u * 0.12f, cy + u * 0.06f)
+                        lineTo(cx + u * 0.46f, cy - u * 0.14f)
+                        lineTo(cx + u * 0.40f, cy + u * 0.14f)
+                        lineTo(cx + u * 0.16f, cy + u * 0.18f)
+                        close()
+                    }
+                    drawPath(leftEye, color = eyeColor)
+                    drawPath(rightEye, color = eyeColor)
+                }
 
-            drawPath(
-                path = skullPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF3A0D16), Color(0xFF1A0509), Color(0xFF0D0204)),
-                    startY = skullCy - unit * 0.74f,
-                    endY = skullCy + unit * 0.84f
-                )
-            )
-            drawPath(
-                path = skullPath,
-                color = Color(0xFFFF3D3D),
-                style = Stroke(width = 2.4.dp.toPx(), join = StrokeJoin.Round)
-            )
-            drawPath(
-                path = skullPath,
-                color = TbcPalette.Ink,
-                style = Stroke(width = 4.6.dp.toPx(), join = StrokeJoin.Round)
-            )
-
-            // Ấn ký trán quỷ (hình thoi phát sáng mờ)
-            val foreheadMark = Path().apply {
-                moveTo(cx, skullCy - unit * 0.56f)
-                lineTo(cx + unit * 0.10f, skullCy - unit * 0.38f)
-                lineTo(cx, skullCy - unit * 0.24f)
-                lineTo(cx - unit * 0.10f, skullCy - unit * 0.38f)
-                close()
-            }
-            drawPath(foreheadMark, color = Color(0xFFFF1744).copy(alpha = 0.78f))
-
-            // 3. Hai hốc mắt xếch dữ tợn
-            val eyeY = skullCy - unit * 0.04f
-            val leftEyeX = cx - unit * 0.31f
-            val rightEyeX = cx + unit * 0.31f
-
-            val leftSocket = Path().apply {
-                moveTo(cx - unit * 0.11f, eyeY + unit * 0.05f)
-                lineTo(cx - unit * 0.52f, eyeY - unit * 0.14f)
-                lineTo(cx - unit * 0.46f, eyeY + unit * 0.16f)
-                lineTo(cx - unit * 0.15f, eyeY + unit * 0.18f)
-                close()
-            }
-            val rightSocket = Path().apply {
-                moveTo(cx + unit * 0.11f, eyeY + unit * 0.05f)
-                lineTo(cx + unit * 0.52f, eyeY - unit * 0.14f)
-                lineTo(cx + unit * 0.46f, eyeY + unit * 0.16f)
-                lineTo(cx + unit * 0.15f, eyeY + unit * 0.18f)
-                close()
-            }
-
-            drawPath(leftSocket, color = Color(0xFF090102))
-            drawPath(rightSocket, color = Color(0xFF090102))
-
-            // Hốc mũi đầu lâu ở giữa
-            val nosePath = Path().apply {
-                moveTo(cx, eyeY + unit * 0.20f)
-                lineTo(cx + unit * 0.09f, eyeY + unit * 0.40f)
-                lineTo(cx, eyeY + unit * 0.35f)
-                lineTo(cx - unit * 0.09f, eyeY + unit * 0.40f)
-                close()
-            }
-            drawPath(nosePath, color = Color(0xFF090102))
-
-            // 4. Lóe tia sáng từ 2 hốc mắt ra 2 bên rồi tắt dần
-            if (eyeBeamIntensity > 0.005f) {
-                val glowColor = Color(0xFFFF1744).copy(alpha = 0.92f * eyeBeamIntensity)
-                val coreColor = Color(0xFFFFF59D).copy(alpha = 0.98f * eyeBeamIntensity)
-
-                drawPath(leftSocket, color = glowColor)
-                drawPath(rightSocket, color = glowColor)
-
-                val beamLength = size.width * 0.46f * eyeBeamReach
-                val beamThickness = (14.dp.toPx() * eyeBeamIntensity).coerceAtLeast(2f)
-
-                // Tia sáng bắn sang trái từ mắt trái
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, glowColor, coreColor),
-                        startX = (leftEyeX - beamLength).coerceAtLeast(0f),
-                        endX = leftEyeX
-                    ),
-                    topLeft = Offset((leftEyeX - beamLength).coerceAtLeast(0f), eyeY - beamThickness * 0.5f),
-                    size = Size(beamLength.coerceAtMost(leftEyeX), beamThickness)
-                )
-
-                // Tia sáng bắn sang phải từ mắt phải
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(coreColor, glowColor, Color.Transparent),
-                        startX = rightEyeX,
-                        endX = (rightEyeX + beamLength).coerceAtMost(size.width)
-                    ),
-                    topLeft = Offset(rightEyeX, eyeY - beamThickness * 0.5f),
-                    size = Size(beamLength.coerceAtMost(size.width - rightEyeX), beamThickness)
-                )
-
-                // Ngôi sao 4 cánh lóe sáng ngay tâm mỗi hốc mắt
-                val starHalfW = unit * 0.55f * eyeBeamIntensity
-                val starHalfH = unit * 0.26f * eyeBeamIntensity
-                listOf(leftEyeX, rightEyeX).forEach { ex ->
+                // Ngôi sao lóe sáng 4 cánh lúc xuất hiện & lúc mặt quỷ tan biến
+                val flareStrength = maxOf(burstAlpha, iconExitFlash * 0.85f)
+                if (flareStrength > 0.01f) {
+                    val hLen = 28.dp.toPx() * flareStrength
+                    val vLen = 18.dp.toPx() * flareStrength
                     drawLine(
-                        color = coreColor,
-                        start = Offset(ex - starHalfW, eyeY),
-                        end = Offset(ex + starHalfW, eyeY),
-                        strokeWidth = 3.2.dp.toPx(),
+                        color = Color.White.copy(alpha = 0.95f * flareStrength),
+                        start = Offset(cx - hLen, cy - u * 0.1f),
+                        end = Offset(cx + hLen, cy - u * 0.1f),
+                        strokeWidth = 2.2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                     drawLine(
-                        color = coreColor,
-                        start = Offset(ex, eyeY - starHalfH),
-                        end = Offset(ex, eyeY + starHalfH),
-                        strokeWidth = 2.6.dp.toPx(),
+                        color = Color.White.copy(alpha = 0.95f * flareStrength),
+                        start = Offset(cx, cy - u * 0.1f - vLen),
+                        end = Offset(cx, cy - u * 0.1f + vLen),
+                        strokeWidth = 2.0.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
             }
         }
 
-        // Khối chữ phía dưới đầu lâu: Hiện dần -> Vết cắt ngang trung tâm nở ra ép hẹp chữ -> Tan biến
+        // 2. Khối 2 dòng chữ trắng sạch + vết chém nhọn 2 đầu ép dẹt chữ
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 186.dp),
+                .padding(top = 2.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Chữ cảnh báo + Tên Boss
-            if (textVisibleAlpha > 0.005f) {
+            if (textAlpha > 0.01f) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                     modifier = Modifier
                         .graphicsLayer {
-                            alpha = textVisibleAlpha * (1f - dissolveP)
-                            scaleX = textHorizontalStretch
-                            scaleY = textVerticalScale
-                            translationY = -dissolveRiseDp.dp.toPx()
+                            alpha = textAlpha
+                            scaleX = textScaleX
+                            scaleY = textScaleY
                         }
-                        .padding(horizontal = 24.dp)
+                        .padding(horizontal = 32.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.graphicsLayer {
-                            // Cắt hiển thị chữ mượt từ trái sang phải khi hiện dần
-                            clip = true
-                        }
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            TbcOutlinedText(
-                                text = "BOSS ĐANG TIẾN ĐẾN TỪ PHÍA ĐÔNG",
-                                fontSize = 12.5.sp,
-                                fillColor = Color(0xFFFF6E6E).copy(alpha = smoothTextReveal),
-                                outlineColor = TbcPalette.Ink.copy(alpha = smoothTextReveal),
-                                strokeWidthDp = 2.6.dp,
-                                textAlign = TextAlign.Center
+                    Text(
+                        text = bossName,
+                        color = Color.White,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color(0xD9000000),
+                                offset = Offset(0f, 2f),
+                                blurRadius = 6f
                             )
-                            TbcOutlinedText(
-                                text = bossName.uppercase(Locale.US),
-                                fontSize = 23.sp,
-                                fillColor = Color(0xFFFFEA00).copy(alpha = smoothTextReveal),
-                                outlineColor = TbcPalette.Ink.copy(alpha = smoothTextReveal),
-                                strokeWidthDp = 3.6.dp,
-                                textAlign = TextAlign.Center
+                        )
+                    )
+                    Text(
+                        text = "Boss đang tiến đến từ phía Đông",
+                        color = Color(0xFFF5F5F5),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color(0xD9000000),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 5f
                             )
-                        }
-                    }
+                        )
+                    )
                 }
             }
 
-            // Vết gạch ngang ở trung tâm nở rộng và ép dẹt chữ
-            if (slashExpandP > 0.005f && slashCloseP < 0.995f) {
+            // Vết chém hình thoi dẹt nhọn 2 đầu (lõi đen + viền đỏ cam) cắt ngang giữa chữ
+            if (slashGrowP > 0.01f && slashCloseP < 0.99f) {
                 Canvas(
                     modifier = Modifier
-                        .fillMaxWidth(0.76f)
-                        .height(32.dp)
-                        .graphicsLayer {
-                            translationY = -dissolveRiseDp.dp.toPx()
-                        }
+                        .width(300.dp)
+                        .height(22.dp)
                 ) {
                     val midX = size.width * 0.5f
                     val midY = size.height * 0.5f
-                    val currentHalfW = (size.width * 0.5f) * slashExpandP * (1f - slashCloseP)
-                    val slashThickness = (10.dp.toPx() * (1f - textCrushP * 0.65f) * (1f - slashCloseP))
-                        .coerceAtLeast(1.5f)
+                    val halfW = (size.width * 0.5f) * slashGrowP * (1f - slashCloseP)
+                    val halfH = (6.5.dp.toPx() * (1f - textSquashP * 0.45f) * (1f - slashCloseP))
+                        .coerceAtLeast(1.dp.toPx())
 
-                    if (currentHalfW > 1f) {
-                        clipRect(
-                            left = midX - currentHalfW,
-                            top = 0f,
-                            right = midX + currentHalfW,
-                            bottom = size.height
-                        ) {
-                            // Quầng sáng đỏ của nhát cắt
-                            drawLine(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color(0xFFFF1744),
-                                        Color(0xFFFFEA00),
-                                        Color(0xFFFF1744),
-                                        Color.Transparent
-                                    ),
-                                    startX = midX - currentHalfW,
-                                    endX = midX + currentHalfW
-                                ),
-                                start = Offset(midX - currentHalfW, midY),
-                                end = Offset(midX + currentHalfW, midY),
-                                strokeWidth = slashThickness * 2.2f,
-                                cap = StrokeCap.Round
-                            )
-                            // Lõi trắng sắc bén ở chính giữa
-                            drawLine(
-                                color = Color.White,
-                                start = Offset(midX - currentHalfW * 0.92f, midY),
-                                end = Offset(midX + currentHalfW * 0.92f, midY),
-                                strokeWidth = slashThickness * 0.72f,
-                                cap = StrokeCap.Round
-                            )
+                    if (halfW > 2f) {
+                        val bladePath = Path().apply {
+                            moveTo(midX - halfW, midY)
+                            quadraticTo(midX, midY - halfH, midX + halfW, midY)
+                            quadraticTo(midX, midY + halfH, midX - halfW, midY)
+                            close()
                         }
+
+                        // Viền sáng đỏ cam bên ngoài nhát chém
+                        drawPath(
+                            path = bladePath,
+                            color = Color(0xFFFF3D00).copy(alpha = 0.92f),
+                            style = Stroke(width = 2.2.dp.toPx())
+                        )
+                        // Lõi đen sắc lẹm bên trong
+                        drawPath(
+                            path = bladePath,
+                            color = Color(0xFF140406)
+                        )
                     }
                 }
             }
