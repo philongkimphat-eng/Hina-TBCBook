@@ -69,7 +69,6 @@ class FormationRepository(context: Context) {
             saveIntSet(KEY_UNLOCKED_IDS, mergedUnlocked)
         }
 
-        // Di chuyển cấu trúc 3 ô đứng cũ (nếu Bahamut từng nằm ở index 0 sang index 1 ở giữa)
         if (!prefs.contains(KEY_HERO_SLOTS) && prefs.contains(KEY_LEGACY_HERO_SLOTS)) {
             val oldHeroes = readHeroSlots(KEY_LEGACY_HERO_SLOTS)
             val oldSlot0 = oldHeroes.firstOrNull { it.slotIndex == 0 }
@@ -116,7 +115,7 @@ class FormationRepository(context: Context) {
             }
         }
 
-        // Chuẩn hóa 3 ô đứng: 0 = Trái (mở sau Tutorial), 1 = Giữa (Bahamut Form 2), 2 = Phải (Khóa)
+        // Chuẩn hóa 3 ô đứng: cho phép di chuyển/hoán đổi giữa các ô đã mở khóa
         val rawHeroes = readHeroSlots(KEY_HERO_SLOTS)
         val normalizedHeroes = (0 until FormationRules.HERO_SLOT_COUNT).map { idx ->
             val existing = rawHeroes.firstOrNull { it.slotIndex == idx }
@@ -139,28 +138,47 @@ class FormationRepository(context: Context) {
                     }
                 }
                 FormationRules.HERO_SLOT_CENTER -> {
-                    val centerId = existing?.catId?.takeIf { it >= 0 }
-                        ?.let { if (it == 415) eva02Id else it }
-                        ?.takeIf { it in unlockedIds }
-                        ?: FormationRules.DEFAULT_BAHAMUT_ID
-                    val defaultForm = if (centerId == FormationRules.DEFAULT_BAHAMUT_ID) {
-                        FormationRules.DEFAULT_BAHAMUT_FORM
+                    val hasSavedHeroes = rawHeroes.isNotEmpty()
+                    if (hasSavedHeroes && existing != null && existing.catId < 0) {
+                        FormationHeroSlot(idx, -1, 0, 1)
                     } else {
-                        0
+                        val centerId = existing?.catId?.takeIf { it >= 0 }
+                            ?.let { if (it == 415) eva02Id else it }
+                            ?.takeIf { it in unlockedIds }
+                            ?: FormationRules.DEFAULT_BAHAMUT_ID
+                        val defaultForm = if (centerId == FormationRules.DEFAULT_BAHAMUT_ID) {
+                            FormationRules.DEFAULT_BAHAMUT_FORM
+                        } else {
+                            0
+                        }
+                        val requestedForm = existing?.takeIf { it.catId >= 0 }?.formIndex ?: defaultForm
+                        FormationHeroSlot(
+                            slotIndex = idx,
+                            catId = centerId,
+                            formIndex = clampFormIndex(centerId, requestedForm, allCatGroups),
+                            level = 1
+                        )
                     }
-                    val requestedForm = existing?.takeIf { it.catId >= 0 }?.formIndex ?: defaultForm
-                    FormationHeroSlot(
-                        slotIndex = idx,
-                        catId = centerId,
-                        formIndex = clampFormIndex(centerId, requestedForm, allCatGroups),
-                        level = 1
-                    )
                 }
                 else -> FormationHeroSlot(FormationRules.HERO_SLOT_RIGHT, -1, 0, 1)
             }
+        }.toMutableList()
+
+        // Bảo đảm luôn có tối thiểu Bahamut hiện diện trên sân khấu 3 ô
+        if (normalizedHeroes.none { it.isOccupied }) {
+            normalizedHeroes[FormationRules.HERO_SLOT_CENTER] = FormationHeroSlot(
+                slotIndex = FormationRules.HERO_SLOT_CENTER,
+                catId = FormationRules.DEFAULT_BAHAMUT_ID,
+                formIndex = clampFormIndex(
+                    FormationRules.DEFAULT_BAHAMUT_ID,
+                    FormationRules.DEFAULT_BAHAMUT_FORM,
+                    allCatGroups
+                ),
+                level = 1
+            )
         }
 
-        // Chuẩn hóa 5 slot mèo phía dưới (cho phép ô trống = -1, luôn giữ Level 1 gốc)
+        // Chuẩn hóa 5 slot mèo phía dưới
         val rawCats = readCatSlots()
         val hasSavedCats = prefs.contains(KEY_CAT_SLOTS)
         val normalizedCats = (0 until FormationRules.CAT_SLOT_COUNT).map { idx ->
@@ -245,12 +263,6 @@ class FormationRepository(context: Context) {
         return loadSnapshot(allCatGroups)
     }
 
-    /**
-     * Cộng thưởng chiến thắng màn chơi:
-     * - Màn thường: cộng XP thưởng.
-     * - Màn Tutorial: cộng XP thưởng, mở khóa Eva Unit-02 và mở khóa ô đứng bên trái.
-     * - Hoàn thành Chap 2: đánh dấu isChapter2Clear = true để mở khóa SHOP.
-     */
     fun claimBattleVictoryReward(
         earnedXp: Int,
         rewardCatId: Int?,
@@ -292,9 +304,6 @@ class FormationRepository(context: Context) {
         return loadSnapshot(allCatGroups)
     }
 
-    /**
-     * Mở khóa mèo Normal bị khóa trong Kho Formation bằng 5,000 XP
-     */
     fun unlockNormalCatWithXp(
         catId: Int,
         allCatGroups: List<CatGroup> = emptyList()
@@ -315,9 +324,6 @@ class FormationRepository(context: Context) {
         return loadSnapshot(allCatGroups) to true
     }
 
-    /**
-     * Mua 1 unit đang bày bán trong SHOP bằng XP
-     */
     fun purchaseShopOffer(
         offerSlotIndex: Int,
         allCatGroups: List<CatGroup> = emptyList()
@@ -345,9 +351,6 @@ class FormationRepository(context: Context) {
         return loadSnapshot(allCatGroups) to true
     }
 
-    /**
-     * Làm mới thủ công hoặc xoay vòng 10 ô SHOP theo chu kỳ 4 tiếng
-     */
     fun forceRefreshShop(
         allCatGroups: List<CatGroup>,
         nowMillis: Long = System.currentTimeMillis()
@@ -361,10 +364,7 @@ class FormationRepository(context: Context) {
     }
 
     /**
-     * Lắp hoặc hoán đổi nhân vật vào 1 trong 3 Ô Nhân Vật đứng:
-     * - slotIndex = 0: Ô Trái (chỉ cho phép khi đã xong Tutorial)
-     * - slotIndex = 1: Ô Giữa (luôn mở, không cho phép để trống)
-     * - slotIndex = 2: Ô Phải (luôn khóa)
+     * Lắp hoặc hoán đổi nhân vật vào 1 trong 3 Ô Nhân Vật đứng đã mở khóa
      */
     fun setHeroSlot(
         slotIndex: Int,
@@ -374,7 +374,6 @@ class FormationRepository(context: Context) {
     ): PlayerFormationSnapshot {
         val current = loadSnapshot(allCatGroups)
         if (!current.isHeroSlotUnlocked(slotIndex)) return current
-        if (catId < 0 && slotIndex == FormationRules.HERO_SLOT_CENTER) return current
         if (catId >= 0 && catId !in current.unlockedCatIds) return current
 
         val safeForm = if (catId >= 0) clampFormIndex(catId, formIndex, allCatGroups) else 0
@@ -384,9 +383,6 @@ class FormationRepository(context: Context) {
             val duplicateIdx = heroes.indexOfFirst { it.slotIndex != slotIndex && it.catId == catId }
             if (duplicateIdx >= 0) {
                 val previousInTarget = heroes[slotIndex]
-                if (duplicateIdx == FormationRules.HERO_SLOT_CENTER && previousInTarget.catId < 0) {
-                    return current
-                }
                 heroes[duplicateIdx] = previousInTarget.copy(
                     slotIndex = duplicateIdx,
                     level = 1
@@ -401,8 +397,49 @@ class FormationRepository(context: Context) {
             level = 1
         )
 
+        // Không cho phép sân khấu trống toàn bộ 3 ô
+        if (heroes.none { it.isOccupied }) return current
+
         saveHeroSlots(heroes)
         return loadSnapshot(allCatGroups)
+    }
+
+    /**
+     * Kéo thả hoán đổi hoặc di chuyển nhân vật đứng giữa 2 ô đã mở khóa
+     */
+    fun swapHeroSlots(
+        fromSlotIndex: Int,
+        toSlotIndex: Int,
+        allCatGroups: List<CatGroup> = emptyList()
+    ): PlayerFormationSnapshot {
+        if (fromSlotIndex !in 0 until FormationRules.HERO_SLOT_COUNT ||
+            toSlotIndex !in 0 until FormationRules.HERO_SLOT_COUNT ||
+            fromSlotIndex == toSlotIndex
+        ) {
+            return loadSnapshot(allCatGroups)
+        }
+        val current = loadSnapshot(allCatGroups)
+        if (!current.isHeroSlotUnlocked(fromSlotIndex) || !current.isHeroSlotUnlocked(toSlotIndex)) {
+            return current
+        }
+
+        val heroes = current.heroSlots.toMutableList()
+        val fromHero = heroes[fromSlotIndex]
+        val toHero = heroes[toSlotIndex]
+        heroes[fromSlotIndex] = toHero.copy(slotIndex = fromSlotIndex, level = 1)
+        heroes[toSlotIndex] = fromHero.copy(slotIndex = toSlotIndex, level = 1)
+
+        if (heroes.none { it.isOccupied }) return current
+
+        saveHeroSlots(heroes)
+        return loadSnapshot(allCatGroups)
+    }
+
+    fun clearHeroSlot(
+        slotIndex: Int,
+        allCatGroups: List<CatGroup> = emptyList()
+    ): PlayerFormationSnapshot {
+        return setHeroSlot(slotIndex, -1, 0, allCatGroups)
     }
 
     fun clearLeftHeroSlot(allCatGroups: List<CatGroup> = emptyList()): PlayerFormationSnapshot {
