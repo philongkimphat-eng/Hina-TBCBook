@@ -75,8 +75,7 @@ fun FormationComicBackdrop(modifier: Modifier = Modifier) {
 @Composable
 fun FormationTopComicBar(
     totalXp: Int,
-    isMuted: Boolean,
-    onToggleMute: () -> Unit,
+    onOpenShop: () -> Unit,
     onConfirmDone: () -> Unit,
     onCancelBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -168,20 +167,20 @@ fun FormationTopComicBar(
             }
         }
 
-        // Cụm phải: Âm thanh + Nút Lưu đội hình
+        // Cụm phải: Nút SHOP + Nút Lưu đội hình
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             TbcComicActionButton(
-                label = if (isMuted) "TẮT NHẠC" else "NHẠC",
-                onClick = onToggleMute,
-                topColor = if (isMuted) Color(0xFFB0BEC5) else TbcPalette.BlueTop,
-                botColor = if (isMuted) Color(0xFF546E7A) else TbcPalette.BlueBot,
+                label = "SHOP",
+                onClick = onOpenShop,
+                topColor = Color(0xFF80CBC4),
+                botColor = Color(0xFF00796B),
                 textColor = Color.White,
                 fontSize = 11.sp,
                 cornerRadius = 9.dp,
-                horizontalPadding = 11.dp,
+                horizontalPadding = 13.dp,
                 modifier = Modifier.height(34.dp)
             )
 
