@@ -112,6 +112,13 @@ class MainActivity : ComponentActivity() {
             } else null
         }.getOrNull()
 
+        // Kích hoạt DebugCfBuff nếu tệp DebugCfBuff.kt tồn tại (xóa tệp đó là tự tắt)
+        runCatching {
+            Class.forName("com.hina.tbcbook.DebugCfBuff")
+                .getMethod("apply", Context::class.java)
+                .invoke(null, this)
+        }
+
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize()) {
