@@ -2,6 +2,9 @@ package com.hina.tbcbook.ui.formation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,6 +34,7 @@ import com.hina.tbcbook.ui.lobby.LobbyMediaManager
 import com.hina.tbcbook.ui.story.StoryUnitStatsResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -43,6 +48,7 @@ fun FormationScreen(
     onBack: () -> Unit,
     onHome: () -> Unit,
     onConfirmProceed: (() -> Unit)? = null,
+    onOpenShop: () -> Unit = {},
     playerUsername: String = ""
 ) {
     val context = LocalContext.current
@@ -55,12 +61,41 @@ fun FormationScreen(
     val initialSnapshot = remember(catGroups) { repository.loadSnapshot(catGroups) }
     var snapshot by remember(catGroups) { mutableStateOf(initialSnapshot) }
 
-    // Trạng thái các bảng chọn nổi (popup)
+    // Trạng thái các bảng chọn nổi (popup) kèm bộ nhớ đệm để hoạt ảnh đóng mượt mà
     var pickerHeroSlotIndex by remember { mutableIntStateOf(-1) }
     var pickerCatSlotIndex by remember { mutableIntStateOf(-1) }
     var pendingUnlockCatId by remember { mutableStateOf<Int?>(null) }
+    var lastUnlockCatId by remember { mutableIntStateOf(FormationRules.BIRD_CAT_ID) }
+    if (pendingUnlockCatId != null) {
+        lastUnlockCatId = pendingUnlockCatId!!
+    }
+
     var inspectedUnit by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var lastInspectedUnit by remember { mutableStateOf(0 to 0) }
+    if (inspectedUnit != null) {
+        lastInspectedUnit = inspectedUnit!!
+    }
+
     var toastMessage by remember { mutableStateOf<String?>(null) }
+
+    // Hoạt ảnh mở màn hình Formation
+    val topBarEnter = remember { Animatable(0f) }
+    val stageEnter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        launch {
+            topBarEnter.animateTo(
+                1f,
+                spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
+            )
+        }
+        launch {
+            delay(60L)
+            stageEnter.animateTo(
+                1f,
+                spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow)
+            )
+        }
+    }
 
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {
@@ -99,17 +134,20 @@ fun FormationScreen(
         selectableHeroPool.forEach { (id, form) -> ensureUnitIcon(id, form) }
     }
 
-    // Nạp animation WALK cho 3 nhân vật đứng
+    // Nạp animation WALK cho 3 nhân vật đứng và pool nhân vật để giữ tỷ lệ kích thước thật đồng nhất
     val heroWalkBundles = remember { mutableStateMapOf<String, UnitAnimBundle>() }
-    LaunchedEffect(snapshot.heroSlots, animLoader) {
+    LaunchedEffect(snapshot.heroSlots, selectableHeroPool, animLoader) {
         if (animLoader == null) return@LaunchedEffect
-        for (slot in snapshot.heroSlots) {
-            if (!slot.isOccupied) continue
-            val key = "${slot.catId}_${slot.formIndex}"
+        val pairsToLoad = buildSet {
+            snapshot.heroSlots.filter { it.isOccupied }.forEach { add(it.catId to it.formIndex) }
+            selectableHeroPool.forEach { add(it) }
+        }
+        for ((catId, formIndex) in pairsToLoad) {
+            val key = "${catId}_${formIndex}"
             if (!heroWalkBundles.containsKey(key)) {
                 val bundle = withContext(Dispatchers.IO) {
-                    animLoader.loadCatAnim(slot.catId, slot.formIndex)
-                        ?: animLoader.loadCatAnim(slot.catId, 0)
+                    animLoader.loadCatAnim(catId, formIndex)
+                        ?: animLoader.loadCatAnim(catId, 0)
                 }
                 if (bundle != null) {
                     heroWalkBundles[key] = bundle
@@ -180,7 +218,7 @@ fun FormationScreen(
         // 1. Nền comic Nâu - Vàng chuẩn của game
         FormationComicBackdrop(modifier = Modifier.fillMaxSize())
 
-        // 2. Bố cục chính kiểu Blue Archive: Top Bar + Sân khấu 3 nhân vật trung tâm + 5 Slot Mèo phía dưới
+        // 2. Bố cục chính: Top Bar + Spotlight 3 nhân vật trung tâm + 5 Slot Mèo trần sát đáy
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -189,13 +227,21 @@ fun FormationScreen(
         ) {
             FormationTopComicBar(
                 totalXp = snapshot.totalXp,
-                isMuted = isMuted,
-                onToggleMute = onToggleMute,
+                onOpenShop = {
+                    LobbyMediaManager.playButtonClick(context)
+                    onOpenShop()
+                    toastMessage = "SHOP — Sắp mở khóa ở bản cập nhật tới!"
+                },
                 onConfirmDone = { confirmAndDone() },
-                onCancelBack = { cancelAndRevertChanges() }
+                onCancelBack = { cancelAndRevertChanges() },
+                modifier = Modifier.graphicsLayer {
+                    val p = topBarEnter.value
+                    translationY = -(1f - p) * 28.dp.toPx()
+                    alpha = p.coerceIn(0f, 1f)
+                }
             )
 
-            // Khu vực trung tâm: 3 nhân vật đứng (chiếm phần lớn màn hình, không cắt khung Eva-02)
+            // Khu vực trung tâm: 3 nhân vật đứng theo tỷ lệ kích thước thực tế trong game
             FormationHeroStage(
                 snapshot = snapshot,
                 playerUsername = resolvedUsername,
@@ -212,10 +258,16 @@ fun FormationScreen(
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .padding(vertical = 4.dp)
+                    .padding(top = 2.dp, bottom = 6.dp)
+                    .graphicsLayer {
+                        val p = stageEnter.value
+                        alpha = p.coerceIn(0f, 1f)
+                        scaleX = 0.94f + 0.06f * p
+                        scaleY = 0.94f + 0.06f * p
+                    }
             )
 
-            // Khu vực phía dưới: 5 Slot Mèo
+            // Khu vực phía dưới: 5 Slot Mèo trần trụi, xẹp gọn sát đáy
             FormationCatDock(
                 catSlots = snapshot.catSlots,
                 iconCache = iconCache,
@@ -228,19 +280,22 @@ fun FormationScreen(
             )
         }
 
-        // 3. Bảng chọn Đồng Minh Slot (mở khi chạm vào ngẫu nhiên 1 trong 5 slot bên dưới)
-        if (pickerCatSlotIndex >= 0) {
-            CatSlotAllyPickerModal(
-                targetSlotIndex = pickerCatSlotIndex,
-                snapshot = snapshot,
-                catGroups = catGroups,
-                iconCache = iconCache,
-                onEnsureIcon = { id, form -> ensureUnitIcon(id, form) },
-                onEquipCatToSlot = { catId, formIdx ->
+        // 3. Bảng chọn Đồng Minh Slot (có hoạt ảnh bật mở & đóng mượt)
+        CatSlotAllyPickerModal(
+            visible = pickerCatSlotIndex >= 0,
+            targetSlotIndex = pickerCatSlotIndex,
+            snapshot = snapshot,
+            catGroups = catGroups,
+            iconCache = iconCache,
+            onEnsureIcon = { id, form -> ensureUnitIcon(id, form) },
+            onEquipCatToSlot = { catId, formIdx ->
+                if (pickerCatSlotIndex >= 0) {
                     snapshot = repository.setCatSlot(pickerCatSlotIndex, catId, formIdx, catGroups)
-                    pickerCatSlotIndex = -1
-                },
-                onClearTargetSlot = {
+                }
+                pickerCatSlotIndex = -1
+            },
+            onClearTargetSlot = {
+                if (pickerCatSlotIndex >= 0) {
                     val nextSnap = repository.removeCatSlot(pickerCatSlotIndex, catGroups)
                     if (nextSnap.equippedCatCount == snapshot.equippedCatCount) {
                         toastMessage = "Cần giữ tối thiểu 1 mèo trong đội hình!"
@@ -248,84 +303,85 @@ fun FormationScreen(
                         snapshot = nextSnap
                         pickerCatSlotIndex = -1
                     }
-                },
-                onRequestUnlockNormalCat = { catId ->
-                    pendingUnlockCatId = catId
-                },
-                onInspectUnit = { catId, formIdx ->
-                    inspectedUnit = catId to formIdx
-                },
-                onDismiss = {
-                    pickerCatSlotIndex = -1
                 }
-            )
-        }
+            },
+            onRequestUnlockNormalCat = { catId ->
+                pendingUnlockCatId = catId
+            },
+            onInspectUnit = { catId, formIdx ->
+                inspectedUnit = catId to formIdx
+            },
+            onDismiss = {
+                pickerCatSlotIndex = -1
+            }
+        )
 
-        // 4. Bảng chọn Đồng Minh Đứng (mở khi chạm vào nhân vật đứng ở trung tâm)
-        if (pickerHeroSlotIndex >= 0) {
-            HeroAllyPickerModal(
-                targetHeroSlotIndex = pickerHeroSlotIndex,
-                snapshot = snapshot,
-                catGroups = catGroups,
-                iconCache = iconCache,
-                playerUsername = resolvedUsername,
-                onEquipHeroToSlot = { catId, formIdx ->
+        // 4. Bảng chọn Đồng Minh Đứng (có hoạt ảnh bật mở & đóng mượt)
+        HeroAllyPickerModal(
+            visible = pickerHeroSlotIndex >= 0,
+            targetHeroSlotIndex = pickerHeroSlotIndex,
+            snapshot = snapshot,
+            catGroups = catGroups,
+            iconCache = iconCache,
+            playerUsername = resolvedUsername,
+            onEquipHeroToSlot = { catId, formIdx ->
+                if (pickerHeroSlotIndex >= 0) {
                     snapshot = repository.setHeroSlot(pickerHeroSlotIndex, catId, formIdx, catGroups)
-                    pickerHeroSlotIndex = -1
-                },
-                onClearHeroSlot = {
-                    snapshot = repository.clearHeroSlot(pickerHeroSlotIndex, catGroups)
-                    pickerHeroSlotIndex = -1
-                },
-                onDismiss = {
-                    pickerHeroSlotIndex = -1
                 }
-            )
-        }
+                pickerHeroSlotIndex = -1
+            },
+            onClearHeroSlot = {
+                if (pickerHeroSlotIndex >= 0) {
+                    snapshot = repository.clearHeroSlot(pickerHeroSlotIndex, catGroups)
+                }
+                pickerHeroSlotIndex = -1
+            },
+            onDismiss = {
+                pickerHeroSlotIndex = -1
+            }
+        )
 
         // 5. Hộp thoại mở khóa mèo Normal bằng 5,000 XP
-        val unlockCatId = pendingUnlockCatId
-        if (unlockCatId != null) {
-            val unlockName = resolveUnitName(unlockCatId, 0)
-            UnlockNormalCatModal(
-                catId = unlockCatId,
-                unitName = unlockName,
-                totalXp = snapshot.totalXp,
-                iconBmp = iconCache["${unlockCatId}_0"],
-                onConfirmBuy = {
-                    val (updatedSnap, ok) = repository.unlockNormalCatWithXp(unlockCatId, catGroups)
-                    if (ok) {
-                        LobbyMediaManager.playUpgradeSfx(context)
-                        snapshot = updatedSnap
-                        pendingUnlockCatId = null
-                        toastMessage = "Đã mở khóa $unlockName!"
-                    }
-                },
-                onDismiss = {
+        val unlockName = resolveUnitName(lastUnlockCatId, 0)
+        UnlockNormalCatModal(
+            visible = pendingUnlockCatId != null,
+            catId = lastUnlockCatId,
+            unitName = unlockName,
+            totalXp = snapshot.totalXp,
+            iconBmp = iconCache["${lastUnlockCatId}_0"],
+            onConfirmBuy = {
+                val targetId = pendingUnlockCatId ?: return@UnlockNormalCatModal
+                val (updatedSnap, ok) = repository.unlockNormalCatWithXp(targetId, catGroups)
+                if (ok) {
+                    LobbyMediaManager.playUpgradeSfx(context)
+                    snapshot = updatedSnap
                     pendingUnlockCatId = null
+                    toastMessage = "Đã mở khóa $unlockName!"
                 }
-            )
-        }
+            },
+            onDismiss = {
+                pendingUnlockCatId = null
+            }
+        )
 
         // 6. Hộp thoại xem chỉ số Level 1 & đổi Form
-        val viewPair = inspectedUnit
-        if (viewPair != null) {
-            UnitStatsFormInspectModal(
-                catId = viewPair.first,
-                formIndex = viewPair.second,
-                catGroups = catGroups,
-                iconCache = iconCache,
-                onEnsureIcon = { id, form -> ensureUnitIcon(id, form) },
-                onChangeForm = { newForm ->
-                    LobbyMediaManager.playButtonClick(context)
-                    inspectedUnit = viewPair.first to newForm
-                    snapshot = repository.updateCatFormInFormation(viewPair.first, newForm, catGroups)
-                },
-                onDismiss = {
-                    inspectedUnit = null
-                }
-            )
-        }
+        UnitStatsFormInspectModal(
+            visible = inspectedUnit != null,
+            catId = lastInspectedUnit.first,
+            formIndex = lastInspectedUnit.second,
+            catGroups = catGroups,
+            iconCache = iconCache,
+            onEnsureIcon = { id, form -> ensureUnitIcon(id, form) },
+            onChangeForm = { newForm ->
+                LobbyMediaManager.playButtonClick(context)
+                val currentId = lastInspectedUnit.first
+                inspectedUnit = currentId to newForm
+                snapshot = repository.updateCatFormInFormation(currentId, newForm, catGroups)
+            },
+            onDismiss = {
+                inspectedUnit = null
+            }
+        )
 
         // 7. Toast thông báo
         AnimatedVisibility(
