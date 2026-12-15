@@ -47,7 +47,7 @@ internal const val BASE_DESTROY_DURATION_SEC = 1.45f
 internal const val BASE_RECALL_COOLDOWN_SEC = 120f
 internal const val BASE_DUST_DURATION_SEC = 0.78f
 
-internal const val BOSS_WARNING_DURATION_MS = 4000L
+internal const val BOSS_WARNING_DURATION_MS = 3850L
 
 internal enum class BattleOutcome {
     ONGOING,
