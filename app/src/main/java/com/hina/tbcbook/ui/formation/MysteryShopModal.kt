@@ -291,10 +291,13 @@ fun MysteryShopModal(
                             modifier = Modifier.height(32.dp)
                         )
 
-                        // Nút đóng Shop
+                        // Nút đóng Shop (kiêm đích bay cho hiệu ứng chiêu mộ)
                         Box(
                             modifier = Modifier
                                 .size(30.dp)
+                                .onGloballyPositioned { coords ->
+                                    deckBadgeCenter = coords.boundsInRoot().center
+                                }
                                 .clip(CircleShape)
                                 .background(TbcPalette.RedBot)
                                 .border(2.dp, TbcPalette.Ink, CircleShape)
@@ -316,7 +319,7 @@ fun MysteryShopModal(
                         .weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Cột trái: Gian quầy của Nina + Nút sửa cọc 300 CF + Huy hiệu Kho Formation
+                    // Cột trái: Gian quầy của Nina mở rộng + Nút sửa cọc 300 CF
                     Column(
                         modifier = Modifier
                             .weight(0.31f)
@@ -366,17 +369,6 @@ fun MysteryShopModal(
                                     onShowToast("Đã sửa cọc Battle đầy 10,000 HP (-300 CF)!")
                                 }
                             }
-                        )
-
-                        // Đích bay của icon khi mua unit thành công
-                        FormationInventoryDockBadge(
-                            ownedCount = snapshot.unlockedCatIds.size,
-                            bounceTrigger = deckBounceTrigger,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onGloballyPositioned { coords ->
-                                    deckBadgeCenter = coords.boundsInRoot().center
-                                }
                         )
                     }
 
