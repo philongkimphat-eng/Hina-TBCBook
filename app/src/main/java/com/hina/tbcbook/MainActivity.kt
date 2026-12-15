@@ -219,8 +219,8 @@ private fun HinaTbcBookRoot(
     var lobbyVisitTrigger by remember { mutableIntStateOf(0) }
     var storyModeRefreshTrigger by remember { mutableIntStateOf(0) }
 
-    // Cờ điều hướng: bấm Story Mode trong menu BATTLE -> mở FormationScreen trước khi vào StoryModeScreen
-    var openStoryModeAfterFormation by remember { mutableStateOf(false) }
+    // Đánh dấu mở Formation từ nút STORY MODE màu vàng để quay lại đúng StoryModeScreen
+    var returnToStoryModeAfterFormation by remember { mutableStateOf(false) }
 
     var activeCatList by remember { mutableStateOf<List<CatGroup>>(emptyList()) }
     var selectedCatIndex by remember { mutableIntStateOf(0) }
@@ -335,12 +335,24 @@ private fun HinaTbcBookRoot(
                     stage = AppStage.CAT_ARMY_LIST
                 }
             }
+            AppStage.FORMATION -> {
+                doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                    if (returnToStoryModeAfterFormation) {
+                        returnToStoryModeAfterFormation = false
+                        returnToChapterSelect = false
+                        storyModeRefreshTrigger++
+                        stage = AppStage.STORY_MODE
+                    } else {
+                        lobbyVisitTrigger++
+                        stage = AppStage.LOBBY
+                    }
+                }
+            }
             AppStage.CAT_ARMY_LIST,
-            AppStage.FORMATION,
             AppStage.CAT_SOLOS,
             AppStage.STORY_MODE -> {
                 doorController.navigate(isTargetLoading = { isCoreLoading }) {
-                    openStoryModeAfterFormation = false
+                    returnToStoryModeAfterFormation = false
                     returnToChapterSelect = false
                     lobbyVisitTrigger++
                     stage = AppStage.LOBBY
@@ -431,7 +443,7 @@ private fun HinaTbcBookRoot(
                     },
                     onOpenFormation = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
-                            openStoryModeAfterFormation = false
+                            returnToStoryModeAfterFormation = false
                             stage = AppStage.FORMATION
                         }
                     },
@@ -442,10 +454,10 @@ private fun HinaTbcBookRoot(
                         }
                     },
                     onOpenStoryMode = {
-                        // Nút Story Mode trong menu BATTLE mở FormationScreen trước khi vào chọn chương/ải
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
-                            openStoryModeAfterFormation = true
-                            stage = AppStage.FORMATION
+                            returnToChapterSelect = false
+                            storyModeRefreshTrigger++
+                            stage = AppStage.STORY_MODE
                         }
                     }
                 )
@@ -461,28 +473,33 @@ private fun HinaTbcBookRoot(
                     onToggleMute = toggleMute,
                     onBack = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
-                            openStoryModeAfterFormation = false
-                            lobbyVisitTrigger++
-                            stage = AppStage.LOBBY
+                            if (returnToStoryModeAfterFormation) {
+                                returnToStoryModeAfterFormation = false
+                                returnToChapterSelect = false
+                                storyModeRefreshTrigger++
+                                stage = AppStage.STORY_MODE
+                            } else {
+                                lobbyVisitTrigger++
+                                stage = AppStage.LOBBY
+                            }
                         }
                     },
                     onHome = {
                         doorController.navigate(isTargetLoading = { isCoreLoading }) {
-                            openStoryModeAfterFormation = false
+                            returnToStoryModeAfterFormation = false
+                            returnToChapterSelect = false
                             lobbyVisitTrigger++
                             stage = AppStage.LOBBY
                         }
                     },
                     onConfirmProceed = {
-                        if (openStoryModeAfterFormation) {
-                            doorController.navigate {
-                                openStoryModeAfterFormation = false
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            if (returnToStoryModeAfterFormation) {
+                                returnToStoryModeAfterFormation = false
                                 returnToChapterSelect = false
                                 storyModeRefreshTrigger++
                                 stage = AppStage.STORY_MODE
-                            }
-                        } else {
-                            doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            } else {
                                 lobbyVisitTrigger++
                                 stage = AppStage.LOBBY
                             }
@@ -549,6 +566,10 @@ private fun HinaTbcBookRoot(
                             lobbyVisitTrigger++
                             stage = AppStage.LOBBY
                         }
+                    },
+                    onOpenFormation = {
+                        returnToStoryModeAfterFormation = true
+                        stage = AppStage.FORMATION
                     }
                 )
             }
