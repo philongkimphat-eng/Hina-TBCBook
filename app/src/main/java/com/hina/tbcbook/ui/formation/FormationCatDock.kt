@@ -1,10 +1,16 @@
 package com.hina.tbcbook.ui.formation
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -29,9 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
 import com.hina.tbcbook.ui.lobby.LobbyMediaManager
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private data class CatDockDragState(
@@ -42,9 +49,11 @@ private data class CatDockDragState(
 )
 
 /**
- * Thanh 5 Slot Mèo ở cạnh dưới (thay cho 2 ô Special của Blue Archive):
- * - Chạm vào ngẫu nhiên 1 trong 5 slot -> mở bảng danh sách đồng minh Slot (dạng icon) để lắp/đổi.
- * - Nhấn giữ & kéo thả giữa 5 slot -> đổi thứ tự nhanh.
+ * 5 Slot Mèo trần trụi, ép xẹp gọn gàng sát đáy màn hình để nhường tối đa diện tích spotlight
+ * cho hàng nhân vật đồng minh phía trên:
+ * - Không bọc khung ngoài, không cột nhãn phụ.
+ * - Chạm: mở bảng chọn Đồng Minh Slot.
+ * - Nhấn giữ & kéo thả giữa 5 slot: hoán đổi vị trí nhanh.
  */
 @Composable
 fun FormationCatDock(
@@ -60,44 +69,32 @@ fun FormationCatDock(
     var dragState by remember { mutableStateOf<CatDockDragState?>(null) }
     val slotBounds = remember { mutableStateMapOf<Int, Rect>() }
 
-    Box(modifier = modifier.fillMaxWidth()) {
+    // Hoạt ảnh nảy nối đuôi nhau khi 5 ô mèo xuất hiện
+    val slotEnters = remember { List(FormationRules.CAT_SLOT_COUNT) { Animatable(0f) } }
+    LaunchedEffect(Unit) {
+        slotEnters.forEachIndexed { idx, anim ->
+            launch {
+                delay(70L + idx * 45L)
+                anim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMedium)
+                )
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(78.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(TbcPalette.WoodMid.copy(alpha = 0.96f), TbcPalette.WoodDark.copy(alpha = 0.98f))
-                    )
-                )
-                .border(2.6.dp, TbcPalette.GoldMid, RoundedCornerShape(14.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .fillMaxWidth(0.76f)
+                .height(50.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Nhãn chỉ dẫn bên trái thanh 5 slot
-            Column(
-                modifier = Modifier.width(108.dp),
-                verticalArrangement = Arrangement.Center
-            ) {
-                TbcOutlinedText(
-                    text = "ĐỘI HÌNH MÈO",
-                    fontSize = 11.5.sp,
-                    fillColor = TbcPalette.GoldTop,
-                    outlineColor = TbcPalette.Ink,
-                    strokeWidthDp = 2.4.dp
-                )
-                Text(
-                    text = "Chạm ô để đổi • Giữ kéo",
-                    color = TbcPalette.CreamTop.copy(alpha = 0.85f),
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            // 5 Ô Slot Mèo
-            catSlots.forEach { slot ->
+            catSlots.forEachIndexed { idx, slot ->
                 val iconBmp = if (slot.isOccupied) {
                     iconCache["${slot.catId}_${slot.formIndex}"] ?: iconCache["${slot.catId}_0"]
                 } else {
@@ -108,38 +105,53 @@ fun FormationCatDock(
                     slotBounds[slot.slotIndex]?.inflate(20f)?.contains(dragState!!.rootOffset) == true
 
                 var myBounds by remember(slot.slotIndex) { mutableStateOf(Rect.Zero) }
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(
+                    targetValue = if (pressed) 0.90f else 1f,
+                    animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessHigh),
+                    label = "catSlotPress"
+                )
+
+                val enterProg = slotEnters.getOrNull(idx)?.value ?: 1f
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .graphicsLayer {
+                            translationY = (1f - enterProg) * 26.dp.toPx()
+                            alpha = enterProg.coerceIn(0f, 1f)
+                            scaleX = (0.86f + 0.14f * enterProg) * pressScale
+                            scaleY = (0.86f + 0.14f * enterProg) * pressScale
+                        }
                         .onGloballyPositioned { coords ->
                             val b = coords.boundsInRoot()
                             myBounds = b
                             slotBounds[slot.slotIndex] = b
                         }
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .background(
                             when {
                                 isHoveredTarget -> Brush.verticalGradient(
-                                    listOf(TbcPalette.GreenTop.copy(alpha = 0.45f), TbcPalette.WoodDark)
+                                    listOf(TbcPalette.GreenTop.copy(alpha = 0.50f), Color(0xCC120803))
                                 )
                                 slot.isOccupied -> Brush.verticalGradient(
-                                    listOf(TbcPalette.CreamTop.copy(alpha = 0.22f), Color(0xCC180C05))
+                                    listOf(TbcPalette.CreamTop.copy(alpha = 0.18f), Color(0xB8140904))
                                 )
                                 else -> Brush.verticalGradient(
-                                    listOf(Color(0x881A0F07), Color(0xCC120803))
+                                    listOf(Color(0x701A0F07), Color(0xA8120803))
                                 )
                             }
                         )
                         .border(
-                            width = if (isHoveredTarget) 2.6.dp else 2.dp,
+                            width = if (isHoveredTarget) 2.4.dp else 1.8.dp,
                             color = when {
                                 isHoveredTarget -> TbcPalette.GreenTop
-                                slot.isOccupied -> TbcPalette.GoldMid
+                                slot.isOccupied -> TbcPalette.GoldMid.copy(alpha = 0.85f)
                                 else -> TbcPalette.CreamBot.copy(alpha = 0.35f)
                             },
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(9.dp)
                         )
                         .pointerInput(slot.slotIndex, slot.catId, slot.formIndex) {
                             if (!slot.isOccupied) return@pointerInput
@@ -177,7 +189,10 @@ fun FormationCatDock(
                                 }
                             )
                         }
-                        .clickable {
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null
+                        ) {
                             LobbyMediaManager.playButtonClick(context)
                             onTapSlot(slot.slotIndex)
                         }
@@ -189,13 +204,13 @@ fun FormationCatDock(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(TbcPalette.Ink.copy(alpha = 0.78f))
-                            .padding(horizontal = 4.dp, vertical = 0.5.dp)
+                            .background(TbcPalette.Ink.copy(alpha = 0.80f))
+                            .padding(horizontal = 4.dp)
                     ) {
                         Text(
                             text = "${slot.slotIndex + 1}",
                             color = TbcPalette.GoldTop,
-                            fontSize = 8.sp,
+                            fontSize = 7.5.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
@@ -212,15 +227,13 @@ fun FormationCatDock(
                                     bitmap = iconBmp,
                                     contentDescription = "Slot ${slot.slotIndex + 1}",
                                     contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .padding(bottom = 4.dp)
+                                    modifier = Modifier.size(38.dp)
                                 )
                             } else {
                                 Text(
                                     text = "#${slot.catId}",
                                     color = Color.White,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Black
                                 )
                             }
@@ -228,29 +241,18 @@ fun FormationCatDock(
                             Text(
                                 text = "Lv.1",
                                 color = TbcPalette.GreenTop,
-                                fontSize = 8.sp,
+                                fontSize = 7.5.sp,
                                 fontWeight = FontWeight.Black,
                                 modifier = Modifier.align(Alignment.BottomEnd)
                             )
                         }
                     } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = "+",
-                                color = TbcPalette.GoldTop,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                            Text(
-                                text = "TRỐNG",
-                                color = TbcPalette.CreamBot.copy(alpha = 0.75f),
-                                fontSize = 7.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Text(
+                            text = "+",
+                            color = TbcPalette.GoldTop.copy(alpha = 0.85f),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black
+                        )
                     }
                 }
             }
@@ -261,7 +263,7 @@ fun FormationCatDock(
         if (activeDrag != null) {
             val dragBmp = iconCache["${activeDrag.catId}_${activeDrag.formIndex}"]
                 ?: iconCache["${activeDrag.catId}_0"]
-            val halfPx = with(density) { 26.dp.toPx() }
+            val halfPx = with(density) { 22.dp.toPx() }
             if (dragBmp != null) {
                 Image(
                     bitmap = dragBmp,
@@ -274,10 +276,10 @@ fun FormationCatDock(
                                 (activeDrag.rootOffset.y - halfPx).roundToInt()
                             )
                         }
-                        .size(52.dp)
+                        .size(44.dp)
                         .graphicsLayer {
-                            scaleX = 1.22f
-                            scaleY = 1.22f
+                            scaleX = 1.24f
+                            scaleY = 1.24f
                         }
                 )
             }
