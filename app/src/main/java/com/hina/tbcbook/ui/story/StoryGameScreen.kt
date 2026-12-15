@@ -222,7 +222,7 @@ fun StoryGameScreen(
     var outcome by remember(battleAttemptSeed) { mutableStateOf(BattleOutcome.ONGOING) }
     var isPaused by remember(battleAttemptSeed) { mutableStateOf(false) }
     var showExitConfirmDialog by remember(battleAttemptSeed) { mutableStateOf(false) }
-    var showBossIntroBanner by remember(battleAttemptSeed) { mutableStateOf(!isTutorialMode) }
+    var showBossIntroBanner by remember(battleAttemptSeed) { mutableStateOf(false) }
     var isExitingWithBlackout by remember { mutableStateOf(false) }
 
     // Trạng thái riêng cho chế độ Tutorial
@@ -276,6 +276,8 @@ fun StoryGameScreen(
     LaunchedEffect(battleAttemptSeed, isTutorialMode) {
         battleMusic.startBattleBgm()
         if (!isTutorialMode) {
+            showBossIntroBanner = false
+            delay(650L)
             showBossIntroBanner = true
             delay(BOSS_WARNING_DURATION_MS)
             showBossIntroBanner = false
@@ -655,6 +657,8 @@ fun StoryGameScreen(
 
     LaunchedEffect(isTutorialMode, tutorialState.step) {
         if (isTutorialMode && tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
+            showBossIntroBanner = false
+            delay(650L)
             showBossIntroBanner = true
             delay(BOSS_WARNING_DURATION_MS)
             showBossIntroBanner = false
@@ -3554,7 +3558,7 @@ fun StoryGameScreen(
             )
         }
 
-        // Cảnh báo Boss 4 giây đầu trận (Mặt quỷ Canvas + Tia sáng mắt + Chữ hiện dần + Vết cắt ép hẹp + SFX)
+        // Cảnh báo Boss nhỏ gọn ngay dưới thanh HUD (sau khi cửa màn chơi mở xong)
         StoryBossWarningOverlay(
             visible = showBossIntroBanner && outcome == BattleOutcome.ONGOING && !isPaused && !isBasePlacementMode,
             bossName = stageRoster.bossStats.displayName,
