@@ -67,6 +67,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+import com.hina.tbcbook.ui.story.stages.Stage1_1OpeningScreen
 
 @Composable
 fun StoryGameScreen(
@@ -81,6 +82,19 @@ fun StoryGameScreen(
     onExitToStoryMode: () -> Unit,
     playerUsername: String = ""
 ) {
+    val normalizedStageCode = session.stageCode.trim().uppercase(Locale.US)
+    if (normalizedStageCode == "1-1" || normalizedStageCode == "1.1") {
+        Stage1_1OpeningScreen(
+            animLoader = animLoader,
+            isMuted = isMuted,
+            onToggleMute = onToggleMute,
+            onExitToStoryMode = onExitToStoryMode,
+            playerUsername = playerUsername
+        )
+        return
+    }
+
+    // ... phần code chiến đấu bên dưới giữ nguyên ...
     val context = LocalContext.current
     val density = LocalDensity.current
     val isTutorialMode = session.isTutorial
