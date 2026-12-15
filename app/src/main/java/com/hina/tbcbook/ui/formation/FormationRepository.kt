@@ -2,9 +2,9 @@ package com.hina.tbcbook.ui.formation
 
 import android.content.Context
 import com.hina.tbcbook.core.stats.CatGroup
+import com.hina.tbcbook.ui.story.StoryPlayerPrefs
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.random.Random
 
 class FormationRepository(context: Context) {
 
@@ -21,8 +21,9 @@ class FormationRepository(context: Context) {
         private const val KEY_UNLOCKED_IDS = "unlocked_cat_ids_json"
         private const val KEY_TUTORIAL_REWARD_CLAIMED = "tutorial_reward_claimed"
         private const val KEY_CHAPTER_2_CLEAR = "is_chapter_2_clear"
-        private const val KEY_SHOP_OFFERS = "shop_offers_json"
+        private const val KEY_SHOP_OFFERS = "shop_offers_v2_json"
         private const val KEY_SHOP_NEXT_RESET_MS = "shop_next_reset_epoch_ms"
+        private const val KEY_LAST_NOTIFIED_RESET_MS = "shop_last_notified_reset_ms"
 
         const val DEFAULT_STARTING_XP = 5_000
         const val DEFAULT_STARTING_CATFOOD = 150
@@ -115,7 +116,6 @@ class FormationRepository(context: Context) {
             }
         }
 
-        // Chuẩn hóa 3 ô đứng: cho phép di chuyển/hoán đổi giữa các ô đã mở khóa
         val rawHeroes = readHeroSlots(KEY_HERO_SLOTS)
         val normalizedHeroes = (0 until FormationRules.HERO_SLOT_COUNT).map { idx ->
             val existing = rawHeroes.firstOrNull { it.slotIndex == idx }
@@ -164,7 +164,6 @@ class FormationRepository(context: Context) {
             }
         }.toMutableList()
 
-        // Bảo đảm luôn có tối thiểu Bahamut hiện diện trên sân khấu 3 ô
         if (normalizedHeroes.none { it.isOccupied }) {
             normalizedHeroes[FormationRules.HERO_SLOT_CENTER] = FormationHeroSlot(
                 slotIndex = FormationRules.HERO_SLOT_CENTER,
@@ -178,7 +177,6 @@ class FormationRepository(context: Context) {
             )
         }
 
-        // Chuẩn hóa 5 slot mèo phía dưới
         val rawCats = readCatSlots()
         val hasSavedCats = prefs.contains(KEY_CAT_SLOTS)
         val normalizedCats = (0 until FormationRules.CAT_SLOT_COUNT).map { idx ->
@@ -324,6 +322,10 @@ class FormationRepository(context: Context) {
         return loadSnapshot(allCatGroups) to true
     }
 
+    /**
+     * Mua đồng minh trưng bày trong ??? Shop (hỗ trợ cả XP cho Special và Catfood cho Rare/Super/Uber/Legend).
+     * Sau khi mua sẽ nhảy thẳng vào kho đồ Formation (unlockedCatIds).
+     */
     fun purchaseShopOffer(
         offerSlotIndex: Int,
         allCatGroups: List<CatGroup> = emptyList()
@@ -335,37 +337,115 @@ class FormationRepository(context: Context) {
         if (offer.purchased || offer.catId in current.unlockedCatIds) {
             return current to false
         }
-        if (current.totalXp < offer.xpPrice) {
-            return current to false
+
+        val editor = prefs.edit()
+        when (offer.currency) {
+            ShopCurrency.XP -> {
+                if (current.totalXp < offer.price) return current to false
+                editor.putInt(KEY_TOTAL_XP, current.totalXp - offer.price)
+            }
+            ShopCurrency.CATFOOD -> {
+                if (current.catfood < offer.price) return current to false
+                editor.putInt(KEY_CATFOOD, current.catfood - offer.price)
+            }
         }
 
-        val nextXp = current.totalXp - offer.xpPrice
         val nextUnlocked = current.unlockedCatIds + offer.catId
         val nextOffers = current.shopOffers.map {
             if (it.slotIndex == offerSlotIndex) it.copy(purchased = true) else it
         }
 
-        prefs.edit().putInt(KEY_TOTAL_XP, nextXp).apply()
+        editor.apply()
         saveIntSet(KEY_UNLOCKED_IDS, nextUnlocked)
         saveShopOffers(nextOffers)
+        return loadSnapshot(allCatGroups) to true
+    }
+
+    /**
+     * Trả Catfood (Next) để nhảy sang đợt chưng bày 10 unit mới ngay lập tức và đặt lại bộ đếm 4 tiếng.
+     */
+    fun rerollShopWithCatfood(
+        allCatGroups: List<CatGroup>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Pair<ShopRollOutcome, Boolean> {
+        val current = loadSnapshot(allCatGroups, nowMillis)
+        val cost = MysteryShopRules.REROLL_CATFOOD_COST
+        if (current.catfood < cost) {
+            val emptyOutcome = ShopRollOutcome(
+                snapshot = current,
+                hasHighRarityAlert = MysteryShopRules.hasHighRarityOffer(current.shopOffers),
+                highlightUnits = current.shopOffers.filter { it.rarity.isHighRarityAlert }
+            )
+            return emptyOutcome to false
+        }
+
+        val generated = MysteryShopRules.generateShowcaseOffers(allCatGroups, current.unlockedCatIds)
+        val nextReset = nowMillis + MysteryShopRules.REFRESH_INTERVAL_MS
+        saveShopOffers(generated)
+        prefs.edit()
+            .putInt(KEY_CATFOOD, current.catfood - cost)
+            .putLong(KEY_SHOP_NEXT_RESET_MS, nextReset)
+            .apply()
+
+        val updated = loadSnapshot(allCatGroups, nowMillis)
+        val highlights = updated.shopOffers.filter { it.rarity.isHighRarityAlert && !it.purchased }
+        return ShopRollOutcome(
+            snapshot = updated,
+            hasHighRarityAlert = highlights.isNotEmpty(),
+            highlightUnits = highlights
+        ) to true
+    }
+
+    /**
+     * Sửa cọc trong Battle với giá 300 Catfood.
+     */
+    fun repairBattleStakeWithCatfood(
+        allCatGroups: List<CatGroup> = emptyList()
+    ): Pair<PlayerFormationSnapshot, Boolean> {
+        val current = loadSnapshot(allCatGroups)
+        val currentStakeHp = StoryPlayerPrefs.getBaseCurrentHp(appContext)
+        if (currentStakeHp >= StoryPlayerPrefs.BASE_MAX_HP) {
+            return current to false
+        }
+        val cost = MysteryShopRules.STAKE_REPAIR_CATFOOD_COST
+        if (current.catfood < cost) {
+            return current to false
+        }
+
+        prefs.edit()
+            .putInt(KEY_CATFOOD, current.catfood - cost)
+            .apply()
+        StoryPlayerPrefs.repairBaseFull(appContext)
         return loadSnapshot(allCatGroups) to true
     }
 
     fun forceRefreshShop(
         allCatGroups: List<CatGroup>,
         nowMillis: Long = System.currentTimeMillis()
-    ): PlayerFormationSnapshot {
+    ): ShopRollOutcome {
         val current = loadSnapshot(allCatGroups, nowMillis)
-        val generated = generateRandomShopOffers(allCatGroups, current.unlockedCatIds)
-        val nextReset = nowMillis + FormationRules.SHOP_REFRESH_INTERVAL_MS
+        val generated = MysteryShopRules.generateShowcaseOffers(allCatGroups, current.unlockedCatIds)
+        val nextReset = nowMillis + MysteryShopRules.REFRESH_INTERVAL_MS
         saveShopOffers(generated)
         prefs.edit().putLong(KEY_SHOP_NEXT_RESET_MS, nextReset).apply()
-        return loadSnapshot(allCatGroups, nowMillis)
+        val updated = loadSnapshot(allCatGroups, nowMillis)
+        val highlights = updated.shopOffers.filter { it.rarity.isHighRarityAlert && !it.purchased }
+        return ShopRollOutcome(
+            snapshot = updated,
+            hasHighRarityAlert = highlights.isNotEmpty(),
+            highlightUnits = highlights
+        )
     }
 
-    /**
-     * Lắp hoặc hoán đổi nhân vật vào 1 trong 3 Ô Nhân Vật đứng đã mở khóa
-     */
+    fun shouldFireHighRarityNotificationForReset(resetEpochMs: Long): Boolean {
+        val lastNotified = prefs.getLong(KEY_LAST_NOTIFIED_RESET_MS, 0L)
+        return resetEpochMs > 0L && resetEpochMs != lastNotified
+    }
+
+    fun markHighRarityNotificationSent(resetEpochMs: Long) {
+        prefs.edit().putLong(KEY_LAST_NOTIFIED_RESET_MS, resetEpochMs).apply()
+    }
+
     fun setHeroSlot(
         slotIndex: Int,
         catId: Int,
@@ -397,16 +477,12 @@ class FormationRepository(context: Context) {
             level = 1
         )
 
-        // Không cho phép sân khấu trống toàn bộ 3 ô
         if (heroes.none { it.isOccupied }) return current
 
         saveHeroSlots(heroes)
         return loadSnapshot(allCatGroups)
     }
 
-    /**
-     * Kéo thả hoán đổi hoặc di chuyển nhân vật đứng giữa 2 ô đã mở khóa
-     */
     fun swapHeroSlots(
         fromSlotIndex: Int,
         toSlotIndex: Int,
@@ -446,9 +522,6 @@ class FormationRepository(context: Context) {
         return setHeroSlot(FormationRules.HERO_SLOT_LEFT, -1, 0, allCatGroups)
     }
 
-    /**
-     * Lắp mèo vào 1 trong 5 Slot Mèo phía dưới (index 0..4)
-     */
     fun setCatSlot(
         slotIndex: Int,
         catId: Int,
@@ -483,9 +556,6 @@ class FormationRepository(context: Context) {
         return loadSnapshot(allCatGroups)
     }
 
-    /**
-     * Gỡ mèo khỏi 1 trong 5 Slot Mèo (giữ tối thiểu 1 mèo trong đội hình)
-     */
     fun removeCatSlot(
         slotIndex: Int,
         allCatGroups: List<CatGroup> = emptyList()
@@ -503,9 +573,6 @@ class FormationRepository(context: Context) {
         return loadSnapshot(allCatGroups)
     }
 
-    /**
-     * Hoán đổi vị trí giữa 2 ô trong 5 Slot Mèo (kéo thả qua lại)
-     */
     fun swapCatSlots(
         fromSlotIndex: Int,
         toSlotIndex: Int,
@@ -562,7 +629,7 @@ class FormationRepository(context: Context) {
 
         val needsReset = savedResetMs <= 0L ||
             nowMillis >= savedResetMs ||
-            (savedOffers.isEmpty() && allCatGroups.isNotEmpty())
+            savedOffers.isEmpty()
 
         if (!needsReset) {
             val syncedOffers = savedOffers.map { offer ->
@@ -577,72 +644,16 @@ class FormationRepository(context: Context) {
 
         val alignedResetMs = if (savedResetMs > 0L && nowMillis >= savedResetMs) {
             val elapsed = nowMillis - savedResetMs
-            val periods = (elapsed / FormationRules.SHOP_REFRESH_INTERVAL_MS) + 1L
-            savedResetMs + periods * FormationRules.SHOP_REFRESH_INTERVAL_MS
+            val periods = (elapsed / MysteryShopRules.REFRESH_INTERVAL_MS) + 1L
+            savedResetMs + periods * MysteryShopRules.REFRESH_INTERVAL_MS
         } else {
-            nowMillis + FormationRules.SHOP_REFRESH_INTERVAL_MS
+            nowMillis + MysteryShopRules.REFRESH_INTERVAL_MS
         }
 
-        if (allCatGroups.isEmpty()) {
-            return emptyList<ShopOfferItem>() to alignedResetMs
-        }
-
-        val generated = generateRandomShopOffers(allCatGroups, unlockedIds)
+        val generated = MysteryShopRules.generateShowcaseOffers(allCatGroups, unlockedIds)
         saveShopOffers(generated)
         prefs.edit().putLong(KEY_SHOP_NEXT_RESET_MS, alignedResetMs).apply()
         return generated to alignedResetMs
-    }
-
-    private fun generateRandomShopOffers(
-        allCatGroups: List<CatGroup>,
-        unlockedIds: Set<Int>
-    ): List<ShopOfferItem> {
-        val eva02Id = FormationRules.resolveEva02Id(allCatGroups)
-        val eligibleByRarity = ShopUnitRarity.entries.associateWith { rarity ->
-            val allInRarity = allCatGroups.filter { grp ->
-                grp.rarity == rarity.rarityCode &&
-                    grp.id != FormationRules.DEFAULT_BAHAMUT_ID &&
-                    grp.id != eva02Id &&
-                    grp.id != 415
-            }
-            val unowned = allInRarity.filter { it.id !in unlockedIds }
-            (if (unowned.isNotEmpty()) unowned else allInRarity).toMutableList()
-        }
-
-        val totalWeight = ShopUnitRarity.entries.sumOf { it.weightPercent }.coerceAtLeast(1)
-        val pickedIds = HashSet<Int>()
-
-        return (0 until FormationRules.SHOP_SLOT_COUNT).mapNotNull { slotIdx ->
-            val roll = Random.nextInt(totalWeight)
-            val chosenRarity = when {
-                roll < ShopUnitRarity.RARE.weightPercent -> ShopUnitRarity.RARE
-                roll < ShopUnitRarity.RARE.weightPercent + ShopUnitRarity.SUPER_RARE.weightPercent ->
-                    ShopUnitRarity.SUPER_RARE
-                else -> ShopUnitRarity.UBER_RARE
-            }
-
-            val primaryPool = eligibleByRarity[chosenRarity].orEmpty()
-                .filter { it.id !in pickedIds }
-            val fallbackPool = ShopUnitRarity.entries
-                .flatMap { eligibleByRarity[it].orEmpty() }
-                .filter { it.id !in pickedIds }
-
-            val candidate = when {
-                primaryPool.isNotEmpty() -> primaryPool[Random.nextInt(primaryPool.size)]
-                fallbackPool.isNotEmpty() -> fallbackPool[Random.nextInt(fallbackPool.size)]
-                else -> null
-            } ?: return@mapNotNull null
-
-            pickedIds.add(candidate.id)
-            val actualRarity = ShopUnitRarity.fromRarityCode(candidate.rarity) ?: chosenRarity
-            ShopOfferItem(
-                slotIndex = slotIdx,
-                catId = candidate.id,
-                rarity = actualRarity,
-                xpPrice = actualRarity.xpPrice,
-                purchased = candidate.id in unlockedIds
-            )
-        }
     }
 
     private fun clampFormIndex(catId: Int, requestedForm: Int, allCatGroups: List<CatGroup>): Int {
@@ -730,12 +741,16 @@ class FormationRepository(context: Context) {
                     val obj = arr.getJSONObject(i)
                     val rarityCode = obj.optInt("rarityCode", ShopUnitRarity.RARE.rarityCode)
                     val rarity = ShopUnitRarity.fromRarityCode(rarityCode) ?: ShopUnitRarity.RARE
+                    val currencyName = obj.optString("currency", rarity.currency.name)
+                    val currency = runCatching { ShopCurrency.valueOf(currencyName) }
+                        .getOrDefault(rarity.currency)
                     add(
                         ShopOfferItem(
                             slotIndex = obj.optInt("slotIndex", i),
                             catId = obj.optInt("catId", -1),
                             rarity = rarity,
-                            xpPrice = obj.optInt("xpPrice", rarity.xpPrice),
+                            currency = currency,
+                            price = obj.optInt("price", rarity.price),
                             purchased = obj.optBoolean("purchased", false)
                         )
                     )
@@ -752,7 +767,8 @@ class FormationRepository(context: Context) {
                     put("slotIndex", item.slotIndex)
                     put("catId", item.catId)
                     put("rarityCode", item.rarity.rarityCode)
-                    put("xpPrice", item.xpPrice)
+                    put("currency", item.currency.name)
+                    put("price", item.price)
                     put("purchased", item.purchased)
                 }
             )
