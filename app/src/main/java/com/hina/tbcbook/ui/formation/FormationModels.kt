@@ -32,48 +32,6 @@ data class FormationCatSlot(
 }
 
 /**
- * Các bậc hiếm mở bán trong SHOP bằng XP (tạm thời chưa mở)
- */
-enum class ShopUnitRarity(
-    val rarityCode: Int,
-    val displayLabel: String,
-    val weightPercent: Int,
-    val xpPrice: Int
-) {
-    RARE(
-        rarityCode = 2,
-        displayLabel = "RARE",
-        weightPercent = 60,
-        xpPrice = 100_000
-    ),
-    SUPER_RARE(
-        rarityCode = 3,
-        displayLabel = "SUPER RARE",
-        weightPercent = 35,
-        xpPrice = 500_000
-    ),
-    UBER_RARE(
-        rarityCode = 4,
-        displayLabel = "UBER SUPER RARE",
-        weightPercent = 3,
-        xpPrice = 5_000_000
-    );
-
-    companion object {
-        fun fromRarityCode(code: Int): ShopUnitRarity? =
-            entries.firstOrNull { it.rarityCode == code }
-    }
-}
-
-data class ShopOfferItem(
-    val slotIndex: Int,
-    val catId: Int,
-    val rarity: ShopUnitRarity,
-    val xpPrice: Int,
-    val purchased: Boolean = false
-)
-
-/**
  * Ảnh chụp nhanh toàn bộ trạng thái Đội hình, Tiền tệ & Tiến độ
  */
 data class PlayerFormationSnapshot(
@@ -141,8 +99,8 @@ object FormationRules {
     const val CAT_SLOT_COUNT = 5
 
     const val SHOP_FORCE_UNLOCKED_FOR_TEST = true
-    const val SHOP_SLOT_COUNT = 10
-    const val SHOP_REFRESH_INTERVAL_MS = 4L * 60L * 60L * 1000L
+    const val SHOP_SLOT_COUNT = MysteryShopRules.SHOWCASE_SLOT_COUNT
+    const val SHOP_REFRESH_INTERVAL_MS = MysteryShopRules.REFRESH_INTERVAL_MS
 
     // ID 0-indexed khớp với cat.tsv và StoryUnitStatsResolver
     const val DEFAULT_BAHAMUT_ID = 25
@@ -192,7 +150,7 @@ object FormationRules {
      * Quy tắc hiển thị trong bảng chọn 5 Slot Mèo:
      * - Tab Normal (rarity == 0): Hiển thị mèo đã mở & mèo khóa (có thể mở bằng 5,000 XP).
      * - Các tab Special/Rare/Super Rare/Uber Rare/Legend Rare: Chỉ hiển thị đồng minh đã sở hữu
-     *   (nguồn kiếm từ ??? Shop tạm thời để trống).
+     *   (mua từ ??? Shop sẽ tự động mở khóa vào đây).
      */
     fun shouldShowInCatStorage(
         group: CatGroup,
