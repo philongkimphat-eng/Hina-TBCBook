@@ -428,7 +428,8 @@ fun StoryModeScreen(
     onToggleMute: () -> Unit,
     onLaunchStage: (BahamutStoryChapter, StoryStageNode) -> Unit,
     onBack: () -> Unit,
-    onHome: () -> Unit
+    onHome: () -> Unit,
+    onOpenFormation: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inChapterSelect by remember { mutableStateOf(startInChapterSelect) }
@@ -553,6 +554,12 @@ fun StoryModeScreen(
                 onToggleMute = onToggleMute,
                 onBack = onBack,
                 onHome = onHome,
+                onRibbonClick = {
+                    LobbyMediaManager.playButtonClick(context)
+                    doorController.navigate {
+                        onOpenFormation()
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(44.dp)
@@ -1551,11 +1558,25 @@ private fun StoryTopBar(
     onToggleMute: () -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
+    onRibbonClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val skewPx = with(LocalDensity.current) { 10.dp.toPx() }
     val ribbonShape = remember(skewPx) { storySlantedShape(skewPx) }
+
+    val ribbonInteraction = remember { MutableInteractionSource() }
+    val ribbonPressed by ribbonInteraction.collectIsPressedAsState()
+    val ribbonScale by animateFloatAsState(
+        targetValue = if (ribbonPressed && onRibbonClick != null) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessHigh),
+        label = "storyRibbonScale"
+    )
+    val ribbonShift by animateDpAsState(
+        targetValue = if (ribbonPressed && onRibbonClick != null) 2.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "storyRibbonShift"
+    )
 
     Row(
         modifier = modifier,
@@ -1578,7 +1599,24 @@ private fun StoryTopBar(
                 }
             )
 
-            Box {
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = ribbonScale
+                        scaleY = ribbonScale
+                    }
+                    .then(
+                        if (onRibbonClick != null) {
+                            Modifier.clickable(
+                                interactionSource = ribbonInteraction,
+                                indication = null,
+                                onClick = onRibbonClick
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -1588,6 +1626,7 @@ private fun StoryTopBar(
                 )
                 Row(
                     modifier = Modifier
+                        .offset(x = ribbonShift, y = ribbonShift)
                         .clip(ribbonShape)
                         .background(
                             Brush.verticalGradient(
