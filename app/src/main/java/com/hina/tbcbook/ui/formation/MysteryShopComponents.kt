@@ -4,12 +4,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Paint
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -58,7 +54,7 @@ import kotlin.math.roundToInt
 
 /**
  * Gian quầy của chủ tiệm Nina (Unit 089 Form 2):
- * - Cắt gọn và phóng to nửa thân trên đứng sau bệ quầy gỗ.
+ * - Hiển thị nửa thân trên phóng to đứng sau bệ quầy gỗ.
  * - Có bong bóng thoại phản ứng mỗi khi vào quầy, đổi lô hàng mới, mua unit hoặc sửa cọc.
  */
 @Composable
@@ -147,7 +143,7 @@ fun NinaShopkeeperBooth(
             )
         }
 
-        // Cửa sổ quầy hàng: chỉ hiển thị nửa thân trên của Nina (089 form 2) phóng to
+        // Cửa sổ quầy hàng: hiển thị nửa thân trên của Nina (089 form 2) đứng sau mặt quầy
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -162,7 +158,13 @@ fun NinaShopkeeperBooth(
                 .border(1.8.dp, TbcPalette.GoldMid.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.BottomCenter
         ) {
-            if (ninaBundle != null && metrics != null) {
+            val activeAnim = remember(ninaBundle?.key) {
+                ninaBundle?.animations?.get(AnimType.IDLE)?.takeIf { it.totalFrames > 0 }
+                    ?: ninaBundle?.animations?.get(AnimType.WALK)?.takeIf { it.totalFrames > 0 }
+                    ?: ninaBundle?.animations?.values?.firstOrNull { it.totalFrames > 0 }
+            }
+
+            if (ninaBundle != null && metrics != null && activeAnim != null) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
@@ -171,26 +173,24 @@ fun NinaShopkeeperBooth(
                             scaleY = reactionBounce.value
                         }
                 ) {
-                    val activeAnim = ninaBundle.animations[AnimType.IDLE]
-                        ?: ninaBundle.animations[AnimType.WALK]
-                        ?: ninaBundle.animations.values.firstOrNull()
-                    val totalF = (activeAnim?.totalFrames ?: 1).coerceAtLeast(1)
+                    val totalF = activeAnim.totalFrames.coerceAtLeast(1)
                     val frame = animFrame % totalF
 
-                    val rawH = metrics.bodyBounds.height().coerceAtLeast(90f)
-                    val rawW = metrics.bodyBounds.width().coerceAtLeast(70f)
+                    val rawH = metrics.bodyBounds.height().coerceAtLeast(48f)
+                    val rawW = metrics.bodyBounds.width().coerceAtLeast(48f)
 
-                    // Chỉ lấy ~54% chiều cao từ đỉnh đầu xuống ngực/eo để show nửa thân trên thật to và rõ
-                    val upperPortionH = rawH * 0.54f
-                    val scaleByUpperHeight = (size.height * 0.94f) / upperPortionH
-                    val scaleByBoothWidth = (size.width * 1.18f) / rawW
-                    val ninaScale = minOf(scaleByUpperHeight, scaleByBoothWidth)
-                        .coerceIn(0.65f * density.density, 2.25f * density.density)
+                    // Neo đỉnh đầu Nina cách mép trên khung ~5%, phần eo khuất ngay sau mặt quầy gỗ
+                    val targetTopY = size.height * 0.05f
+                    val targetWaistY = (size.height - 14.dp.toPx()).coerceAtLeast(targetTopY + 28f)
+                    val targetSpanY = targetWaistY - targetTopY
+                    val upperPortionH = (rawH * 0.58f).coerceAtLeast(28f)
 
-                    // Đẩy điểm gốc chân (originY) xuống dưới đáy khung để nửa thân dưới khuất sau mặt quầy
-                    val waistCropOffsetPx = (rawH * 0.44f) * ninaScale
-                    val originX = size.width * 0.50f + metrics.anchorOffsetX * ninaScale
-                    val originY = size.height + waistCropOffsetPx - metrics.bodyBounds.bottom * ninaScale
+                    val scaleByHeight = targetSpanY / upperPortionH
+                    val scaleByWidth = (size.width * 1.02f) / rawW
+                    val ninaScale = minOf(scaleByHeight, scaleByWidth).coerceAtLeast(0.15f)
+
+                    val originX = size.width * 0.50f - metrics.anchorOffsetX * ninaScale
+                    val originY = targetTopY - metrics.bodyBounds.top * ninaScale
 
                     drawIntoCanvas { c ->
                         UnitAnimRenderer.drawUnitFrame(
@@ -212,8 +212,8 @@ fun NinaShopkeeperBooth(
                     contentDescription = MysteryShopRules.SHOPKEEPER_NINA_NAME,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .size(92.dp)
-                        .offset(y = 10.dp)
+                        .size(96.dp)
+                        .offset(y = (-14).dp)
                 )
             } else {
                 Text(
@@ -221,7 +221,9 @@ fun NinaShopkeeperBooth(
                     color = TbcPalette.GoldTop,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Black,
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset(y = (-10).dp)
                 )
             }
 
@@ -343,7 +345,7 @@ fun StakeRepairActionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Khung ảnh cọc do bạn chuẩn bị
+            // Khung ảnh cọc
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -362,7 +364,6 @@ fun StakeRepairActionCard(
                             .padding(3.dp)
                     )
                 } else {
-                    // Dự phòng trực quan nếu chưa thả file vào assets/shop/repair_stake.png
                     Canvas(modifier = Modifier.size(30.dp)) {
                         val stakePath = Path().apply {
                             moveTo(size.width * 0.34f, size.height * 0.12f)
@@ -456,8 +457,7 @@ fun StakeRepairActionCard(
 }
 
 /**
- * Hiệu ứng tương tác khi mua unit: Icon unit phóng lên và bay theo đường cong vòng cung
- * thẳng vào huy hiệu Kho Đội Hình ở góc dưới bên trái.
+ * Hiệu ứng tương tác khi mua unit: Icon unit phóng lên và bay theo đường cong vòng cung.
  */
 data class FlyingPurchasedUnitFlight(
     val id: Long,
@@ -488,7 +488,6 @@ fun FlyingPurchaseToDeckOverlay(
 
     val t = progress.value
     val inv = 1f - t
-    // Điểm điều khiển tạo quỹ đạo vòng cung vồng lên cao trước khi lao vào kho
     val arcLiftPx = with(density) { 96.dp.toPx() }
     val control = Offset(
         x = (flight.startRoot.x + flight.targetRoot.x) * 0.5f,
@@ -540,84 +539,6 @@ fun FlyingPurchaseToDeckOverlay(
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Black
-            )
-        }
-    }
-}
-
-@Composable
-fun FormationInventoryDockBadge(
-    ownedCount: Int,
-    bounceTrigger: Int,
-    modifier: Modifier = Modifier
-) {
-    val pulse = remember { Animatable(1f) }
-    LaunchedEffect(bounceTrigger) {
-        if (bounceTrigger > 0) {
-            pulse.snapTo(1.24f)
-            pulse.animateTo(
-                1f,
-                spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium)
-            )
-        }
-    }
-
-    val infinite = rememberInfiniteTransition(label = "deckBadgeGlow")
-    val glowAlpha by infinite.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1300, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "deckGlowAlpha"
-    )
-
-    Row(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = pulse.value
-                scaleY = pulse.value
-            }
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF3E2412), Color(0xFF1D0E06)))
-            )
-            .border(
-                width = 2.dp,
-                color = TbcPalette.GoldTop.copy(alpha = glowAlpha),
-                shape = RoundedCornerShape(10.dp)
-            )
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(20.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(TbcPalette.GoldMid)
-                .border(1.4.dp, TbcPalette.Ink, RoundedCornerShape(5.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "🎒",
-                fontSize = 11.sp
-            )
-        }
-
-        Column {
-            Text(
-                text = "KHO FORMATION",
-                color = TbcPalette.GoldTop,
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.Black
-            )
-            Text(
-                text = "$ownedCount đồng minh",
-                color = Color.White,
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold
             )
         }
     }
