@@ -547,17 +547,33 @@ private fun HinaTbcBookRoot(
                     isMuted = isMuted,
                     onToggleMute = toggleMute,
                     onLaunchStage = { chapter: BahamutStoryChapter, stageNode: StoryStageNode ->
-                        val script = StoryScriptRegistry.getScriptForStage(
-                            chapterCode = chapter.codeLabel,
-                            chapterTitle = chapter.title,
-                            stageCode = stageNode.code,
-                            stageTitle = stageNode.name,
-                            isTutorial = stageNode.isTutorial
-                        )
-                        doorController.navigate {
-                            activeVnScript = script
-                            returnToChapterSelect = true
-                            stage = AppStage.STORY_VN
+                        val normalizedCode = stageNode.code.trim()
+                        if (normalizedCode == "1.1" || normalizedCode == "1-1") {
+                            val session = StoryBattleSession(
+                                chapterCode = chapter.codeLabel,
+                                chapterTitle = chapter.title,
+                                stageCode = "1.1",
+                                stageTitle = stageNode.name,
+                                isTutorial = false
+                            )
+                            doorController.navigate {
+                                activeGameSession = session
+                                returnToChapterSelect = true
+                                stage = AppStage.STORY_GAME
+                            }
+                        } else {
+                            val script = StoryScriptRegistry.getScriptForStage(
+                                chapterCode = chapter.codeLabel,
+                                chapterTitle = chapter.title,
+                                stageCode = stageNode.code,
+                                stageTitle = stageNode.name,
+                                isTutorial = stageNode.isTutorial
+                            )
+                            doorController.navigate {
+                                activeVnScript = script
+                                returnToChapterSelect = true
+                                stage = AppStage.STORY_VN
+                            }
                         }
                     },
                     onBack = {
