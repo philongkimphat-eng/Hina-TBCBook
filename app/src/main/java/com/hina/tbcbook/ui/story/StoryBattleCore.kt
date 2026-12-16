@@ -7,10 +7,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.hina.tbcbook.core.anim.AnimType
 import com.hina.tbcbook.core.anim.UnitAnimBundle
 import com.hina.tbcbook.core.stats.AttackHit
+import com.hina.tbcbook.core.stats.EnemyUnit
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -32,6 +31,11 @@ internal const val ENEMY_DYING_DURATION_SEC = 2.0f
 internal const val MAX_WALLET_COST = 1500
 internal const val COST_REGEN_PER_SEC = 50f
 internal const val MATCH_TIME_LIMIT_SEC = 300f
+
+internal const val TIMEOUT_WARNING_THRESHOLD_SEC = 30f
+internal const val ASSASSIN_BEAR_ENEMY_ID = 24
+internal const val ASSASSIN_BEAR_BUFF_PERCENT = 120000
+internal const val ASSASSIN_BEAR_SPAWN_RIGHT_X = WORLD_MAX_X + 120f
 
 internal const val BOSS_DEATH_SLOWMO_FACTOR = 0.62f
 internal const val BLUE_BOOK_OVERLAY_SLOWMO_FACTOR = 0.50f
@@ -56,6 +60,62 @@ internal enum class BattleOutcome {
     VICTORY,
     DEFEAT_HP,
     DEFEAT_TIMEOUT
+}
+
+/**
+ * Trả về chỉ số của Assassin Bear (ID 024) được buff 120,000% (hệ số 1200x).
+ * Xuất hiện ở cuối đường bên phải khi đồng hồ đếm ngược chạm 00:00, lao sang trái
+ * và hạ gục toàn bộ đồng minh lẫn người chơi (bỏ qua cọc Base).
+ */
+internal fun resolveAssassinBearSuddenDeathStats(
+    enemyUnits: List<EnemyUnit>
+): StoryUnitStats {
+    val rawBear = enemyUnits.firstOrNull { it.id == ASSASSIN_BEAR_ENEMY_ID }
+        ?: enemyUnits.firstOrNull { it.name.contains("assassin bear", ignoreCase = true) }
+
+    val magnification = ASSASSIN_BEAR_BUFF_PERCENT / 100.0 // 1200x
+    if (rawBear != null) {
+        val base = StoryUnitStatsResolver.resolveEnemyStats(enemyUnits, rawBear.id)
+        val buffedHp = (base.maxHp.toDouble() * magnification)
+            .roundToInt()
+            .coerceIn(100_000, Int.MAX_VALUE)
+        val buffedHits = base.hits.map { h ->
+            val dmg = (h.baseDamage.toDouble() * magnification)
+                .roundToInt()
+                .coerceIn(50_000, Int.MAX_VALUE)
+            h.copy(baseDamage = dmg)
+        }.ifEmpty {
+            listOf(AttackHit(baseDamage = 99_999_999, hitFrame = 2))
+        }
+        return base.copy(
+            unitId = rawBear.id,
+            displayName = rawBear.name.ifBlank { "Assassin Bear" },
+            maxHp = buffedHp,
+            moveSpeed = base.moveSpeed.coerceAtLeast(60),
+            attackRange = base.attackRange.coerceAtLeast(115),
+            tbaFrames = base.tbaFrames.coerceIn(1, 4),
+            knockbacks = 1,
+            isAreaAttack = true,
+            hits = buffedHits
+        )
+    }
+
+    return StoryUnitStats(
+        unitId = ASSASSIN_BEAR_ENEMY_ID,
+        formIndex = 0,
+        displayName = "Assassin Bear",
+        maxHp = 120_000_000,
+        moveSpeed = 65,
+        attackRange = 120,
+        tbaFrames = 1,
+        knockbacks = 1,
+        summonCost = 0,
+        cooldownSeconds = 0f,
+        isAreaAttack = true,
+        isLongDistance = false,
+        isOmniStrike = false,
+        hits = listOf(AttackHit(baseDamage = 99_999_999, hitFrame = 2))
+    )
 }
 
 internal fun computeNpDropOffsetWorld(ageSec: Float, startHeight: Float): Float {
