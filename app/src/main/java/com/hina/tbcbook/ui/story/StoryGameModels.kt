@@ -901,19 +901,6 @@ object StoryUnitStatsResolver {
             unitId = 18,
             formIndex = 0,
             isEnemy = true,
-            displayName = "Teacher Bun Bun",
-            maxHp = 9999,
-            moveSpeed = 9,
-            hits = listOf(AttackHit(baseDamage = 420, hitFrame = 18)),
-            attackRange = 200,
-            knockbacks = 5,
-            tbaFrames = 24,
-            attackTypeMask = 2
-        ),
-        24 to StoryUnitStats(
-            unitId = 24,
-            formIndex = 0,
-            isEnemy = true,
             displayName = "Assassin Bear",
             maxHp = 100000,
             moveSpeed = 65,
@@ -921,6 +908,19 @@ object StoryUnitStatsResolver {
             attackRange = 120,
             knockbacks = 1,
             tbaFrames = 1,
+            attackTypeMask = 2
+        ),
+        24 to StoryUnitStats(
+            unitId = 24,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Teacher Bun Bun",
+            maxHp = 9999,
+            moveSpeed = 9,
+            hits = listOf(AttackHit(baseDamage = 420, hitFrame = 18)),
+            attackRange = 200,
+            knockbacks = 5,
+            tbaFrames = 24,
             attackTypeMask = 2
         )
     )
@@ -1161,7 +1161,7 @@ object StoryUnitStatsResolver {
             }
             else -> {
                 StageBlueprint(
-                    bossId = 18,
+                    bossId = 24,
                     bossHpMult = 1.2f,
                     bossAtkMult = 1.0f,
                     bossSpeedOverride = null,
