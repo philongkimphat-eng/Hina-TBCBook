@@ -16,7 +16,9 @@ import com.hina.tbcbook.core.anim.AnimType
 import com.hina.tbcbook.core.anim.UnitAnimRenderer
 import com.hina.tbcbook.core.assets.IconPackLoader
 import com.hina.tbcbook.core.stats.AttackHit
+import com.hina.tbcbook.core.stats.CatForm
 import com.hina.tbcbook.core.stats.CatGroup
+import com.hina.tbcbook.core.stats.CatStatContext
 import com.hina.tbcbook.core.stats.EnemyUnit
 import com.hina.tbcbook.core.stats.StatCalculator
 import com.hina.tbcbook.ui.formation.FormationRepository
@@ -32,10 +34,33 @@ const val SKILL_ACTIVE_DURATION_SEC = 30.0f
 const val SKILL_COOLDOWN_DURATION_SEC = 166.0f
 
 const val RED_BOOK_COOLDOWN_DURATION_SEC = 15.0f
-const val MAX_BATTLE_CAT_LEVEL = 30
+const val MAX_BATTLE_CAT_LEVEL = 130
+const val FORM_2_UNLOCK_LEVEL = 10
+const val FORM_3_UNLOCK_LEVEL = 30
+const val FORM_4_UNLOCK_LEVEL = 60
+
 const val NP_SPAWN_INTERVAL_SEC = 5.0f
 const val NP_BLINK_START_SEC = 30.0f
 const val NP_LIFETIME_SEC = 40.0f
+
+/**
+ * Quy đổi Level trong trận sang chỉ số Form (0-based):
+ * - Lv.1..9   -> Form 1 (index 0)
+ * - Lv.10..29 -> Form 2 (index 1)
+ * - Lv.30..59 -> Form 3 (index 2)
+ * - Lv.60+    -> Form 4 (index 3)
+ * Nếu unit không có Form 3 hoặc Form 4 thì khóa tại form tối đa hiện có (index = totalFormsCount - 1).
+ */
+fun resolveFormIndexForBattleLevel(level: Int, totalFormsCount: Int): Int {
+    val maxIndex = (totalFormsCount - 1).coerceAtLeast(0)
+    val desiredIndex = when {
+        level >= FORM_4_UNLOCK_LEVEL -> 3
+        level >= FORM_3_UNLOCK_LEVEL -> 2
+        level >= FORM_2_UNLOCK_LEVEL -> 1
+        else -> 0
+    }
+    return desiredIndex.coerceAtMost(maxIndex)
+}
 
 data class StoryBattleSession(
     val chapterCode: String,
@@ -85,7 +110,10 @@ data class StoryUnitStats(
     val level: Int = 1,
     val baseLv1Hp: Int = maxHp,
     val baseLv1Hits: List<AttackHit> = hits,
-    val growthCurve: List<Int> = List(20) { 20 }
+    val growthCurve: List<Int> = List(20) { 20 },
+    val allForms: List<CatForm> = emptyList(),
+    val attackCycleFrames: Int = 30,
+    val dps: Int = 0
 ) {
     val primaryDamage: Int
         get() = hits.sumOf { it.baseDamage }.coerceAtLeast(1)
@@ -102,12 +130,87 @@ data class StoryUnitStats(
     val slotKey: String
         get() = "${unitId}_${formIndex}"
 
+    val maxAvailableFormCount: Int
+        get() = allForms.size.coerceAtLeast(formIndex + 1)
+
+    fun formNameAt(index: Int): String {
+        val form = allForms.getOrNull(index) ?: return "Form ${index + 1}"
+        return StoryScriptRegistry.cleanUnitDisplayName(form.name)
+            .takeIf { it.isNotBlank() }
+            ?: "Form ${index + 1}"
+    }
+
     /**
-     * Chỉ dùng tạm thời bên trong trận đấu khi nâng cấp bằng NP qua Sách Đỏ
+     * Chỉ dùng tạm thời bên trong trận đấu khi nâng cấp bằng NP qua Sách Đỏ (1 NP = +1 Level).
+     * Khi chạm mốc Lv.10 / Lv.30 / Lv.60 sẽ tự chuyển sang CatForm tương ứng và tính lại
+     * toàn bộ chỉ số thực tế theo StatCalculator.
      */
     fun atBattleLevel(targetLevel: Int): StoryUnitStats {
         val clampedLv = targetLevel.coerceIn(1, MAX_BATTLE_CAT_LEVEL)
-        if (clampedLv == level) return this
+        if (clampedLv == level && allForms.isEmpty()) return this
+
+        if (allForms.isNotEmpty()) {
+            val targetFormIndex = resolveFormIndexForBattleLevel(clampedLv, allForms.size)
+            val targetForm = allForms.getOrNull(targetFormIndex) ?: allForms.last()
+            val battleCtx = CatStatContext(
+                level = clampedLv,
+                treasureHpPct = 0,
+                treasureAtkPct = 0,
+                treasureRechargeFrames = 0,
+                researchLevel = 0,
+                chapterCostTier = 2
+            )
+            val computed = StatCalculator.computeCat(targetForm, battleCtx)
+            val cleanName = StoryScriptRegistry.cleanUnitDisplayName(targetForm.name)
+                .takeIf { it.isNotBlank() }
+                ?: displayName
+
+            val resolvedCurve = targetForm.curve.ifEmpty { growthCurve }
+            val scaledHits = computed.hits
+                .filter { it.damage > 0 }
+                .map { ch ->
+                    AttackHit(
+                        baseDamage = ch.damage,
+                        hitFrame = ch.hitFrame,
+                        canProc = ch.canProc,
+                        ldStart = ch.ldStart,
+                        ldWidth = ch.ldWidth
+                    )
+                }
+                .ifEmpty {
+                    baseLv1Hits.map { h ->
+                        h.copy(
+                            baseDamage = StatCalculator.scaleStat(h.baseDamage, clampedLv, resolvedCurve)
+                                .toInt()
+                                .coerceAtLeast(1)
+                        )
+                    }
+                }
+
+            val realCooldownSec = (computed.rechargeFrames / 30f).coerceAtLeast(2.0f)
+            val realCost = computed.deployCost.coerceIn(10, MAX_WALLET_COST)
+
+            return copy(
+                formIndex = targetFormIndex,
+                displayName = cleanName,
+                maxHp = computed.hp.coerceAtLeast(1),
+                moveSpeed = computed.speed.coerceAtLeast(1),
+                hits = scaledHits,
+                attackRange = targetForm.range.takeIf { it > 0 } ?: attackRange,
+                knockbacks = computed.knockbacks.coerceAtLeast(1),
+                tbaFrames = computed.effectiveTbaFrames.coerceAtLeast(0),
+                attackTypeMask = targetForm.attackTypeMask,
+                cooldownSeconds = realCooldownSec,
+                summonCost = realCost,
+                level = clampedLv,
+                baseLv1Hp = targetForm.baseHp.takeIf { it > 0 } ?: baseLv1Hp,
+                baseLv1Hits = targetForm.hits.filter { it.baseDamage > 0 }.ifEmpty { baseLv1Hits },
+                growthCurve = resolvedCurve,
+                attackCycleFrames = computed.attackCycleFrames.coerceAtLeast(1),
+                dps = computed.dps.coerceAtLeast(0)
+            )
+        }
+
         val scaledHp = StatCalculator.scaleStat(baseLv1Hp, clampedLv, growthCurve)
             .toInt()
             .coerceAtLeast(1)
@@ -118,10 +221,14 @@ data class StoryUnitStats(
                     .coerceAtLeast(1)
             )
         }
+        val estimatedDps = ((scaledHits.sumOf { it.baseDamage }.toLong() * 30L) /
+            attackCycleFrames.coerceAtLeast(1).toLong()).toInt()
+
         return copy(
             level = clampedLv,
             maxHp = scaledHp,
-            hits = scaledHits
+            hits = scaledHits,
+            dps = estimatedDps
         )
     }
 }
@@ -586,22 +693,6 @@ object StoryUnitStatsResolver {
 
     private val DEFAULT_GROWTH_CURVE = List(20) { 20 }
 
-    private val COOLDOWN_BY_CAT_ID: Map<Int, Float> = mapOf(
-        0 to 5f,
-        1 to 5f,
-        2 to 9f,
-        3 to 15f,
-        4 to 10f
-    )
-
-    private val COST_BY_CAT_ID: Map<Int, Int> = mapOf(
-        0 to 100,
-        1 to 200,
-        2 to 400,
-        3 to 800,
-        4 to 1000
-    )
-
     private val FALLBACK_CAT_STATS: Map<Pair<Int, Int>, StoryUnitStats> = mapOf(
         (25 to 1) to StoryUnitStats(
             unitId = 25,
@@ -631,7 +722,7 @@ object StoryUnitStatsResolver {
             tbaFrames = 90,
             attackTypeMask = 2,
             cooldownSeconds = 60f,
-            summonCost = 3000
+            summonCost = 1500
         ),
         (0 to 0) to StoryUnitStats(
             unitId = 0,
@@ -645,7 +736,7 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 37,
             attackTypeMask = 1,
-            cooldownSeconds = 5f,
+            cooldownSeconds = 2f,
             summonCost = 100
         ),
         (1 to 0) to StoryUnitStats(
@@ -660,7 +751,7 @@ object StoryUnitStatsResolver {
             knockbacks = 1,
             tbaFrames = 67,
             attackTypeMask = 1,
-            cooldownSeconds = 5f,
+            cooldownSeconds = 2f,
             summonCost = 200
         ),
         (2 to 0) to StoryUnitStats(
@@ -675,7 +766,7 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 37,
             attackTypeMask = 1,
-            cooldownSeconds = 9f,
+            cooldownSeconds = 2f,
             summonCost = 400
         ),
         (3 to 0) to StoryUnitStats(
@@ -690,7 +781,7 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 77,
             attackTypeMask = 2,
-            cooldownSeconds = 15f,
+            cooldownSeconds = 3f,
             summonCost = 800
         ),
         (4 to 0) to StoryUnitStats(
@@ -705,7 +796,7 @@ object StoryUnitStatsResolver {
             knockbacks = 3,
             tbaFrames = 13,
             attackTypeMask = 2,
-            cooldownSeconds = 10f,
+            cooldownSeconds = 2f,
             summonCost = 1000
         )
     )
@@ -934,6 +1025,7 @@ object StoryUnitStatsResolver {
         formIndex: Int
     ): StoryUnitStats {
         val fallback = FALLBACK_CAT_STATS[catId to formIndex]
+            ?: FALLBACK_CAT_STATS[catId to 0]
             ?: StoryUnitStats(
                 unitId = catId,
                 formIndex = formIndex,
@@ -946,49 +1038,69 @@ object StoryUnitStatsResolver {
                 knockbacks = 3,
                 tbaFrames = 40,
                 attackTypeMask = 1,
-                cooldownSeconds = COOLDOWN_BY_CAT_ID[catId] ?: 5f,
-                summonCost = COST_BY_CAT_ID[catId] ?: 100,
+                cooldownSeconds = 2f,
+                summonCost = 100,
                 growthCurve = DEFAULT_GROWTH_CURVE
             )
 
-        val grp = catGroups.firstOrNull { it.id == catId }
-        val form = grp?.forms?.getOrNull(formIndex) ?: grp?.forms?.firstOrNull()
-        val resolvedCooldown = COOLDOWN_BY_CAT_ID[catId]
-            ?: form?.baseCooldownFrames?.takeIf { it > 0 }?.let { (it / 30f).coerceIn(3f, 25f) }
-            ?: fallback.cooldownSeconds
-        val resolvedCost = COST_BY_CAT_ID[catId]
-            ?: form?.baseCostCh1?.takeIf { it > 0 }?.coerceIn(50, MAX_WALLET_COST)
-            ?: fallback.summonCost
+        val grp = catGroups.firstOrNull { it.id == catId } ?: return fallback
+        if (grp.forms.isEmpty()) return fallback
 
-        if (form == null) return fallback
+        val safeFormIndex = formIndex.coerceIn(0, grp.forms.lastIndex)
+        val form = grp.forms[safeFormIndex]
+        val baseCtx = CatStatContext(
+            level = 1,
+            treasureHpPct = 0,
+            treasureAtkPct = 0,
+            treasureRechargeFrames = 0,
+            researchLevel = 0,
+            chapterCostTier = 2
+        )
+        val computed = StatCalculator.computeCat(form, baseCtx)
 
         val cleanName = StoryScriptRegistry.cleanUnitDisplayName(form.name)
             .takeIf { it.isNotBlank() }
             ?: fallback.displayName
 
-        val validHits = form.hits.filter { it.baseDamage > 0 }
-            .ifEmpty { fallback.hits }
-        val resolvedHp = form.baseHp.takeIf { it > 0 } ?: fallback.maxHp
+        val validHits = computed.hits
+            .filter { it.damage > 0 }
+            .map { ch ->
+                AttackHit(
+                    baseDamage = ch.damage,
+                    hitFrame = ch.hitFrame,
+                    canProc = ch.canProc,
+                    ldStart = ch.ldStart,
+                    ldWidth = ch.ldWidth
+                )
+            }
+            .ifEmpty { form.hits.filter { it.baseDamage > 0 }.ifEmpty { fallback.hits } }
+
+        val resolvedHp = computed.hp.takeIf { it > 0 } ?: fallback.maxHp
         val resolvedCurve = form.curve.ifEmpty { DEFAULT_GROWTH_CURVE }
+        val resolvedCooldownSec = (computed.rechargeFrames / 30f).coerceAtLeast(2.0f)
+        val resolvedCost = computed.deployCost.coerceIn(10, MAX_WALLET_COST)
 
         return StoryUnitStats(
             unitId = catId,
-            formIndex = formIndex,
+            formIndex = safeFormIndex,
             isEnemy = false,
             displayName = cleanName,
             maxHp = resolvedHp,
-            moveSpeed = form.speed.takeIf { it > 0 } ?: fallback.moveSpeed,
+            moveSpeed = computed.speed.takeIf { it > 0 } ?: fallback.moveSpeed,
             hits = validHits,
             attackRange = form.range.takeIf { it > 0 } ?: fallback.attackRange,
-            knockbacks = form.knockbacks.coerceAtLeast(1),
-            tbaFrames = form.tbaFrames.coerceAtLeast(0),
+            knockbacks = computed.knockbacks.coerceAtLeast(1),
+            tbaFrames = computed.effectiveTbaFrames.coerceAtLeast(0),
             attackTypeMask = form.attackTypeMask,
-            cooldownSeconds = resolvedCooldown,
+            cooldownSeconds = resolvedCooldownSec,
             summonCost = resolvedCost,
             level = 1,
-            baseLv1Hp = resolvedHp,
-            baseLv1Hits = validHits,
-            growthCurve = resolvedCurve
+            baseLv1Hp = form.baseHp.takeIf { it > 0 } ?: resolvedHp,
+            baseLv1Hits = form.hits.filter { it.baseDamage > 0 }.ifEmpty { validHits },
+            growthCurve = resolvedCurve,
+            allForms = grp.forms,
+            attackCycleFrames = computed.attackCycleFrames.coerceAtLeast(1),
+            dps = computed.dps.coerceAtLeast(0)
         )
     }
 
@@ -1265,6 +1377,7 @@ data class EquippedCatSlot(
 /**
  * Cầu nối đồng bộ giữa hệ thống chiến đấu và FormationRepository:
  * - Toàn bộ nhân vật & mèo ngoài trận dùng Level 1 gốc theo Form.
+ * - Khi bước vào trận mới, các slot đồng minh luôn khởi đầu ở Level 1 (Form 1) và chỉ tiến hóa khi dùng NP trong trận.
  * - Đồng bộ XP thật, Catfood, trạng thái hoàn thành Tutorial & Chap 2.
  */
 object StoryProgressionManager {
@@ -1387,7 +1500,8 @@ object StoryProgressionManager {
     }
 
     /**
-     * Trả về danh sách tối đa 5 mèo ra trận ở Level 1 gốc theo Form
+     * Trả về danh sách tối đa 5 mèo ra trận.
+     * Mỗi khi sang trận mới đều reset về Level 1 (Form 1) vì quyền năng NP chỉ tồn tại trong trận.
      */
     fun resolveActiveBattleSquad(
         context: Context,
@@ -1406,10 +1520,11 @@ object StoryProgressionManager {
             StoryUnitStatsResolver.resolveCatLevel1Stats(
                 catGroups = catGroups,
                 catId = slot.catId,
-                formIndex = slot.formIndex
+                formIndex = 0
             )
         }
     }
+
     fun getBattleStakeMaxHp(): Int = StoryPlayerPrefs.BASE_MAX_HP
 
     fun getBattleStakeHp(context: Context): Int =
