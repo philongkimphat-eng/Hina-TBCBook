@@ -412,7 +412,7 @@ fun StoryGameScreen(
         normalCatSlots
     ) {
         normalCatIconsByForm.clear()
-        val (bIcon, gIcon, eIcon, evaIcon, nIcons) = withContext(Dispatchers.IO) {
+        val loadedIcons = withContext(Dispatchers.IO) {
             val b = StoryUnitStatsResolver.loadUnitIconBitmap(
                 context = context,
                 iconLoader = iconLoader,
@@ -463,12 +463,11 @@ fun StoryGameScreen(
             }
             Quintuple(b, g, e, eva, map)
         }
-        captainHeroIcon = bIcon
-        guide089Form2Icon = gIcon
-        bossIcon = eIcon
-        eva02Form1Icon = evaIcon
-        normalCatIconsByForm.putAll(nIcons)
-    }
+        captainHeroIcon = loadedIcons.first
+        guide089Form2Icon = loadedIcons.second
+        bossIcon = loadedIcons.third
+        eva02Form1Icon = loadedIcons.fourth
+        normalCatIconsByForm.putAll(loadedIcons.fifth)
 
     var touchMoveDirection by remember(battleAttemptSeed) { mutableIntStateOf(0) }
 
