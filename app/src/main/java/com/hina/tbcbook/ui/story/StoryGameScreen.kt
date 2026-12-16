@@ -13,10 +13,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -67,7 +65,6 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
-import com.hina.tbcbook.ui.story.stages.Stage1_1OpeningScreen
 
 @Composable
 fun StoryGameScreen(
@@ -82,21 +79,8 @@ fun StoryGameScreen(
     onExitToStoryMode: () -> Unit,
     playerUsername: String = ""
 ) {
-    val normalizedStageCode = session.stageCode.trim().uppercase(Locale.US)
-    if (normalizedStageCode == "1-1" || normalizedStageCode == "1.1") {
-        Stage1_1OpeningScreen(
-            animLoader = animLoader,
-            isMuted = isMuted,
-            onToggleMute = onToggleMute,
-            onExitToStoryMode = onExitToStoryMode,
-            playerUsername = playerUsername
-        )
-        return
-    }
-
     val context = LocalContext.current
     val density = LocalDensity.current
-    val isTutorialMode = session.isTutorial
     val formationRepo = remember(context) { FormationRepository(context) }
 
     val storyAudio = remember { StoryAudioManager(context) }
@@ -136,73 +120,20 @@ fun StoryGameScreen(
 
     var battleAttemptSeed by remember { mutableIntStateOf(0) }
 
-    val formationSnapshot = remember(context, catGroups, battleAttemptSeed) {
-        formationRepo.loadSnapshot(catGroups)
+    val captainHeroStats = remember(catGroups) {
+        StoryUnitStatsResolver.resolveBahamutForm2Stats(catGroups)
     }
 
-    val captainHeroStats = remember(catGroups, formationSnapshot.centerHeroSlot, isTutorialMode) {
-        if (isTutorialMode) {
-            StoryUnitStatsResolver.resolveBahamutForm2Stats(catGroups)
-        } else {
-            val center = formationSnapshot.centerHeroSlot
-            StoryUnitStatsResolver.resolveCatLevel1Stats(
-                catGroups = catGroups,
-                catId = center.catId,
-                formIndex = center.formIndex
-            )
-        }
+    val tutorialGuideStats = remember(catGroups) {
+        StoryUnitStatsResolver.resolveCatLevel1Stats(
+            catGroups = catGroups,
+            catId = TUTORIAL_GUIDE_CAT_ID,
+            formIndex = TUTORIAL_GUIDE_FORM_INDEX
+        )
     }
 
-    val leftSupportHeroStats = remember(
-        catGroups,
-        formationSnapshot.leftHeroSlot,
-        formationSnapshot.isLeftHeroSlotUnlocked,
-        isTutorialMode
-    ) {
-        if (!isTutorialMode &&
-            formationSnapshot.isLeftHeroSlotUnlocked &&
-            formationSnapshot.leftHeroSlot.isOccupied
-        ) {
-            val left = formationSnapshot.leftHeroSlot
-            StoryUnitStatsResolver.resolveCatLevel1Stats(
-                catGroups = catGroups,
-                catId = left.catId,
-                formIndex = left.formIndex
-            )
-        } else {
-            null
-        }
-    }
-
-    val tutorialGuideStats = remember(catGroups, isTutorialMode) {
-        if (isTutorialMode) {
-            StoryUnitStatsResolver.resolveCatLevel1Stats(
-                catGroups = catGroups,
-                catId = TUTORIAL_GUIDE_CAT_ID,
-                formIndex = TUTORIAL_GUIDE_FORM_INDEX
-            )
-        } else {
-            null
-        }
-    }
-
-    val normalCatSlots = remember(catGroups, formationSnapshot.catSlots, isTutorialMode) {
-        if (isTutorialMode) {
-            StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
-        } else {
-            val equippedCats = formationSnapshot.catSlots
-                .filter { it.isOccupied }
-                .map { slot ->
-                    StoryUnitStatsResolver.resolveCatLevel1Stats(
-                        catGroups = catGroups,
-                        catId = slot.catId,
-                        formIndex = slot.formIndex
-                    )
-                }
-            equippedCats.ifEmpty {
-                StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
-            }
-        }
+    val normalCatSlots = remember(catGroups) {
+        StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
     }
 
     val stageRoster = remember(session, effectiveEnemies) {
@@ -248,17 +179,10 @@ fun StoryGameScreen(
     var isPaused by remember(battleAttemptSeed) { mutableStateOf(false) }
     var showExitConfirmDialog by remember(battleAttemptSeed) { mutableStateOf(false) }
     var showBossIntroBanner by remember(battleAttemptSeed) { mutableStateOf(false) }
-    var isExitingWithBlackout by remember { mutableStateOf(false) }
 
-    // Trạng thái riêng cho chế độ Tutorial
-    var tutorialState by remember(battleAttemptSeed, isTutorialMode) {
-        mutableStateOf(
-            if (isTutorialMode) {
-                TutorialRuntimeState(step = TutorialStep.STEP_1_INTRO_DELAY)
-            } else {
-                TutorialRuntimeState(step = TutorialStep.COMPLETED)
-            }
-        )
+    // Trạng thái Tutorial
+    var tutorialState by remember(battleAttemptSeed) {
+        mutableStateOf(TutorialRuntimeState(step = TutorialStep.STEP_1_INTRO_DELAY))
     }
     var tutorialCameraFocusX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
     var tutorialTypewriterCarry by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
@@ -266,14 +190,8 @@ fun StoryGameScreen(
     val tutorialStationaryEnemyIds = remember(battleAttemptSeed) { mutableSetOf<Long>() }
 
     // Trạng thái Base (Cọc Triệu Hồi)
-    var baseCurrentHp by remember(battleAttemptSeed, isTutorialMode) {
-        mutableIntStateOf(
-            if (isTutorialMode) {
-                StoryPlayerPrefs.BASE_MAX_HP
-            } else {
-                StoryPlayerPrefs.getBaseCurrentHp(context)
-            }
-        )
+    var baseCurrentHp by remember(battleAttemptSeed) {
+        mutableIntStateOf(StoryPlayerPrefs.BASE_MAX_HP)
     }
     var isBasePlaced by remember(battleAttemptSeed) { mutableStateOf(false) }
     var isBasePlacementMode by remember(battleAttemptSeed) { mutableStateOf(false) }
@@ -281,15 +199,7 @@ fun StoryGameScreen(
     var basePreviewWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
     var baseCooldownRemainingSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
 
-    var isBaseDestroyed by remember(battleAttemptSeed, isTutorialMode) {
-        mutableStateOf(
-            if (isTutorialMode) {
-                false
-            } else {
-                StoryPlayerPrefs.getBaseCurrentHp(context) <= 0
-            }
-        )
-    }
+    var isBaseDestroyed by remember(battleAttemptSeed) { mutableStateOf(false) }
     var baseWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
     var baseRiseProgress by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
     var baseHitFlashFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
@@ -298,17 +208,9 @@ fun StoryGameScreen(
     var baseDustWorldX by remember(battleAttemptSeed) { mutableFloatStateOf(WORLD_CENTER_X) }
     var baseDustElapsedSec by remember(battleAttemptSeed) { mutableFloatStateOf(BASE_DUST_DURATION_SEC) }
 
-    LaunchedEffect(battleAttemptSeed, isTutorialMode) {
+    LaunchedEffect(battleAttemptSeed) {
         battleMusic.startBattleBgm()
-        if (!isTutorialMode) {
-            showBossIntroBanner = false
-            delay(650L)
-            showBossIntroBanner = true
-            delay(BOSS_WARNING_DURATION_MS)
-            showBossIntroBanner = false
-        } else {
-            showBossIntroBanner = false
-        }
+        showBossIntroBanner = false
     }
 
     LaunchedEffect(isPaused, outcome) {
@@ -317,9 +219,7 @@ fun StoryGameScreen(
         }
     }
 
-    var currentWalletCostFloat by remember(battleAttemptSeed, isTutorialMode) {
-        mutableFloatStateOf(if (isTutorialMode) 0f else 150f)
-    }
+    var currentWalletCostFloat by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
     var remainingMatchTimeSec by remember(battleAttemptSeed) { mutableFloatStateOf(MATCH_TIME_LIMIT_SEC) }
     var elapsedVisualSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
 
@@ -338,7 +238,7 @@ fun StoryGameScreen(
     }
     val droppedNpItems = remember(battleAttemptSeed) { mutableStateListOf<DroppedNpItem>() }
 
-    // Trạng thái chiến đấu của Đội trưởng (Ô giữa)
+    // Trạng thái chiến đấu của Đội trưởng (Bahamut)
     var playerEffectiveMaxHp by remember(battleAttemptSeed, captainHeroStats.maxHp) {
         mutableIntStateOf(captainHeroStats.maxHp)
     }
@@ -362,33 +262,16 @@ fun StoryGameScreen(
     var playerKoReachedEdge by remember(battleAttemptSeed) { mutableStateOf(false) }
     var playerKoDarkenProgress by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
 
-    // Trạng thái lõi hành vi của Đồng minh ngoài slot (Ô trái & Hướng dẫn viên Nina)
-    var supportAllyState by remember(battleAttemptSeed, leftSupportHeroStats) {
-        mutableStateOf(
-            leftSupportHeroStats?.let { st ->
-                StoryAllyBehaviorEngine.createInitialState(
-                    id = "left_support_hero",
-                    role = AllyBehaviorRole.COMBAT_ALLY,
-                    stats = st,
-                    spawnX = WORLD_CENTER_X - SUPPORT_HERO_ESCORT_OFFSET,
-                    facingRight = true
-                )
-            }
-        )
-    }
-    var supportDyingElapsedSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
-
+    // Trạng thái lõi hành vi của Hướng dẫn viên Nina (Tutorial Guide)
     var guideAllyState by remember(battleAttemptSeed, tutorialGuideStats) {
         mutableStateOf(
-            tutorialGuideStats?.let { st ->
-                StoryAllyBehaviorEngine.createInitialState(
-                    id = "tutorial_guide_089",
-                    role = AllyBehaviorRole.TUTORIAL_GUIDE,
-                    stats = st,
-                    spawnX = WORLD_CENTER_X + 170f,
-                    facingRight = false
-                )
-            }
+            StoryAllyBehaviorEngine.createInitialState(
+                id = "tutorial_guide_089",
+                role = AllyBehaviorRole.TUTORIAL_GUIDE,
+                stats = tutorialGuideStats,
+                spawnX = WORLD_CENTER_X + 170f,
+                facingRight = false
+            )
         )
     }
 
@@ -398,23 +281,9 @@ fun StoryGameScreen(
     val floatingTexts = remember(battleAttemptSeed) { mutableStateListOf<FloatingCombatText>() }
     var nextInstanceId by remember(battleAttemptSeed) { mutableLongStateOf(100L) }
 
-    LaunchedEffect(battleAttemptSeed, stageRoster.bossStats, isTutorialMode) {
+    LaunchedEffect(battleAttemptSeed) {
         activeEnemies.clear()
         tutorialStationaryEnemyIds.clear()
-        if (!isTutorialMode) {
-            val boss = stageRoster.bossStats
-            activeEnemies.add(
-                ActiveEnemyUnit(
-                    instanceId = 1L,
-                    stats = boss,
-                    isBoss = true,
-                    worldX = BOSS_SPAWN_RIGHT_X,
-                    currentHp = boss.maxHp,
-                    remainingKbs = boss.knockbacks,
-                    state = UnitCombatState.WALK
-                )
-            )
-        }
     }
 
     var basicBgBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -451,26 +320,11 @@ fun StoryGameScreen(
         }
     }
 
-    var leftSupportBundle by remember(animLoader, leftSupportHeroStats?.unitId, leftSupportHeroStats?.formIndex) {
+    var guide089Bundle by remember(animLoader) {
         mutableStateOf<UnitAnimBundle?>(null)
     }
-    LaunchedEffect(animLoader, leftSupportHeroStats?.unitId, leftSupportHeroStats?.formIndex) {
-        val st = leftSupportHeroStats
-        if (animLoader == null || st == null) {
-            leftSupportBundle = null
-            return@LaunchedEffect
-        }
-        leftSupportBundle = withContext(Dispatchers.IO) {
-            animLoader.loadCatAnim(st.unitId, st.formIndex)
-                ?: animLoader.loadCatAnim(st.unitId, 0)
-        }
-    }
-
-    var guide089Bundle by remember(animLoader, isTutorialMode) {
-        mutableStateOf<UnitAnimBundle?>(null)
-    }
-    LaunchedEffect(animLoader, isTutorialMode) {
-        if (!isTutorialMode || animLoader == null) return@LaunchedEffect
+    LaunchedEffect(animLoader) {
+        if (animLoader == null) return@LaunchedEffect
         guide089Bundle = withContext(Dispatchers.IO) {
             animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, TUTORIAL_GUIDE_FORM_INDEX)
                 ?: animLoader.loadCatAnim(TUTORIAL_GUIDE_CAT_ID, 2)
@@ -517,7 +371,7 @@ fun StoryGameScreen(
     var captainHeroIcon by remember(iconLoader, animLoader, captainHeroStats.unitId, captainHeroStats.formIndex) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    var guide089Form2Icon by remember(iconLoader, animLoader, isTutorialMode) {
+    var guide089Form2Icon by remember(iconLoader, animLoader) {
         mutableStateOf<ImageBitmap?>(null)
     }
     var bossIcon by remember(animLoader, stageRoster.bossStats.unitId) {
@@ -534,7 +388,6 @@ fun StoryGameScreen(
         captainHeroStats.formIndex,
         stageRoster.bossStats.unitId,
         eva02Stats.unitId,
-        isTutorialMode,
         normalCatSlots
     ) {
         normalCatIcons.clear()
@@ -546,23 +399,19 @@ fun StoryGameScreen(
                 catId = captainHeroStats.unitId,
                 formIndex = captainHeroStats.formIndex
             )
-            val g = if (isTutorialMode) {
-                StoryUnitStatsResolver.loadUnitIconBitmap(
-                    context = context,
-                    iconLoader = iconLoader,
-                    animLoader = animLoader,
-                    catId = TUTORIAL_GUIDE_CAT_ID,
-                    formIndex = TUTORIAL_GUIDE_FORM_INDEX
-                ) ?: StoryUnitStatsResolver.loadUnitIconBitmap(
-                    context = context,
-                    iconLoader = iconLoader,
-                    animLoader = animLoader,
-                    catId = TUTORIAL_GUIDE_CAT_ID,
-                    formIndex = 0
-                )
-            } else {
-                null
-            }
+            val g = StoryUnitStatsResolver.loadUnitIconBitmap(
+                context = context,
+                iconLoader = iconLoader,
+                animLoader = animLoader,
+                catId = TUTORIAL_GUIDE_CAT_ID,
+                formIndex = TUTORIAL_GUIDE_FORM_INDEX
+            ) ?: StoryUnitStatsResolver.loadUnitIconBitmap(
+                context = context,
+                iconLoader = iconLoader,
+                animLoader = animLoader,
+                catId = TUTORIAL_GUIDE_CAT_ID,
+                formIndex = 0
+            )
             val e = StoryUnitStatsResolver.loadEnemyIconBitmap(
                 context = context,
                 animLoader = animLoader,
@@ -598,7 +447,7 @@ fun StoryGameScreen(
     var touchMoveDirection by remember(battleAttemptSeed) { mutableIntStateOf(0) }
 
     val anyBookOverlayOpen = skillState.isOverlayOpen || isRedBookOverlayOpen
-    val tutorialCanMove = !isTutorialMode || tutorialState.canPlayerMove
+    val tutorialCanMove = tutorialState.canPlayerMove
     val activeMoveDir = if (
         outcome == BattleOutcome.ONGOING &&
         !isPaused &&
@@ -619,7 +468,7 @@ fun StoryGameScreen(
     LaunchedEffect(activeMoveDir) {
         if (activeMoveDir < 0) facingRight = false
         if (activeMoveDir > 0) facingRight = true
-        if (isTutorialMode && activeMoveDir != 0 && tutorialState.dismissChatOnMove && tutorialState.isChatboxVisible) {
+        if (activeMoveDir != 0 && tutorialState.dismissChatOnMove && tutorialState.isChatboxVisible) {
             tutorialState = tutorialState.copy(
                 isChatboxVisible = false,
                 dimScreenActive = false,
@@ -629,7 +478,7 @@ fun StoryGameScreen(
         }
     }
 
-    fun enterRealHippoeBattle(skipped: Boolean) {
+    fun enterTutorialRealBattle(skipped: Boolean) {
         touchMoveDirection = 0
         isPaused = false
         isRedBookOverlayOpen = false
@@ -691,8 +540,8 @@ fun StoryGameScreen(
         )
     }
 
-    LaunchedEffect(isTutorialMode, tutorialState.step) {
-        if (isTutorialMode && tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
+    LaunchedEffect(tutorialState.step) {
+        if (tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
             showBossIntroBanner = false
             delay(650L)
             showBossIntroBanner = true
@@ -724,7 +573,7 @@ fun StoryGameScreen(
         val faceHero = playerWorldX > guideX
         facingRight = guideX >= playerWorldX
         tutorialTypewriterCarry = 0f
-        guideAllyState = guideAllyState?.copy(
+        guideAllyState = guideAllyState.copy(
             worldX = guideX,
             aiMode = AllyAiMode.TUTORIAL_IDLE,
             combatState = UnitCombatState.IDLE,
@@ -766,8 +615,7 @@ fun StoryGameScreen(
             return
         }
 
-        if (isTutorialMode &&
-            tutorialState.step != TutorialStep.STEP_3_PLACE_BASE &&
+        if (tutorialState.step != TutorialStep.STEP_3_PLACE_BASE &&
             tutorialState.step != TutorialStep.TUTORIAL_REAL_BATTLE
         ) {
             combatSfx.playCooldownLockedSfx()
@@ -850,7 +698,7 @@ fun StoryGameScreen(
             )
         )
 
-        if (isTutorialMode && tutorialState.step == TutorialStep.STEP_3_PLACE_BASE) {
+        if (tutorialState.step == TutorialStep.STEP_3_PLACE_BASE) {
             openTutorialChatPages(
                 pages = StoryTutorialScript.step3BasePlacedPages(),
                 nextStep = TutorialStep.STEP_3_BASE_PLACED_DIALOGUE,
@@ -957,7 +805,7 @@ fun StoryGameScreen(
                 )
             }
             TutorialStep.STEP_4_EXPLANATION_DIALOGUE -> {
-                guideAllyState = guideAllyState?.copy(
+                guideAllyState = guideAllyState.copy(
                     aiMode = AllyAiMode.TUTORIAL_IDLE,
                     combatState = UnitCombatState.WALK,
                     facingRight = true,
@@ -1030,8 +878,8 @@ fun StoryGameScreen(
         label = "captainFacingSign"
     )
 
-    // Vòng lặp mô phỏng trận chiến + State Machine của Tutorial
-    LaunchedEffect(battleAttemptSeed, captainHeroStats, leftSupportHeroStats, stageRoster, isTutorialMode) {
+    // Vòng lặp mô phỏng Tutorial + Pha thực chiến cuối Tutorial
+    LaunchedEffect(battleAttemptSeed, captainHeroStats, stageRoster) {
         var lastNanos = 0L
         var mobSpawnTimerSec = 2.6f
         var mobCycleIndex = 0
@@ -1056,13 +904,13 @@ fun StoryGameScreen(
         fun applyDamageToBase(dmg: Int) {
             if (!isBasePlaced || isBaseDestroyed || baseCurrentHp <= 0 || dmg <= 0) return
             combatSfx.playRandomHitSfx()
-            val minHpFloor = if (isTutorialMode && tutorialState.step != TutorialStep.TUTORIAL_REAL_BATTLE) 1 else 0
+            val minHpFloor = if (tutorialState.step != TutorialStep.TUTORIAL_REAL_BATTLE) 1 else 0
             val nextHp = (baseCurrentHp - dmg).coerceAtLeast(minHpFloor)
             baseCurrentHp = nextHp
             baseHitFlashFrames = 5f
             spawnFloating("-$dmg", baseWorldX, -138f, android.graphics.Color.rgb(255, 110, 75))
 
-            if (!isTutorialMode || tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
+            if (tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
                 StoryPlayerPrefs.setBaseCurrentHp(context, nextHp)
             }
 
@@ -1080,7 +928,7 @@ fun StoryGameScreen(
                 return
             }
             combatSfx.playRandomHitSfx()
-            val minHpFloor = if (isTutorialMode && tutorialState.step != TutorialStep.TUTORIAL_REAL_BATTLE) 1 else 0
+            val minHpFloor = if (tutorialState.step != TutorialStep.TUTORIAL_REAL_BATTLE) 1 else 0
             val nextHp = (playerHp - dmg).coerceAtLeast(minHpFloor)
             playerHp = nextHp
             playerHitFlashFrames = 5f
@@ -1116,35 +964,12 @@ fun StoryGameScreen(
             }
         }
 
-        fun applyDamageToSupportHero(dmg: Int) {
-            val currentSup = supportAllyState ?: return
-            val dmgResult = StoryAllyBehaviorEngine.applyDamage(currentSup, dmg)
-            if (dmgResult.appliedDamage <= 0) return
-
-            combatSfx.playRandomHitSfx()
-            supportAllyState = dmgResult.state
-            spawnFloating(
-                "-${dmgResult.appliedDamage}",
-                currentSup.worldX,
-                -104f,
-                android.graphics.Color.rgb(255, 130, 90)
-            )
-
-            if (dmgResult.triggeredDeath) {
-                combatSfx.playPlayerKoSfx()
-                supportDyingElapsedSec = 0f
-                spawnFloating("K.O!", currentSup.worldX, -134f, android.graphics.Color.rgb(255, 82, 82))
-            } else if (dmgResult.triggeredKnockback) {
-                spawnFloating("KB!", currentSup.worldX, -134f, android.graphics.Color.rgb(255, 224, 90))
-            }
-        }
-
         fun applyDamageToAllyCat(index: Int, dmg: Int) {
             if (index !in summonedUnits.indices || dmg <= 0) return
             val ally = summonedUnits[index]
             if (ally.currentHp <= 0 || ally.state == UnitCombatState.KNOCKBACK) return
 
-            val effectiveDmg = if (isTutorialMode && tutorialState.step == TutorialStep.STEP_3_FIGHT_3_DOGES) {
+            val effectiveDmg = if (tutorialState.step == TutorialStep.STEP_3_FIGHT_3_DOGES) {
                 1
             } else {
                 dmg
@@ -1291,56 +1116,42 @@ fun StoryGameScreen(
                         }
                     }
 
-                    if (isTutorialMode) {
-                        val tut = tutorialState
-                        if (tut.isChatboxVisible && tut.isCurrentChatSegmentTyping) {
+                    // Hiệu ứng gõ chữ Typewriter của Tutorial
+                    val tutNow = tutorialState
+                    if (tutNow.isChatboxVisible && tutNow.isCurrentChatSegmentTyping) {
+                        tutorialTypewriterCarry += rawDt * TUTORIAL_TYPEWRITER_CHARS_PER_SEC
+                        val addChars = tutorialTypewriterCarry.toInt()
+                        if (addChars > 0) {
+                            tutorialTypewriterCarry -= addChars
+                            val maxLen = tutNow.currentChatSegmentText.length
+                            tutorialState = tutNow.copy(
+                                revealedCharsInSegment = (tutNow.revealedCharsInSegment + addChars).coerceAtMost(maxLen)
+                            )
+                        }
+                    } else if (tutNow.isOutroTextboxVisible) {
+                        val pages = StoryTutorialScript.step5OutroPages(resolvedPlayerName)
+                        val segText = pages.getOrNull(tutNow.outroPageIndex)?.getOrNull(tutNow.outroSegmentIndex).orEmpty()
+                        if (tutNow.outroRevealedChars < segText.length) {
                             tutorialTypewriterCarry += rawDt * TUTORIAL_TYPEWRITER_CHARS_PER_SEC
                             val addChars = tutorialTypewriterCarry.toInt()
                             if (addChars > 0) {
                                 tutorialTypewriterCarry -= addChars
-                                val maxLen = tut.currentChatSegmentText.length
-                                tutorialState = tut.copy(
-                                    revealedCharsInSegment = (tut.revealedCharsInSegment + addChars).coerceAtMost(maxLen)
+                                tutorialState = tutNow.copy(
+                                    outroRevealedChars = (tutNow.outroRevealedChars + addChars).coerceAtMost(segText.length)
                                 )
-                            }
-                        } else if (tut.isOutroTextboxVisible) {
-                            val pages = StoryTutorialScript.step5OutroPages(resolvedPlayerName)
-                            val segText = pages.getOrNull(tut.outroPageIndex)?.getOrNull(tut.outroSegmentIndex).orEmpty()
-                            if (tut.outroRevealedChars < segText.length) {
-                                tutorialTypewriterCarry += rawDt * TUTORIAL_TYPEWRITER_CHARS_PER_SEC
-                                val addChars = tutorialTypewriterCarry.toInt()
-                                if (addChars > 0) {
-                                    tutorialTypewriterCarry -= addChars
-                                    tutorialState = tut.copy(
-                                        outroRevealedChars = (tut.outroRevealedChars + addChars).coerceAtMost(segText.length)
-                                    )
-                                }
                             }
                         }
                     }
 
-                    if (isTutorialMode && outcome == BattleOutcome.ONGOING) {
+                    // State Machine của Tutorial
+                    if (outcome == BattleOutcome.ONGOING) {
                         var tut = tutorialState
                         val nextTimer = tut.stepTimerSec + simDt
 
-                        // Cập nhật Nina (Tutorial Guide) thông qua lõi StoryAllyBehaviorEngine
                         fun updateGuideViaCore(current: TutorialRuntimeState): TutorialRuntimeState {
                             if (!current.guideVisible) return current
 
-                            val curGuide = guideAllyState ?: tutorialGuideStats?.let { st ->
-                                StoryAllyBehaviorEngine.createInitialState(
-                                    id = "tutorial_guide_089",
-                                    role = AllyBehaviorRole.TUTORIAL_GUIDE,
-                                    stats = st,
-                                    spawnX = current.guideWorldX,
-                                    facingRight = current.guideFacingRight
-                                )
-                            }
-
-                            if (curGuide == null) {
-                                return current.copy(guideAnimFrame = current.guideAnimFrame + dtFrames)
-                            }
-
+                            val curGuide = guideAllyState
                             if (current.isChatboxVisible) {
                                 val faceHero = playerWorldX > curGuide.worldX
                                 facingRight = curGuide.worldX >= playerWorldX
@@ -1394,7 +1205,7 @@ fun StoryGameScreen(
                                     val offscreenRightX = (cameraWorldX + visibleWorldWidth + 260f)
                                         .coerceIn(playerWorldX + 760f, WORLD_MAX_X - 20f)
                                     facingRight = true
-                                    guideAllyState = guideAllyState?.copy(
+                                    guideAllyState = guideAllyState.copy(
                                         worldX = offscreenRightX,
                                         aiMode = AllyAiMode.TUTORIAL_IDLE,
                                         combatState = UnitCombatState.WALK,
@@ -1423,7 +1234,7 @@ fun StoryGameScreen(
                                 val nextAnim = tut.guideAnimFrame + dtFrames
                                 facingRight = true
                                 if (nextX <= targetX + 1f) {
-                                    guideAllyState = guideAllyState?.copy(
+                                    guideAllyState = guideAllyState.copy(
                                         worldX = targetX,
                                         aiMode = AllyAiMode.TUTORIAL_IDLE,
                                         combatState = UnitCombatState.IDLE,
@@ -1446,7 +1257,7 @@ fun StoryGameScreen(
                                     )
                                     tut = tutorialState
                                 } else {
-                                    guideAllyState = guideAllyState?.copy(
+                                    guideAllyState = guideAllyState.copy(
                                         worldX = nextX,
                                         combatState = UnitCombatState.WALK,
                                         facingRight = false,
@@ -1718,10 +1529,10 @@ fun StoryGameScreen(
                                 val exitLimit = cameraWorldX + visibleWorldWidth + 320f
                                 if (nextX >= exitLimit || nextTimer >= 8.0f) {
                                     tutorialState = tut
-                                    enterRealHippoeBattle(skipped = false)
+                                    enterTutorialRealBattle(skipped = false)
                                     tut = tutorialState
                                 } else {
-                                    guideAllyState = guideAllyState?.copy(
+                                    guideAllyState = guideAllyState.copy(
                                         worldX = nextX,
                                         combatState = UnitCombatState.WALK,
                                         facingRight = true,
@@ -1780,7 +1591,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    val isRealCombatActive = !isTutorialMode || tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE
+                    val isRealCombatActive = tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE
 
                     if (outcome == BattleOutcome.ONGOING) {
                         if (isRealCombatActive) {
@@ -1873,7 +1684,7 @@ fun StoryGameScreen(
                         }
 
                         if (droppedNpItems.isNotEmpty()) {
-                            val keepNpForever = isTutorialMode && !isRealCombatActive
+                            val keepNpForever = !isRealCombatActive
                             for (i in droppedNpItems.indices.reversed()) {
                                 val np = droppedNpItems[i]
                                 val nextAge = if (keepNpForever) (np.ageSec + simDt).coerceAtMost(2.0f) else (np.ageSec + simDt)
@@ -1882,20 +1693,12 @@ fun StoryGameScreen(
                                     continue
                                 }
 
-                                val canCollectNow = !isTutorialMode ||
-                                    tutorialState.step == TutorialStep.STEP_4_COLLECT_NP ||
-                                    isRealCombatActive
-
+                                val canCollectNow = tutorialState.step == TutorialStep.STEP_4_COLLECT_NP || isRealCombatActive
                                 val touchedByHero = canCollectNow && playerHp > 0 && abs(playerWorldX - np.worldX) <= 72f
-                                val curSupForNp = supportAllyState
-                                val touchedBySupport = canCollectNow &&
-                                    curSupForNp != null &&
-                                    curSupForNp.isAlive &&
-                                    abs(curSupForNp.worldX - np.worldX) <= 68f
                                 val touchedByCat = canCollectNow && summonedUnits.any { u ->
                                     u.currentHp > 0 && abs(u.worldX - np.worldX) <= 58f
                                 }
-                                if (touchedByHero || touchedBySupport || touchedByCat) {
+                                if (touchedByHero || touchedByCat) {
                                     droppedNpItems.removeAt(i)
                                     currentMatchNp += 1
                                     combatSfx.playXpStampSfx()
@@ -1915,7 +1718,7 @@ fun StoryGameScreen(
                             }
                         }
 
-                        if (!isTutorialMode || tutorialState.isCostRegenActive) {
+                        if (tutorialState.isCostRegenActive) {
                             currentWalletCostFloat = (currentWalletCostFloat + COST_REGEN_PER_SEC * simDt)
                                 .coerceIn(0f, MAX_WALLET_COST.toFloat())
                         }
@@ -1964,7 +1767,7 @@ fun StoryGameScreen(
                         WORLD_MAX_X
                     }
 
-                    // 3A. Cập nhật Đội trưởng (Ô đứng giữa)
+                    // 3. Cập nhật Đội trưởng (Bahamut)
                     if (playerHitFlashFrames > 0f) {
                         playerHitFlashFrames = (playerHitFlashFrames - dtFrames).coerceAtLeast(0f)
                     }
@@ -2112,57 +1915,6 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 3B. Cập nhật Nhân vật hỗ trợ ngoài slot (Ô đứng bên trái) qua lõi StoryAllyBehaviorEngine
-                    val curSup = supportAllyState
-                    if (curSup != null && (curSup.currentHp > 0 || curSup.combatState == UnitCombatState.DYING)) {
-                        if (curSup.combatState == UnitCombatState.DYING) {
-                            supportDyingElapsedSec += simDt
-                            val nextFlash = (curSup.hitFlashFrames - dtFrames).coerceAtLeast(0f)
-                            val nextX = (curSup.worldX - 240f * simDt).coerceAtLeast(WORLD_SPAWN_LEFT_X)
-                            supportAllyState = curSup.copy(
-                                worldX = nextX,
-                                hitFlashFrames = nextFlash,
-                                animFrame = curSup.animFrame + dtFrames
-                            )
-                        } else if (outcome != BattleOutcome.ONGOING) {
-                            val nextFlash = (curSup.hitFlashFrames - dtFrames).coerceAtLeast(0f)
-                            val nextAnim = if (curSup.combatState == UnitCombatState.IDLE) {
-                                curSup.animFrame + dtFrames
-                            } else {
-                                0f
-                            }
-                            supportAllyState = curSup.copy(
-                                combatState = UnitCombatState.IDLE,
-                                hitFlashFrames = nextFlash,
-                                animFrame = nextAnim
-                            )
-                        } else {
-                            val supAtkFrames = (leftSupportBundle?.animations?.get(AnimType.ATTACK)?.totalFrames ?: 36)
-                                .toFloat()
-                                .coerceAtLeast(1f)
-                            val stepResult = StoryAllyBehaviorEngine.step(
-                                current = curSup,
-                                dtSec = simDt,
-                                protagonistX = playerWorldX,
-                                protagonistFacingRight = facingRight,
-                                isProtagonistMoving = moveDir != 0,
-                                protagonistMoveSpeed = captainHeroStats.moveSpeed,
-                                visibleLeftX = visibleLeftX,
-                                visibleRightX = visibleRightX,
-                                worldToPixelScale = worldToPixelScale,
-                                maxAllowedWorldX = maxAllowedPlayerX,
-                                enemies = activeEnemies,
-                                attackAnimDurationFrames = supAtkFrames
-                            )
-                            supportAllyState = stepResult.state
-                            for (hitEvent in stepResult.hitEvents) {
-                                for (tIdx in hitEvent.targetEnemyIndices.sortedDescending()) {
-                                    applyDamageToEnemy(tIdx, hitEvent.rawDamage)
-                                }
-                            }
-                        }
-                    }
-
                     // 4. Cập nhật các Normal Cat đồng minh
                     if (summonedUnits.isNotEmpty()) {
                         for (i in summonedUnits.indices.reversed()) {
@@ -2283,7 +2035,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 5. Cập nhật Boss & Quái nhỏ
+                    // 5. Cập nhật Boss & Quái trong Tutorial
                     if (activeEnemies.isNotEmpty()) {
                         for (i in activeEnemies.indices.reversed()) {
                             if (i !in activeEnemies.indices) continue
@@ -2348,7 +2100,6 @@ fun StoryGameScreen(
                             }
 
                             val isStationaryTutorialEnemy = enemy.instanceId in tutorialStationaryEnemyIds
-                            val activeSupportState = supportAllyState?.takeIf { it.isAlive }
 
                             val playerInRange = playerHp > 0 && isTargetInAttackRange(
                                 attackerX = enemy.worldX,
@@ -2357,14 +2108,6 @@ fun StoryGameScreen(
                                 stats = enemy.stats,
                                 worldToPixelScale = worldToPixelScale
                             )
-                            val supportInRange = activeSupportState != null &&
-                                isTargetInAttackRange(
-                                    attackerX = enemy.worldX,
-                                    targetX = activeSupportState.worldX,
-                                    facingRight = false,
-                                    stats = enemy.stats,
-                                    worldToPixelScale = worldToPixelScale
-                                )
                             val anyAllyCatInRange = summonedUnits.any { ally ->
                                 ally.currentHp > 0 && isTargetInAttackRange(
                                     attackerX = enemy.worldX,
@@ -2384,7 +2127,7 @@ fun StoryGameScreen(
                                     stats = enemy.stats,
                                     worldToPixelScale = worldToPixelScale
                                 )
-                            val hasAllyInRange = playerInRange || supportInRange || anyAllyCatInRange || baseInRange
+                            val hasAllyInRange = playerInRange || anyAllyCatInRange || baseInRange
 
                             if (enemy.state == UnitCombatState.ATTACK) {
                                 val eBundle = enemyBundles[enemy.stats.unitId]
@@ -2398,9 +2141,6 @@ fun StoryGameScreen(
                                         fired = fired + hitIdx
                                         val candidateKeys = buildList {
                                             if (playerHp > 0) add(-1)
-                                            if (activeSupportState != null) {
-                                                add(-2)
-                                            }
                                             if (isBasePlaced && !isBaseDestroyed && baseCurrentHp > 0) {
                                                 add(-3)
                                             }
@@ -2418,7 +2158,6 @@ fun StoryGameScreen(
                                             targetXProvider = { key ->
                                                 when (key) {
                                                     -1 -> playerWorldX
-                                                    -2 -> activeSupportState?.worldX ?: playerWorldX
                                                     -3 -> baseWorldX
                                                     else -> summonedUnits[key].worldX
                                                 }
@@ -2427,7 +2166,6 @@ fun StoryGameScreen(
                                         for (key in hitTargets.sortedDescending()) {
                                             when (key) {
                                                 -1 -> applyDamageToPlayer(hit.baseDamage)
-                                                -2 -> applyDamageToSupportHero(hit.baseDamage)
                                                 -3 -> applyDamageToBase(hit.baseDamage)
                                                 else -> applyDamageToAllyCat(key, hit.baseDamage)
                                             }
@@ -2485,9 +2223,9 @@ fun StoryGameScreen(
 
                     // 6. Camera bám theo Đội trưởng / Boss / Điểm lia camera Tutorial
                     if (viewportWidthPx > 0f && viewportHeightPx > 0f) {
-                        val isTutorialPanningToTarget = isTutorialMode &&
-                            (tutorialState.step == TutorialStep.STEP_2_CAMERA_TO_DOGE ||
-                                tutorialState.step == TutorialStep.STEP_3_CAMERA_TO_3_DOGES)
+                        val isTutorialPanningToTarget =
+                            tutorialState.step == TutorialStep.STEP_2_CAMERA_TO_DOGE ||
+                                tutorialState.step == TutorialStep.STEP_3_CAMERA_TO_3_DOGES
 
                         val dyingBoss = activeEnemies.firstOrNull {
                             it.isBoss && it.state == UnitCombatState.DYING
@@ -2544,13 +2282,13 @@ fun StoryGameScreen(
     }
 
     BackHandler(enabled = true) {
-        if (isExitingWithBlackout || tutorialState.isClosingDoorActive) return@BackHandler
+        if (tutorialState.isClosingDoorActive) return@BackHandler
         storyAudio.playStoryTapSfx()
         if (isBasePlacementMode) {
             isBasePlacementMode = false
             isHoldingBaseDrop = false
         } else if (isRedBookOverlayOpen) {
-            if (!isTutorialMode || tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
+            if (tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
                 isRedBookOverlayOpen = false
                 redBookCooldownRemainingSec = RED_BOOK_COOLDOWN_DURATION_SEC
             }
@@ -2624,9 +2362,6 @@ fun StoryGameScreen(
     val captainMetrics = remember(captainBundle?.key) {
         captainBundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
     }
-    val leftSupportMetrics = remember(leftSupportBundle?.key) {
-        leftSupportBundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
-    }
     val guide089Metrics = remember(guide089Bundle?.key) {
         guide089Bundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
     }
@@ -2657,23 +2392,16 @@ fun StoryGameScreen(
             outcome == BattleOutcome.DEFEAT_HP ||
             outcome == BattleOutcome.DEFEAT_TIMEOUT
 
-    val showTopHud = !isCinematicOrEndOverlay && (!isTutorialMode || tutorialState.showTopHudBars)
-    val showTutorialCostOnly = !isCinematicOrEndOverlay && isTutorialMode && !tutorialState.showTopHudBars && tutorialState.showCostCounter
-    val showBottomBar = !isCinematicOrEndOverlay && (!isTutorialMode ||
+    val showTopHud = !isCinematicOrEndOverlay && tutorialState.showTopHudBars
+    val showTutorialCostOnly = !isCinematicOrEndOverlay && !tutorialState.showTopHudBars && tutorialState.showCostCounter
+    val showBottomBar = !isCinematicOrEndOverlay && (
         tutorialState.showBottomCatSlots ||
-        tutorialState.showBlueBook ||
-        tutorialState.showRedBook)
+            tutorialState.showBlueBook ||
+            tutorialState.showRedBook
+        )
 
-    val showMiddleRightBaseButton = !isCinematicOrEndOverlay &&
-        (!isTutorialMode || tutorialState.showBaseButton)
-
+    val showMiddleRightBaseButton = !isCinematicOrEndOverlay && tutorialState.showBaseButton
     val canSummonFromBase = isBasePlaced && !isBaseDestroyed && baseCurrentHp > 0
-
-    val exitBlackoutAlpha by animateFloatAsState(
-        targetValue = if (isExitingWithBlackout) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-        label = "exitBlackoutAlpha"
-    )
 
     Box(
         modifier = Modifier
@@ -2738,8 +2466,7 @@ fun StoryGameScreen(
                         }
 
                         val tapRadiusPx = 46.dp.toPx()
-                        val canTapNp = !isTutorialMode ||
-                            tutorialState.step == TutorialStep.STEP_4_COLLECT_NP ||
+                        val canTapNp = tutorialState.step == TutorialStep.STEP_4_COLLECT_NP ||
                             tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE
 
                         if (canTapNp) {
@@ -3041,23 +2768,19 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ ??? (Unit 089 Form 2) hướng dẫn
+            // Vẽ Nina (Unit 089 Form 2) hướng dẫn
             val gBundle = guide089Bundle
             val gMetrics = guide089Metrics
-            if (isTutorialMode && tutorialState.guideVisible && gBundle != null && gMetrics != null) {
-                val gWorldX = guideAllyState?.worldX ?: tutorialState.guideWorldX
+            if (tutorialState.guideVisible && gBundle != null && gMetrics != null) {
+                val gWorldX = guideAllyState.worldX
                 val gScreenX = (gWorldX - cameraWorldX) * scale
                 if (gScreenX > -320f && gScreenX < size.width + 320f) {
-                    val gCombatState = guideAllyState?.combatState ?: if (tutorialState.guideWalking) {
-                        UnitCombatState.WALK
-                    } else {
-                        UnitCombatState.IDLE
-                    }
+                    val gCombatState = guideAllyState.combatState
                     val gAnim = resolveBundleAnimation(gBundle, gCombatState)
                     val totalF = (gAnim?.totalFrames ?: 1).coerceAtLeast(1)
-                    val rawFrame = guideAllyState?.animFrame ?: tutorialState.guideAnimFrame
+                    val rawFrame = guideAllyState.animFrame
                     val renderFrame = rawFrame % totalF
-                    val gFlipRight = guideAllyState?.facingRight ?: tutorialState.guideFacingRight
+                    val gFlipRight = guideAllyState.facingRight
                     val gOriginX = if (gFlipRight) {
                         gScreenX + gMetrics.anchorOffsetX * spriteScale
                     } else {
@@ -3126,72 +2849,7 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Nhân vật hỗ trợ ngoài slot ở Ô Trái
-            val supDrawState = supportAllyState
-            val sBundle = leftSupportBundle
-            val sMetrics = leftSupportMetrics
-            if (supDrawState != null && sBundle != null && sMetrics != null &&
-                (supDrawState.currentHp > 0 || (supDrawState.combatState == UnitCombatState.DYING && supportDyingElapsedSec < 1.2f))
-            ) {
-                val sScreenX = (supDrawState.worldX - cameraWorldX) * scale
-                val sAnim = resolveBundleAnimation(sBundle, supDrawState.combatState)
-                val totalF = (sAnim?.totalFrames ?: 1).coerceAtLeast(1)
-                val renderFrame = if (supDrawState.combatState == UnitCombatState.ATTACK) {
-                    supDrawState.animFrame.coerceIn(0f, (totalF - 0.01f).coerceAtLeast(0f))
-                } else {
-                    supDrawState.animFrame % totalF
-                }
-
-                val kbJumpY = when (supDrawState.combatState) {
-                    UnitCombatState.KNOCKBACK -> {
-                        val p = (1f - (supDrawState.knockbackTimerFrames / KNOCKBACK_DURATION_FRAMES)).coerceIn(0f, 1f)
-                        sin(p * Math.PI).toFloat() * 38f * scale
-                    }
-                    UnitCombatState.DYING -> 28f * scale
-                    else -> 0f
-                }
-
-                val sOriginX = if (supDrawState.facingRight) {
-                    sScreenX + sMetrics.anchorOffsetX * spriteScale
-                } else {
-                    sScreenX - sMetrics.anchorOffsetX * spriteScale
-                }
-                val sOriginY = gY - sMetrics.bodyBounds.bottom * spriteScale - kbJumpY
-
-                drawIntoCanvas { composeCanvas ->
-                    UnitAnimRenderer.drawUnitFrame(
-                        canvas = composeCanvas.nativeCanvas,
-                        bundle = sBundle,
-                        anim = sAnim,
-                        frame = renderFrame,
-                        originX = sOriginX,
-                        originY = sOriginY,
-                        renderScale = spriteScale,
-                        flipHorizontal = supDrawState.facingRight,
-                        paint = if (supDrawState.hitFlashFrames > 0f) flashPaint else unitPaint
-                    )
-                }
-
-                if (supDrawState.currentHp > 0) {
-                    val barW = 54f * scale
-                    val barH = 5.5f * scale
-                    val headY = gY - sMetrics.bodyBounds.height() * spriteScale - kbJumpY - 12f * scale
-                    val hpFrac = (supDrawState.currentHp.toFloat() / supDrawState.stats.maxHp.coerceAtLeast(1).toFloat())
-                        .coerceIn(0f, 1f)
-                    drawRect(
-                        color = Color(0xCC101820),
-                        topLeft = Offset(sScreenX - barW * 0.5f - 1.5f, headY - 1.5f),
-                        size = Size(barW + 3f, barH + 3f)
-                    )
-                    drawRect(
-                        color = Color(0xFF00E5FF),
-                        topLeft = Offset(sScreenX - barW * 0.5f, headY),
-                        size = Size(barW * hpFrac, barH)
-                    )
-                }
-            }
-
-            // Vẽ Đội trưởng (Ô đứng giữa)
+            // Vẽ Đội trưởng (Bahamut)
             val bBundle = captainBundle
             val bMetrics = captainMetrics
             if (bBundle != null && bMetrics != null) {
@@ -3249,7 +2907,7 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Boss & Quái nhỏ
+            // Vẽ Boss & Quái trong Tutorial
             for (enemy in activeEnemies) {
                 val eBundle = enemyBundles[enemy.stats.unitId] ?: continue
                 val eMetrics = enemyMetricsMap[enemy.stats.unitId] ?: continue
@@ -3533,7 +3191,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 2. HUD góc trên (Tách sang StoryBattleHud.kt)
+        // 2. HUD góc trên
         AnimatedVisibility(
             visible = showTopHud,
             enter = fadeIn(tween(260)),
@@ -3549,8 +3207,8 @@ fun StoryGameScreen(
                 playerHp = playerHp,
                 playerEffectiveMaxHp = playerEffectiveMaxHp,
                 isHpBuffed = skillState.activeHpMultiplier > 1f,
-                leftSupportHeroStats = leftSupportHeroStats,
-                supportHp = supportAllyState?.currentHp ?: 0,
+                leftSupportHeroStats = null,
+                supportHp = 0,
                 currentCostInt = currentCostInt,
                 currentMatchNp = currentMatchNp,
                 npIcon = skillAssets?.npIconBitmap,
@@ -3567,7 +3225,7 @@ fun StoryGameScreen(
             )
         }
 
-        // Cảnh báo Boss nhỏ gọn ngay dưới thanh HUD (sau khi cửa màn chơi mở xong)
+        // Cảnh báo Boss ở pha thực chiến cuối Tutorial
         StoryBossWarningOverlay(
             visible = showBossIntroBanner && outcome == BattleOutcome.ONGOING && !isPaused && !isBasePlacementMode,
             bossName = stageRoster.bossStats.displayName,
@@ -3587,7 +3245,7 @@ fun StoryGameScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (isTutorialMode && tutorialState.showBaseButtonArrow && !isBasePlacementMode) {
+                if (tutorialState.showBaseButtonArrow && !isBasePlacementMode) {
                     TutorialRightPointerBadge(label = "CHẠM ĐỂ ĐẶT!")
                 }
 
@@ -3615,7 +3273,7 @@ fun StoryGameScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (!isTutorialMode || tutorialState.showBlueBook) {
+                if (tutorialState.showBlueBook) {
                     NakedBlueBookSlot(
                         bookBitmap = skillAssets?.blueBookBitmap,
                         cooldownRemainingSec = skillState.cooldownRemainingSec,
@@ -3644,16 +3302,14 @@ fun StoryGameScreen(
                     )
                 }
 
-                if (!isTutorialMode || tutorialState.showBottomCatSlots) {
+                if (tutorialState.showBottomCatSlots) {
                     normalCatSlots.forEach { baseCatStats ->
                         val currentLv = (catBattleLevels[baseCatStats.unitId] ?: 1).coerceIn(1, MAX_BATTLE_CAT_LEVEL)
                         val leveledStats = baseCatStats.atBattleLevel(currentLv)
                         val rawRemainingSec = cooldownRemainingMap[leveledStats.unitId] ?: 0f
 
-                        val isTutorialLockedSlot = isTutorialMode && (
-                            tutorialState.areAllSlotsDeadLocked ||
-                                (tutorialState.isOnlySlot3Summonable && leveledStats.unitId != 2)
-                            )
+                        val isTutorialLockedSlot = tutorialState.areAllSlotsDeadLocked ||
+                            (tutorialState.isOnlySlot3Summonable && leveledStats.unitId != 2)
 
                         val effectiveRemainingSec = if (isTutorialLockedSlot) {
                             maxOf(rawRemainingSec, 99f)
@@ -3720,7 +3376,7 @@ fun StoryGameScreen(
                                             )
                                         )
 
-                                        if (isTutorialMode && tutorialState.step == TutorialStep.STEP_3_SUMMON_AXE_CAT) {
+                                        if (tutorialState.step == TutorialStep.STEP_3_SUMMON_AXE_CAT) {
                                             tutorialStationaryEnemyIds.clear()
                                             tutorialState = tutorialState.copy(
                                                 step = TutorialStep.STEP_3_FIGHT_3_DOGES,
@@ -3768,7 +3424,7 @@ fun StoryGameScreen(
                                 )
                             }
 
-                            if (isTutorialMode && tutorialState.showSlot3Arrow && leveledStats.unitId == 2) {
+                            if (tutorialState.showSlot3Arrow && leveledStats.unitId == 2) {
                                 TutorialBounceArrowBadge(
                                     label = "GỌI MÈO RÌU!",
                                     modifier = Modifier
@@ -3780,7 +3436,7 @@ fun StoryGameScreen(
                     }
                 }
 
-                if (!isTutorialMode || tutorialState.showRedBook) {
+                if (tutorialState.showRedBook) {
                     Box {
                         NakedRedBookSlot(
                             bookBitmap = skillAssets?.redBookBitmap,
@@ -3796,7 +3452,7 @@ fun StoryGameScreen(
                                     touchMoveDirection = 0
                                     combatSfx.playSkillOpenSfx { storyAudio.playStoryTapSfx() }
                                     isRedBookOverlayOpen = true
-                                    if (isTutorialMode && tutorialState.step == TutorialStep.STEP_4_CLICK_RED_BOOK) {
+                                    if (tutorialState.step == TutorialStep.STEP_4_CLICK_RED_BOOK) {
                                         tutorialState = tutorialState.copy(
                                             step = TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK,
                                             stepTimerSec = 0f
@@ -3811,7 +3467,7 @@ fun StoryGameScreen(
                             }
                         )
 
-                        if (isTutorialMode && tutorialState.showRedBookArrow) {
+                        if (tutorialState.showRedBookArrow) {
                             TutorialBounceArrowBadge(
                                 label = "MỞ SÁCH ĐỎ!",
                                 modifier = Modifier
@@ -3910,7 +3566,7 @@ fun StoryGameScreen(
                         catBattleLevels[catId] = oldLv + actualGain
                         combatSfx.playSkillApplySfx { storyAudio.playStoryTapSfx() }
 
-                        if (isTutorialMode && tutorialState.step == TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK) {
+                        if (tutorialState.step == TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK) {
                             isRedBookOverlayOpen = false
                             redBookCooldownRemainingSec = RED_BOOK_COOLDOWN_DURATION_SEC
                             tutorialState = tutorialState.copy(
@@ -3923,9 +3579,9 @@ fun StoryGameScreen(
                     }
                 },
                 onConfirmAndClose = {
-                    val mustUpgradeFirst = isTutorialMode &&
+                    val mustUpgradeFirst =
                         tutorialState.step == TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK &&
-                        catBattleLevels.values.all { it <= 1 }
+                            catBattleLevels.values.all { it <= 1 }
                     if (!mustUpgradeFirst) {
                         storyAudio.playStoryTapSfx()
                         isRedBookOverlayOpen = false
@@ -3938,26 +3594,24 @@ fun StoryGameScreen(
         }
 
         // 5. Lớp phủ UI của Tutorial
-        if (isTutorialMode) {
-            StoryTutorialOverlayLayer(
-                state = tutorialState,
-                username = resolvedPlayerName,
-                guideIcon = guide089Form2Icon,
-                onAdvanceChatTap = { handleAdvanceTutorialChat() },
-                onAdvanceOutroTap = { handleAdvanceTutorialOutro() },
-                onSkipTutorial = {
-                    if (tutorialState.isSkipButtonVisible) {
-                        storyAudio.playStoryTapSfx()
-                        enterRealHippoeBattle(skipped = true)
-                    }
-                },
-                onDoorClosedFinished = {
-                    battleMusic.stopBattleBgm()
-                    battleMusic.stopOutcomeMusic()
-                    onExitToStoryMode()
+        StoryTutorialOverlayLayer(
+            state = tutorialState,
+            username = resolvedPlayerName,
+            guideIcon = guide089Form2Icon,
+            onAdvanceChatTap = { handleAdvanceTutorialChat() },
+            onAdvanceOutroTap = { handleAdvanceTutorialOutro() },
+            onSkipTutorial = {
+                if (tutorialState.isSkipButtonVisible) {
+                    storyAudio.playStoryTapSfx()
+                    enterTutorialRealBattle(skipped = true)
                 }
-            )
-        }
+            },
+            onDoorClosedFinished = {
+                battleMusic.stopBattleBgm()
+                battleMusic.stopOutcomeMusic()
+                onExitToStoryMode()
+            }
+        )
 
         // 6. Menu Tạm dừng
         AnimatedVisibility(
@@ -4005,7 +3659,7 @@ fun StoryGameScreen(
             )
         }
 
-        // 8. Giao diện Chiến thắng WIN
+        // 8. Giao diện Chiến thắng WIN của Tutorial
         if (outcome == BattleOutcome.VICTORY) {
             val computedScore = remember(remainingMatchTimeSec, playerHp, captainHeroStats.maxHp) {
                 computeVictoryScore(
@@ -4019,54 +3673,40 @@ fun StoryGameScreen(
             }
 
             LaunchedEffect(battleAttemptSeed) {
-                val isCh2Final = !isTutorialMode &&
-                    session.chapterCode == "CH.02" &&
-                    session.stageCode == "2-20"
                 val updatedSnap = formationRepo.claimBattleVictoryReward(
                     earnedXp = computedXp,
-                    rewardCatId = if (isTutorialMode) eva02Stats.unitId else null,
-                    isTutorialStage = isTutorialMode,
-                    isChapter2FinalStage = isCh2Final,
+                    rewardCatId = eva02Stats.unitId,
+                    isTutorialStage = true,
+                    isChapter2FinalStage = false,
                     allCatGroups = catGroups
                 )
-                StoryChapterProgressTracker.markStageCleared(
-                    context = context,
-                    chapterCode = session.chapterCode,
-                    stageCode = session.stageCode
-                )
                 StoryProgressionManager.setXp(context, updatedSnap.totalXp.toLong())
-                if (isTutorialMode) {
-                    StoryProgressionManager.unlockCat(context, eva02Stats.unitId)
-                }
+                StoryProgressionManager.unlockCat(context, eva02Stats.unitId)
                 onXpUpdated(updatedSnap.totalXp.toLong())
             }
 
             VictoryResultsOverlay(
-                rewardUnitName = if (isTutorialMode) eva02Stats.displayName else session.stageTitle,
-                rewardUnitId = if (isTutorialMode) eva02Stats.unitId else captainHeroStats.unitId,
-                rewardFormNumber = if (isTutorialMode) (eva02Stats.formIndex + 1) else (captainHeroStats.formIndex + 1),
-                rewardIcon = if (isTutorialMode) eva02Form1Icon else captainHeroIcon,
+                rewardUnitName = eva02Stats.displayName,
+                rewardUnitId = eva02Stats.unitId,
+                rewardFormNumber = eva02Stats.formIndex + 1,
+                rewardIcon = eva02Form1Icon,
                 finalScore = computedScore,
                 earnedXp = computedXp,
                 onPlayWhooshSfx = { combatSfx.playScoreWhooshSfx() },
                 onPlayXpStampSfx = { combatSfx.playXpStampSfx() },
                 onConfirm = {
                     storyAudio.playStoryTapSfx()
-                    if (isTutorialMode) {
-                        battleMusic.stopOutcomeMusic()
-                        outcome = BattleOutcome.ONGOING
-                        tutorialTypewriterCarry = 0f
-                        tutorialState = tutorialState.copy(
-                            step = TutorialStep.STEP_5_OUTRO_VN_TEXTBOX,
-                            stepTimerSec = 0f,
-                            isOutroTextboxVisible = true,
-                            outroPageIndex = 0,
-                            outroSegmentIndex = 0,
-                            outroRevealedChars = 0
-                        )
-                    } else if (!isExitingWithBlackout) {
-                        isExitingWithBlackout = true
-                    }
+                    battleMusic.stopOutcomeMusic()
+                    outcome = BattleOutcome.ONGOING
+                    tutorialTypewriterCarry = 0f
+                    tutorialState = tutorialState.copy(
+                        step = TutorialStep.STEP_5_OUTRO_VN_TEXTBOX,
+                        stepTimerSec = 0f,
+                        isOutroTextboxVisible = true,
+                        outroPageIndex = 0,
+                        outroSegmentIndex = 0,
+                        outroRevealedChars = 0
+                    )
                 }
             )
         }
@@ -4088,22 +3728,6 @@ fun StoryGameScreen(
                     battleMusic.stopOutcomeMusic()
                     onExitToStoryMode()
                 }
-            )
-        }
-
-        // 10. Màn che tối dần sang đen khi nhấn XÁC NHẬN quay về chọn Stage
-        if (exitBlackoutAlpha > 0.001f) {
-            LaunchedEffect(isExitingWithBlackout) {
-                if (isExitingWithBlackout) {
-                    delay(440L)
-                    battleMusic.stopOutcomeMusic()
-                    onExitToStoryMode()
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = exitBlackoutAlpha))
             )
         }
     }
