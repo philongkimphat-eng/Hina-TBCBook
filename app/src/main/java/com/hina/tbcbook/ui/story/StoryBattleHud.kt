@@ -1,5 +1,12 @@
 package com.hina.tbcbook.ui.story
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,11 +15,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -30,7 +40,7 @@ import kotlin.math.ceil
 /**
  * Thanh HUD góc trên của chế độ Story (dùng chung cho mọi chương):
  * - Góc trái: Đội trưởng, đồng minh hỗ trợ, thanh HP, ví Cost và số NP hiện có.
- * - Chính giữa: Nút Tạm dừng & đồng hồ đếm ngược 05:00.
+ * - Chính giữa: Nút Tạm dừng & đồng hồ đếm ngược (chuyển đỏ rực khi 00:00).
  * - Góc phải: Tên Boss, thanh HP Boss và icon Boss.
  */
 @Composable
@@ -201,14 +211,19 @@ fun StoryBattleTopHud(
             val mins = totalSecInt / 60
             val secs = totalSecInt % 60
             val timerText = String.format(Locale.US, "%02d:%02d", mins, secs)
+            val isTimedOut = remainingMatchTimeSec <= 0f
             val isLowTime = totalSecInt <= 30
 
             TbcOutlinedText(
                 text = timerText,
-                fontSize = 13.5.sp,
-                fillColor = if (isLowTime) Color(0xFFFF5252) else Color.White,
-                outlineColor = TbcPalette.Ink,
-                strokeWidthDp = 2.6.dp
+                fontSize = if (isTimedOut) 15.5.sp else 13.5.sp,
+                fillColor = when {
+                    isTimedOut -> Color(0xFFFF1744)
+                    isLowTime -> Color(0xFFFF5252)
+                    else -> Color.White
+                },
+                outlineColor = if (isTimedOut) Color(0xFF280000) else TbcPalette.Ink,
+                strokeWidthDp = if (isTimedOut) 3.4.dp else 2.6.dp
             )
         }
 
@@ -294,6 +309,134 @@ fun StoryBattleTopHud(
                     contentDescription = bossName,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.size(width = 50.dp, height = 40.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Hiệu ứng thị giác khi đếm ngược 30 giây cuối & khi hết giờ (00:00):
+ * - Từ 30s -> 01s: Viền màn hình nháy mờ đen-đỏ (Vignette) đều và chậm rãi, mờ dần vào tâm màn hình.
+ * - Khi chạm 00:00: Viền màn hình giữ sắc đen-đỏ u ám, đồng thời dòng chữ "IT IS HERE!"
+ *   (không khung, chữ đỏ-đen đậm) nháy cực nhanh ở chính giữa màn hình.
+ */
+@Composable
+fun StoryTimeoutSuddenDeathOverlay(
+    remainingMatchTimeSec: Float,
+    isActiveBattle: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val isWarningPhase = isActiveBattle &&
+        remainingMatchTimeSec > 0f &&
+        remainingMatchTimeSec <= TIMEOUT_WARNING_THRESHOLD_SEC
+    val isTimedOutPhase = isActiveBattle && remainingMatchTimeSec <= 0f
+
+    if (!isWarningPhase && !isTimedOutPhase) return
+
+    val infiniteTransition = rememberInfiniteTransition(label = "timeoutVignetteTransition")
+
+    // Nhịp thở chậm đều cho viền đen-đỏ (chu kỳ ~2.4 giây)
+    val slowVignettePulse by infiniteTransition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.88f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "slowVignettePulse"
+    )
+
+    // Nhịp nháy cực nhanh cho dòng chữ "IT IS HERE!" ở giữa màn hình
+    val fastTextBlink by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 65, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "fastItIsHereBlink"
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Viền màn hình nháy mờ đen-đỏ từ ngoài mép mờ dần vào trong
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val pulseAlpha = if (isTimedOutPhase) {
+                0.78f + 0.16f * slowVignettePulse
+            } else {
+                slowVignettePulse
+            }
+
+            val edgeBlack = Color(0xFF070000).copy(alpha = (0.76f * pulseAlpha).coerceIn(0f, 0.92f))
+            val innerBloodRed = Color(0xFF8E0000).copy(alpha = (0.54f * pulseAlpha).coerceIn(0f, 0.78f))
+            val edgeDepthX = size.width * 0.22f
+            val edgeDepthY = size.height * 0.26f
+
+            // Viền trên
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to edgeBlack,
+                    0.48f to innerBloodRed,
+                    1.0f to Color.Transparent,
+                    startY = 0f,
+                    endY = edgeDepthY
+                ),
+                topLeft = Offset.Zero,
+                size = Size(size.width, edgeDepthY)
+            )
+            // Viền dưới
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.52f to innerBloodRed,
+                    1.0f to edgeBlack,
+                    startY = size.height - edgeDepthY,
+                    endY = size.height
+                ),
+                topLeft = Offset(0f, size.height - edgeDepthY),
+                size = Size(size.width, edgeDepthY)
+            )
+            // Viền trái
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    0.0f to edgeBlack,
+                    0.48f to innerBloodRed,
+                    1.0f to Color.Transparent,
+                    startX = 0f,
+                    endX = edgeDepthX
+                ),
+                topLeft = Offset.Zero,
+                size = Size(edgeDepthX, size.height)
+            )
+            // Viền phải
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    0.0f to Color.Transparent,
+                    0.52f to innerBloodRed,
+                    1.0f to edgeBlack,
+                    startX = size.width - edgeDepthX,
+                    endX = size.width
+                ),
+                topLeft = Offset(size.width - edgeDepthX, 0f),
+                size = Size(edgeDepthX, size.height)
+            )
+        }
+
+        // Dòng chữ "IT IS HERE!" đỏ đen đậm, không khung, nháy cực nhanh ở giữa màn hình
+        if (isTimedOutPhase) {
+            val isBrightFlash = fastTextBlink >= 0.5f
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .alpha(if (isBrightFlash) 1f else 0.14f)
+            ) {
+                TbcOutlinedText(
+                    text = "IT IS HERE!",
+                    fontSize = 36.sp,
+                    fillColor = if (isBrightFlash) Color(0xFFD50000) else Color(0xFF4A0000),
+                    outlineColor = Color(0xFF090000),
+                    strokeWidthDp = 4.5.dp,
+                    textAlign = TextAlign.Center
                 )
             }
         }
