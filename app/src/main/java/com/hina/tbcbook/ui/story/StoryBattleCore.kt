@@ -33,7 +33,7 @@ internal const val COST_REGEN_PER_SEC = 50f
 internal const val MATCH_TIME_LIMIT_SEC = 300f
 
 internal const val TIMEOUT_WARNING_THRESHOLD_SEC = 30f
-internal const val ASSASSIN_BEAR_ENEMY_ID = 24
+internal const val ASSASSIN_BEAR_ENEMY_ID = 18
 internal const val ASSASSIN_BEAR_BUFF_PERCENT = 120000
 internal const val ASSASSIN_BEAR_SPAWN_RIGHT_X = WORLD_MAX_X + 120f
 
@@ -63,7 +63,7 @@ internal enum class BattleOutcome {
 }
 
 /**
- * Trả về chỉ số của Assassin Bear (ID 024) được buff 120,000% (hệ số 1200x).
+ * Trả về chỉ số của Assassin Bear (ID 018) được buff 120,000% (hệ số 1200x).
  * Xuất hiện ở cuối đường bên phải khi đồng hồ đếm ngược chạm 00:00, lao sang trái
  * và hạ gục toàn bộ đồng minh lẫn người chơi (bỏ qua cọc Base).
  */
