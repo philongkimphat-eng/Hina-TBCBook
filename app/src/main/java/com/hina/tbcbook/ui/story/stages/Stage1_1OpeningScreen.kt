@@ -9,19 +9,23 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -40,8 +44,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -50,8 +56,10 @@ import com.hina.tbcbook.core.anim.AnimPackLoader
 import com.hina.tbcbook.core.anim.AnimType
 import com.hina.tbcbook.core.anim.UnitAnimBundle
 import com.hina.tbcbook.core.anim.UnitAnimRenderer
+import com.hina.tbcbook.ui.common.TbcComicActionButton
 import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
+import com.hina.tbcbook.ui.common.tbcSlantedShape
 import com.hina.tbcbook.ui.story.StoryAudioManager
 import com.hina.tbcbook.ui.story.StoryUnitStatsResolver
 import kotlinx.coroutines.Dispatchers
@@ -59,11 +67,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.ceil
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Màn hình diễn hoạt Chương 1.1 - [ Mở đầu ] (HĐ 1 -> HĐ 6).
+ * Giao diện và bố cục sân khấu đồng bộ với StoryVnScreen và StoryTutorialOverlay.
  */
 @Composable
 fun Stage1_1OpeningScreen(
@@ -74,7 +84,6 @@ fun Stage1_1OpeningScreen(
     playerUsername: String = ""
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
     val resolvedUsername = remember(context, playerUsername) {
@@ -138,7 +147,7 @@ fun Stage1_1OpeningScreen(
     var revealedCharsInCurrentSegment by remember { mutableIntStateOf(0) }
     var dragonNickname by remember { mutableStateOf(resolvedUsername) }
 
-    // Hiệu ứng màn hình (mở mắt, tối đen, rung màn hình, rung textbox)
+    // Hiệu ứng màn hình (mở mắt, tối đen cuối cảnh, rung màn hình, rung vùng thoại)
     val eyeOpenAnim = remember { Animatable(0f) }
     val endBlackoutAnim = remember { Animatable(0f) }
     val screenShakeAnim = remember { Animatable(0f) }
@@ -146,21 +155,25 @@ fun Stage1_1OpeningScreen(
 
     // Trạng thái nhân vật Eva 02 (Unit 414)
     var evaVisible by remember { mutableStateOf(false) }
-    var evaTargetXFraction by remember { mutableFloatStateOf(-0.24f) }
+    var evaTargetXFraction by remember { mutableFloatStateOf(-0.28f) }
     var evaFacingRight by remember { mutableStateOf(true) }
+    val evaAlphaAnim = remember { Animatable(0f) }
     val evaDipAnim = remember { Animatable(0f) }
     val evaJumpAnim = remember { Animatable(0f) }
+    val evaSquashX = remember { Animatable(1f) }
+    val evaSquashY = remember { Animatable(1f) }
 
     // Trạng thái nhân vật Rekon (Unit 365)
     var rekonVisible by remember { mutableStateOf(false) }
-    var rekonTargetXFraction by remember { mutableFloatStateOf(-0.24f) }
+    var rekonTargetXFraction by remember { mutableFloatStateOf(-0.30f) }
     var rekonFacingRight by remember { mutableStateOf(true) }
     var rekonIsWalking by remember { mutableStateOf(false) }
+    val rekonAlphaAnim = remember { Animatable(0f) }
     val rekonShakeAnim = remember { Animatable(0f) }
 
     val evaAnimatedXFraction by animateFloatAsState(
         targetValue = evaTargetXFraction,
-        animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
         label = "evaXFraction"
     )
     val rekonAnimatedXFraction by animateFloatAsState(
@@ -169,7 +182,7 @@ fun Stage1_1OpeningScreen(
         label = "rekonXFraction"
     )
 
-    // Vòng lặp frame animation cho Idle / Walk của Unit 414 & Unit 365
+    // Vòng lặp frame animation 30fps chuẩn theo StoryVnScreen
     var animFrameCounter by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var lastNanos = 0L
@@ -201,20 +214,38 @@ fun Stage1_1OpeningScreen(
     fun triggerEvaDisappointedDip() {
         cutsceneAudio.playSfx(Stage1_1OpeningScript.SFX_DISAPPOINTED)
         coroutineScope.launch {
-            evaDipAnim.snapTo(0f)
+            evaDipAnim.stop()
+            evaSquashX.stop()
+            evaSquashY.stop()
+            launch { evaSquashX.animateTo(1.05f, tween(140, easing = FastOutSlowInEasing)) }
+            launch { evaSquashY.animateTo(0.93f, tween(140, easing = FastOutSlowInEasing)) }
             evaDipAnim.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
             delay(120L)
+            launch { evaSquashX.animateTo(1f, tween(200, easing = FastOutSlowInEasing)) }
+            launch { evaSquashY.animateTo(1f, tween(200, easing = FastOutSlowInEasing)) }
             evaDipAnim.animateTo(0f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
         }
     }
 
+    // Nhảy 2 nhịp kèm squash & stretch giống DOUBLE_HOP của StoryVnScreen
     fun triggerEvaDoubleJump() {
         cutsceneAudio.playSfx(Stage1_1OpeningScript.SFX_EXCITED)
         coroutineScope.launch {
+            evaJumpAnim.stop()
+            evaSquashX.stop()
+            evaSquashY.stop()
             repeat(2) {
-                evaJumpAnim.snapTo(0f)
-                evaJumpAnim.animateTo(1f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
-                evaJumpAnim.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+                launch { evaSquashX.animateTo(1.05f, tween(55)) }
+                evaSquashY.animateTo(0.94f, tween(55))
+                launch { evaSquashX.animateTo(0.97f, tween(110)) }
+                launch { evaSquashY.animateTo(1.04f, tween(110)) }
+                evaJumpAnim.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
+                evaJumpAnim.animateTo(0f, tween(130, easing = FastOutSlowInEasing))
+                launch { evaSquashX.animateTo(1.04f, tween(50)) }
+                evaSquashY.animateTo(0.95f, tween(50))
+                launch { evaSquashX.animateTo(1f, tween(70)) }
+                evaSquashY.animateTo(1f, tween(70))
+                delay(45L)
             }
         }
     }
@@ -252,6 +283,9 @@ fun Stage1_1OpeningScreen(
                 evaVisible = true
                 evaFacingRight = true
                 evaTargetXFraction = 0.50f
+                coroutineScope.launch {
+                    evaAlphaAnim.animateTo(1f, tween(durationMillis = 650, easing = FastOutSlowInEasing))
+                }
             }
 
             Stage1_1Beat.HD2_EVA_CAUTIOUS_REACTION -> {
@@ -263,15 +297,18 @@ fun Stage1_1OpeningScreen(
             }
 
             Stage1_1Beat.HD5_REKON_QUESTION -> {
-                // Eva 02 đẩy sang phải, Rekon (unit 365) bước vào từ góc khuất bên trái
+                // Eva 02 lùi sang bên phải (0.75f), Rekon (unit 365) bước từ góc khuất bên trái vào (0.25f)
                 evaVisible = true
                 evaFacingRight = false
-                evaTargetXFraction = 0.74f
+                evaTargetXFraction = 0.75f
 
                 rekonVisible = true
                 rekonFacingRight = true
-                rekonTargetXFraction = 0.26f
+                rekonTargetXFraction = 0.25f
                 rekonIsWalking = true
+                coroutineScope.launch {
+                    rekonAlphaAnim.animateTo(1f, tween(durationMillis = 550, easing = FastOutSlowInEasing))
+                }
                 coroutineScope.launch {
                     delay(840L)
                     rekonIsWalking = false
@@ -286,13 +323,20 @@ fun Stage1_1OpeningScreen(
                 // Rekon quay người đi khỏi màn hình bên trái, Eva 02 hụt hẫng
                 rekonFacingRight = false
                 rekonIsWalking = true
-                rekonTargetXFraction = -0.28f
+                rekonTargetXFraction = -0.32f
                 triggerEvaDisappointedDip()
                 coroutineScope.launch {
-                    delay(880L)
+                    delay(520L)
+                    rekonAlphaAnim.animateTo(0f, tween(durationMillis = 360))
                     rekonIsWalking = false
                     rekonVisible = false
                 }
+            }
+
+            Stage1_1Beat.HD6_EVA_DEPARTURE -> {
+                // Eva 02 tiến nhẹ về trung tâm sân khấu khi rủ lên đường
+                evaFacingRight = true
+                evaTargetXFraction = 0.50f
             }
 
             Stage1_1Beat.HD6_BLACK_PAUSE_END -> {
@@ -305,7 +349,7 @@ fun Stage1_1OpeningScreen(
         }
     }
 
-    // Khởi chạy HĐ 1: Màn hình đen 2.5s -> vang tiếng bước chân -> bật Textbox ??? đỏ
+    // Khởi chạy HĐ 1: Màn hình đen 2.5s -> vang tiếng bước chân -> bật vùng thoại ??? đỏ
     LaunchedEffect(Unit) {
         delay(2500L)
         cutsceneAudio.playSfx(Stage1_1OpeningScript.SFX_FOOTSTEPS)
@@ -325,17 +369,17 @@ fun Stage1_1OpeningScreen(
     val isLastSegment = segments.isEmpty() || segmentIndex >= segments.lastIndex
     val areChoicesVisible = choices.isNotEmpty() && !isTyping && isLastSegment
 
-    // Hiệu ứng gõ chữ từng ký tự (Typewriter)
+    // Hiệu ứng gõ chữ từng ký tự (Typewriter 28ms chuẩn StoryVnScreen)
     LaunchedEffect(currentBeat, segmentIndex) {
         val seg = segments.getOrNull(segmentIndex) ?: return@LaunchedEffect
         revealedCharsInCurrentSegment = 0
         while (revealedCharsInCurrentSegment < seg.text.length) {
-            delay(26L)
+            delay(28L)
             revealedCharsInCurrentSegment += 1
         }
     }
 
-    // Ghép toàn bộ text đang hiển thị trong bong bóng thoại hiện tại
+    // Ghép toàn bộ text đang hiển thị trong vùng thoại hiện tại
     val displayedBubbleText = remember(segments, segmentIndex, revealedCharsInCurrentSegment) {
         if (segments.isEmpty()) {
             ""
@@ -399,10 +443,10 @@ fun Stage1_1OpeningScreen(
             return
         }
 
-        // Nếu đang chờ chọn câu trả lời thì bắt buộc bấm vào nút câu trả lời
+        // Nếu đang chờ chọn câu trả lời thì bắt buộc bấm vào thanh lựa chọn
         if (areChoicesVisible) return
 
-        // Chuyển sang đoạn tiếp theo trong cùng textbox
+        // Chuyển sang đoạn tiếp theo trong cùng vùng thoại
         if (!isLastSegment) {
             tapAudio.playStoryTapSfx()
             val nextIdx = segmentIndex + 1
@@ -418,7 +462,6 @@ fun Stage1_1OpeningScreen(
         tapAudio.playStoryTapSfx()
         when (currentBeat) {
             Stage1_1Beat.HD1_DIALOGUE -> {
-                // Tắt textbox, đợi người chơi chạm màn hình thêm lần nữa để mở mắt ở HĐ 2
                 enterBeat(Stage1_1Beat.HD1_WAIT_SCREEN_TAP)
             }
 
@@ -493,12 +536,10 @@ fun Stage1_1OpeningScreen(
             }
 
             "accept_join" -> {
-                // Chuyển sang HĐ 5 và đợi người chơi nhấn tiếp vào màn hình
                 enterBeat(Stage1_1Beat.HD5_WAIT_TAP_REKON_ENTER)
             }
 
             "accept_depart" -> {
-                // HĐ 6: Màn hình đen lại và tạm dừng ở đây
                 enterBeat(Stage1_1Beat.HD6_BLACK_PAUSE_END)
             }
         }
@@ -532,6 +573,17 @@ fun Stage1_1OpeningScreen(
     val eyeOpenValue = eyeOpenAnim.value.coerceIn(0f, 1f)
     val endBlackoutValue = endBlackoutAnim.value.coerceIn(0f, 1f)
 
+    val infinite = rememberInfiniteTransition(label = "stage1_1AdvanceBlink")
+    val arrowBounce by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(520, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "stage1_1ArrowBounce"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -543,16 +595,12 @@ fun Stage1_1OpeningScreen(
                 handleScreenTap()
             }
     ) {
-        // 1. Sân khấu nền rừng sương mù đêm + Nhân vật Eva 02 (414) & Rekon (365)
+        // 1. Sân khấu nền rừng sương mù đêm + Nhân vật Eva 02 (414) & Rekon (365) tỷ lệ chuẩn VN
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .offset(x = screenShakeOffsetX, y = screenShakeOffsetY)
         ) {
-            val groundY = size.height * 0.76f
-            val spriteScale = (size.height / 760f * 0.72f)
-                .coerceIn(0.55f * density.density, 2.3f * density.density)
-
             // Vẽ nền rừng sương mù đêm
             val bg = forestBgBitmap
             if (bg != null && bg.width > 0 && bg.height > 0) {
@@ -568,68 +616,93 @@ fun Stage1_1OpeningScreen(
                     dstSize = IntSize(ceil(drawW).toInt(), ceil(drawH).toInt())
                 )
             } else {
-                // Nền rừng sương mù đêm dự phòng nếu chưa chép file ảnh vào assets
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.0f to Color(0xFF07111A),
-                        0.55f to Color(0xFF102433),
-                        0.76f to Color(0xFF172C26),
-                        1.0f to Color(0xFF0A1412)
+                        0.0f to Color(0xFF0A0603),
+                        0.55f to Color(0xFF1A1109),
+                        1.0f to Color(0xFF060402)
                     ),
                     size = size
                 )
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.6f to Color(0x33A5C9D6),
-                        1.0f to Color(0x557EA6B8)
-                    ),
-                    topLeft = Offset(0f, size.height * 0.48f),
-                    size = Size(size.width, size.height * 0.32f)
-                )
             }
 
-            // Vẽ Unit 414 (Eva 02)
+            // Vẽ Unit 414 (Eva 02) theo thước đo canonical bodyBounds của StoryVnScreen
             val eBundle = eva02Bundle
             val eMetrics = eva02Metrics
-            if (evaVisible && eBundle != null && eMetrics != null) {
+            val eAlpha = evaAlphaAnim.value.coerceIn(0f, 1f)
+            if (evaVisible && eAlpha > 0.005f && eBundle != null && eMetrics != null) {
                 val eAnim = eBundle.animations[AnimType.IDLE]
                     ?: eBundle.animations[AnimType.WALK]
                     ?: eBundle.animations.values.firstOrNull()
                 val totalF = (eAnim?.totalFrames ?: 1).coerceAtLeast(1)
                 val renderFrame = animFrameCounter % totalF
 
-                val screenX = size.width * evaAnimatedXFraction
-                val dipOffsetPx = evaDipAnim.value * 36.dp.toPx()
-                val jumpOffsetPx = evaJumpAnim.value * 44.dp.toPx()
-                val groundCharY = groundY + dipOffsetPx - jumpOffsetPx
+                val body = eMetrics.bodyBounds
+                val bw = body.width().coerceAtLeast(32f)
+                val bh = body.height().coerceAtLeast(32f)
+
+                val targetBodyHeight = size.height * 0.94f
+                val maxBodyWidth = size.width * 0.46f
+                val renderScale = min(targetBodyHeight / bh, maxBodyWidth / bw)
+                    .coerceIn(0.65f * density, 3.80f * density)
+
+                val centerX = size.width * evaAnimatedXFraction
+                val topScreenY = size.height * 0.08f
+                val dipOffsetPx = evaDipAnim.value * 26.dp.toPx()
+                val jumpOffsetPx = evaJumpAnim.value * 36.dp.toPx()
+
+                // Quầng sáng ấm phía sau nhân vật đồng bộ StoryVnScreen
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x28FFB703).copy(alpha = 0.16f * eAlpha),
+                            Color(0x10FFB703).copy(alpha = 0.06f * eAlpha),
+                            Color.Transparent
+                        ),
+                        center = Offset(centerX, size.height * 0.46f),
+                        radius = size.height * 0.44f
+                    ),
+                    radius = size.height * 0.44f,
+                    center = Offset(centerX, size.height * 0.46f)
+                )
 
                 val originX = if (evaFacingRight) {
-                    screenX + eMetrics.anchorOffsetX * spriteScale
+                    centerX + eMetrics.anchorOffsetX * renderScale
                 } else {
-                    screenX - eMetrics.anchorOffsetX * spriteScale
+                    centerX - eMetrics.anchorOffsetX * renderScale
                 }
-                val originY = groundCharY - eMetrics.bodyBounds.bottom * spriteScale
+                val originY = topScreenY - body.top * renderScale + dipOffsetPx - jumpOffsetPx
 
+                unitPaint.alpha = (eAlpha * 255f).toInt().coerceIn(0, 255)
                 drawIntoCanvas { composeCanvas ->
+                    val native = composeCanvas.nativeCanvas
+                    native.save()
+                    native.scale(
+                        evaSquashX.value,
+                        evaSquashY.value,
+                        centerX,
+                        topScreenY + bh * renderScale
+                    )
                     UnitAnimRenderer.drawUnitFrame(
-                        canvas = composeCanvas.nativeCanvas,
+                        canvas = native,
                         bundle = eBundle,
                         anim = eAnim,
                         frame = renderFrame,
                         originX = originX,
                         originY = originY,
-                        renderScale = spriteScale,
+                        renderScale = renderScale,
                         flipHorizontal = evaFacingRight,
                         paint = unitPaint
                     )
+                    native.restore()
                 }
             }
 
-            // Vẽ Unit 365 (Rekon)
+            // Vẽ Unit 365 (Rekon) theo thước đo canonical bodyBounds của StoryVnScreen
             val rBundle = rekonBundle
             val rMetrics = rekonMetrics
-            if (rekonVisible && rBundle != null && rMetrics != null) {
+            val rAlpha = rekonAlphaAnim.value.coerceIn(0f, 1f)
+            if (rekonVisible && rAlpha > 0.005f && rBundle != null && rMetrics != null) {
                 val rAnim = if (rekonIsWalking) {
                     rBundle.animations[AnimType.WALK]
                         ?: rBundle.animations[AnimType.IDLE]
@@ -642,20 +715,45 @@ fun Stage1_1OpeningScreen(
                 val totalF = (rAnim?.totalFrames ?: 1).coerceAtLeast(1)
                 val renderFrame = animFrameCounter % totalF
 
+                val body = rMetrics.bodyBounds
+                val bw = body.width().coerceAtLeast(32f)
+                val bh = body.height().coerceAtLeast(32f)
+
+                val targetBodyHeight = size.height * 0.94f
+                val maxBodyWidth = size.width * 0.46f
+                val renderScale = min(targetBodyHeight / bh, maxBodyWidth / bw)
+                    .coerceIn(0.65f * density, 3.80f * density)
+
                 val rShakePx = if (rekonShakeAnim.value > 0.001f) {
-                    sin(rekonShakeAnim.value * 38f) * 12.dp.toPx() * rekonShakeAnim.value
+                    sin(rekonShakeAnim.value * 38f) * 14.dp.toPx() * rekonShakeAnim.value
                 } else {
                     0f
                 }
-                val screenX = size.width * rekonAnimatedXFraction + rShakePx
+                val centerX = size.width * rekonAnimatedXFraction + rShakePx
+                val topScreenY = size.height * 0.08f
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x28FFB703).copy(alpha = 0.14f * rAlpha),
+                            Color(0x10FFB703).copy(alpha = 0.05f * rAlpha),
+                            Color.Transparent
+                        ),
+                        center = Offset(centerX, size.height * 0.46f),
+                        radius = size.height * 0.44f
+                    ),
+                    radius = size.height * 0.44f,
+                    center = Offset(centerX, size.height * 0.46f)
+                )
 
                 val originX = if (rekonFacingRight) {
-                    screenX + rMetrics.anchorOffsetX * spriteScale
+                    centerX + rMetrics.anchorOffsetX * renderScale
                 } else {
-                    screenX - rMetrics.anchorOffsetX * spriteScale
+                    centerX - rMetrics.anchorOffsetX * renderScale
                 }
-                val originY = groundY - rMetrics.bodyBounds.bottom * spriteScale
+                val originY = topScreenY - body.top * renderScale
 
+                unitPaint.alpha = (rAlpha * 255f).toInt().coerceIn(0, 255)
                 drawIntoCanvas { composeCanvas ->
                     UnitAnimRenderer.drawUnitFrame(
                         canvas = composeCanvas.nativeCanvas,
@@ -664,12 +762,13 @@ fun Stage1_1OpeningScreen(
                         frame = renderFrame,
                         originX = originX,
                         originY = originY,
-                        renderScale = spriteScale,
+                        renderScale = renderScale,
                         flipHorizontal = rekonFacingRight,
                         paint = unitPaint
                     )
                 }
             }
+            unitPaint.alpha = 255
 
             // Hiệu ứng mở mắt từ màn hình đen ở HĐ 2
             if (eyeOpenValue < 0.999f) {
@@ -694,131 +793,129 @@ fun Stage1_1OpeningScreen(
             }
         }
 
-        // 2. Các nút lựa chọn câu trả lời ở giữa màn hình
-        AnimatedVisibility(
-            visible = areChoicesVisible && currentBeat != Stage1_1Beat.HD6_BLACK_PAUSE_END,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 32.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.widthIn(min = 260.dp, max = 460.dp)
-            ) {
-                choices.forEach { option ->
-                    CutsceneChoiceButton(
-                        text = option.label,
-                        onClick = { handleChoiceSelected(option) }
-                    )
-                }
-            }
-        }
-
-        // Gợi ý chạm màn hình ở các nhịp chuyển cảnh (HĐ 1 -> HĐ 2, HĐ 4 -> HĐ 5)
-        val showTapHint = currentBeat == Stage1_1Beat.HD1_WAIT_SCREEN_TAP ||
-            currentBeat == Stage1_1Beat.HD5_WAIT_TAP_REKON_ENTER
-        if (showTapHint) {
-            val pulse = rememberInfiniteTransition(label = "tapHintPulse")
-            val hintAlpha by pulse.animateFloat(
-                initialValue = 0.35f,
-                targetValue = 0.95f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(850, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "hintAlpha"
-            )
-            Text(
-                text = "▼ Chạm vào màn hình để tiếp tục",
-                color = Color.White.copy(alpha = hintAlpha),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 26.dp)
-            )
-        }
-
-        // 3. Khung hội thoại VN ở cạnh dưới màn hình
+        // 2. Vùng thoại Visual Novel chuẩn StoryVnScreen & TutorialOutroBlackAndTextbox
         if (isTextboxVisible) {
-            val pulse = rememberInfiniteTransition(label = "nextTrianglePulse")
-            val nextAlpha by pulse.animateFloat(
-                initialValue = 0.3f,
-                targetValue = 1.0f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(600, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "nextAlpha"
-            )
-
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp)
-                    .offset(x = boxShakeOffsetX)
+                    .fillMaxHeight(0.46f)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.32f to Color(0x990A0603),
+                            0.62f to Color(0xE00A0603),
+                            1.0f to Color(0xFA060402)
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(0.84f)
+                    .padding(bottom = 18.dp)
+                    .graphicsLayer { translationX = boxShakeOffsetX.toPx() },
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Column(
+                // Tên nhân vật viền mực đen chuẩn TbcOutlinedText
+                TbcOutlinedText(
+                    text = Stage1_1OpeningScript.speakerLabel(activeSpeakerType),
+                    fontSize = 20.sp,
+                    fillColor = Stage1_1OpeningScript.speakerColor(activeSpeakerType),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 3.2.dp,
+                    letterSpacing = 0.6.sp,
+                    textAlign = TextAlign.Start
+                )
+
+                // Đường kẻ mảnh tông vàng TBC mờ dần sang phải
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .height(1.6.dp)
                         .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xE6141923),
-                                    Color(0xF20B0E14)
-                                )
+                            Brush.horizontalGradient(
+                                0.0f to TbcPalette.GoldMid.copy(alpha = 0.85f),
+                                0.55f to TbcPalette.GoldMid.copy(alpha = 0.32f),
+                                1.0f to Color.Transparent
                             )
                         )
-                        .border(
-                            width = 2.dp,
-                            color = Color(0xCCB8C4D4),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .padding(horizontal = 18.dp, vertical = 13.dp)
+                )
+
+                // Lời thoại màu kem ấm (0xFFFFF8E8)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .padding(end = 26.dp)
                 ) {
-                    // Tên nhân vật (??? đỏ / Eva 02 / Rekon trắng)
-                    TbcOutlinedText(
-                        text = Stage1_1OpeningScript.speakerLabel(activeSpeakerType),
-                        fontSize = 15.sp,
-                        fillColor = Stage1_1OpeningScript.speakerColor(activeSpeakerType),
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.6.dp,
-                        textAlign = TextAlign.Start
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Nội dung hội thoại
                     Text(
                         text = displayedBubbleText,
-                        color = Color(0xFFF3F6FA),
-                        fontSize = 15.5.sp,
-                        lineHeight = 22.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 46.dp)
+                        color = Color(0xFFFFF8E8),
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 24.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
                     )
 
-                    // Dấu nháy báo hiệu click tiếp
-                    if (!areChoicesVisible) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Text(
-                                text = "▼",
-                                color = Color(0xFFFFD54F).copy(alpha = nextAlpha),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                    if (!isTyping && !areChoicesVisible) {
+                        Text(
+                            text = "▼",
+                            color = TbcPalette.GoldTop,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 22.dp, y = arrowBounce.dp)
+                        )
                     }
+                }
+            }
+        }
+
+        // Dấu nháy vàng nhỏ góc dưới phải khi chờ người chơi chạm màn hình để chuyển cảnh (HĐ 1 -> HĐ 2, HĐ 4 -> HĐ 5)
+        val isWaitingTapBeat = currentBeat == Stage1_1Beat.HD1_WAIT_SCREEN_TAP ||
+            currentBeat == Stage1_1Beat.HD5_WAIT_TAP_REKON_ENTER
+        if (isWaitingTapBeat) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(0.84f)
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = "▼",
+                    color = TbcPalette.GoldTop,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = (-4).dp, y = arrowBounce.dp)
+                )
+            }
+        }
+
+        // 3. Các thanh lựa chọn hình bình hành xéo chuẩn VnChoiceBarButton (StoryVnScreen.kt)
+        AnimatedVisibility(
+            visible = areChoicesVisible && currentBeat != Stage1_1Beat.HD6_BLACK_PAUSE_END,
+            enter = fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 2 },
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 138.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(0.62f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                choices.forEach { option ->
+                    Stage1_1ChoiceBarButton(
+                        label = option.label,
+                        onClick = { handleChoiceSelected(option) }
+                    )
                 }
             }
         }
@@ -832,88 +929,147 @@ fun Stage1_1OpeningScreen(
             )
         }
 
-        // Thanh điều khiển gọn góc trên phải (Âm thanh + Thoát về Story Mode)
+        // 5. Thanh tiêu đề & nút điều khiển góc trên đồng bộ hoàn toàn với StoryVnScreen.kt
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 12.dp, end = 14.dp)
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x9912161F))
-                    .border(1.5.dp, Color(0x88FFFFFF), RoundedCornerShape(8.dp))
-                    .clickable {
-                        tapAudio.playStoryTapSfx()
-                        onToggleMute()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .background(Color(0x991A0F07))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(TbcPalette.GoldMid)
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = "1.1",
+                        color = TbcPalette.Ink,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
                 Text(
-                    text = if (isMuted) "TẮT TIẾNG" else "ÂM THANH",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    text = Stage1_1OpeningScript.STAGE_TITLE,
+                    color = TbcPalette.CreamTop.copy(alpha = 0.9f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x9912161F))
-                    .border(1.5.dp, Color(0x88FFFFFF), RoundedCornerShape(8.dp))
-                    .clickable {
-                        tapAudio.playStoryTapSfx()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TbcComicActionButton(
+                    label = if (isMuted) "MUTE" else "SOUND",
+                    onClick = onToggleMute,
+                    topColor = if (isMuted) TbcPalette.CreamTop else TbcPalette.GreenTop,
+                    botColor = if (isMuted) TbcPalette.CreamBot else TbcPalette.GreenBot,
+                    textColor = Color.White,
+                    fontSize = 11.5.sp,
+                    cornerRadius = 9.dp,
+                    horizontalPadding = 14.dp,
+                    modifier = Modifier.height(32.dp)
+                )
+
+                TbcComicActionButton(
+                    label = "THOÁT",
+                    onClick = {
                         cutsceneAudio.release()
                         onExitToStoryMode()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = "THOÁT",
-                    color = Color(0xFFFFCDD2),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    },
+                    topColor = TbcPalette.GoldTop,
+                    botColor = TbcPalette.OrangeHot,
+                    textColor = Color.White,
+                    fontSize = 11.5.sp,
+                    cornerRadius = 9.dp,
+                    horizontalPadding = 14.dp,
+                    modifier = Modifier.height(32.dp)
                 )
             }
         }
     }
 }
 
+/**
+ * Thanh lựa chọn câu trả lời thiết kế giống hệt VnChoiceBarButton trong StoryVnScreen.kt.
+ */
 @Composable
-private fun CutsceneChoiceButton(
-    text: String,
+private fun Stage1_1ChoiceBarButton(
+    label: String,
     onClick: () -> Unit
 ) {
+    val skewPx = with(LocalDensity.current) { 10.dp.toPx() }
+    val shape = remember(skewPx) { tbcSlantedShape(skewPx) }
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessHigh),
+        label = "stage1_1ChoiceScale"
+    )
+    val shift by animateDpAsState(
+        targetValue = if (pressed) 2.5.dp else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "stage1_1ChoiceShift"
+    )
+
     Box(
-        contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xF0253042),
-                        Color(0xF5151C28)
+            .height(44.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = 3.dp, y = 3.5.dp)
+                .clip(shape)
+                .background(TbcPalette.Ink)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset(x = shift, y = shift)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(TbcPalette.CreamTop, TbcPalette.CreamMid)
                     )
                 )
+                .border(2.6.dp, TbcPalette.GoldMid, shape)
+                .padding(horizontal = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "▶  $label",
+                color = TbcPalette.Ink,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Black,
+                fontStyle = FontStyle.Italic,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            .border(
-                border = BorderStroke(2.dp, Color(0xFFFFCA28)),
-                shape = RoundedCornerShape(10.dp)
-            )
-            .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 12.dp)
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
+        }
     }
 }
 
