@@ -100,25 +100,20 @@ object StoryChapterProgressTracker {
     }
 
     fun isChapter1Cleared(context: Context): Boolean {
-        return prefs(context).getBoolean(KEY_CHAPTER_1_CLEAR, false) ||
-            isStageCleared(context, "1-20")
+        return prefs(context).getBoolean(KEY_CHAPTER_1_CLEAR, false)
     }
 
     fun isChapter2Cleared(context: Context): Boolean {
         val repoCleared = FormationRepository(context).loadSnapshot().isChapter2Clear
-        return repoCleared ||
-            prefs(context).getBoolean(KEY_CHAPTER_2_CLEAR, false) ||
-            isStageCleared(context, "2-20")
+        return repoCleared || prefs(context).getBoolean(KEY_CHAPTER_2_CLEAR, false)
     }
 
     fun markStageCleared(context: Context, chapterCode: String, stageCode: String) {
         val current = getClearedStageCodes(context).toMutableSet()
         current.add(stageCode)
 
-        val ch1Done = isChapter1Cleared(context) ||
-            (chapterCode == "CH.01" && stageCode == "1-20")
-        val ch2Done = isChapter2Cleared(context) ||
-            (chapterCode == "CH.02" && stageCode == "2-20")
+        val ch1Done = isChapter1Cleared(context)
+        val ch2Done = isChapter2Cleared(context)
 
         prefs(context).edit()
             .putStringSet(KEY_CLEARED_STAGES, current)
@@ -187,102 +182,22 @@ data class BahamutStoryChapter(
     val stages: List<StoryStageNode>
 )
 
-private val CH1_STAGE_NAMES = listOf(
-    "Tàn Tích Phong Ấn",
-    "Hẻm Núi Tro Tàn",
-    "Tiếng Vọng Bóng Đêm",
-    "Đồi Gió Hú",
-    "Cổng Đá Cổ Xưa",
-    "Rừng Sương Mù",
-    "Dòng Sông Đen",
-    "Đền Thờ Đổ Nát",
-    "Bóng Ma Ký Ức",
-    "Kẻ Gác Đền Trung Tâm",
-    "Vách Đá Lửa",
-    "Thung Lũng Bóng Tối",
-    "Hành Lang Cấm Địa",
-    "Ngọn Tháp Gãy",
-    "Biển Cát Xám",
-    "Thành Trì Hoang Phế",
-    "Dấu Vết Rồng Thần",
-    "Cơn Thịnh Nộ Thức Giấc",
-    "Cánh Cổng Cuối Cùng",
-    "Hộ Vệ Khởi Nguyên"
-)
-
-private val CH2_STAGE_NAMES = listOf(
-    "Biên Giới Bão Tố",
-    "Đỉnh Gió Sấm",
-    "Hồ Tĩnh Điện",
-    "Hành Lang Lôi Vân",
-    "Tháp Thu Sét Cổ",
-    "Cánh Đồng Tro Sét",
-    "Vực Sâu Điện Quang",
-    "Cổng Thành Bão Lửa",
-    "Đoàn Quân Lôi Thú",
-    "Lôi Tướng Trung Tâm",
-    "Mạch Ngầm Năng Lượng",
-    "Đền Thờ Sấm Rền",
-    "Cầu Vồng Bóng Tối",
-    "Pháo Đài Lôi Đình",
-    "Lõi Bão Vĩnh Cửu",
-    "Xiềng Xích Cổ Đại",
-    "Tiếng Gầm Phá Xiềng",
-    "Đỉnh Cao Bão Tố",
-    "Ngai Vàng Sấm Sét",
-    "Chúa Tể Lôi Đình"
-)
-
-private val CH1_STAGES: List<StoryStageNode> = buildList {
-    add(
-        StoryStageNode(
-            code = "Tutorial",
-            name = "Thức Tỉnh Trong Bóng Tối",
-            energyLabel = "Mở đầu",
-            isBoss = false,
-            isTutorial = true
-        )
+private val CH1_STAGES: List<StoryStageNode> = listOf(
+    StoryStageNode(
+        code = "Tutorial",
+        name = "Thức Tỉnh Trong Bóng Tối",
+        energyLabel = "Hướng dẫn",
+        isBoss = false,
+        isTutorial = true
+    ),
+    StoryStageNode(
+        code = "1.1",
+        name = "Mở đầu",
+        energyLabel = "Chương 1.1",
+        isBoss = false,
+        isTutorial = false
     )
-    for (num in 1..20) {
-        val stageTitle = CH1_STAGE_NAMES.getOrElse(num - 1) { "Thử Thách $num" }
-        val isBossStage = num == 20
-        val isMidBoss = num == 10
-        add(
-            StoryStageNode(
-                code = "1-$num",
-                name = stageTitle,
-                energyLabel = when {
-                    isBossStage -> "BOSS"
-                    isMidBoss -> "MID-BOSS"
-                    else -> "Ải $num"
-                },
-                isBoss = isBossStage || isMidBoss,
-                isTutorial = false
-            )
-        )
-    }
-}
-
-private val CH2_STAGES: List<StoryStageNode> = buildList {
-    for (num in 1..20) {
-        val stageTitle = CH2_STAGE_NAMES.getOrElse(num - 1) { "Lôi Đình $num" }
-        val isBossStage = num == 20
-        val isMidBoss = num == 10
-        add(
-            StoryStageNode(
-                code = "2-$num",
-                name = stageTitle,
-                energyLabel = when {
-                    isBossStage -> "FINAL BOSS"
-                    isMidBoss -> "MID-BOSS"
-                    else -> "Ải $num"
-                },
-                isBoss = isBossStage || isMidBoss,
-                isTutorial = false
-            )
-        )
-    }
-}
+)
 
 private val BAHAMUT_CHAPTERS = listOf(
     BahamutStoryChapter(
@@ -309,7 +224,7 @@ private val BAHAMUT_CHAPTERS = listOf(
         accentTop = Color(0xFF80D8FF),
         accentBot = Color(0xFF1565C0),
         isUnlocked = false,
-        stages = CH2_STAGES
+        stages = emptyList()
     ),
     BahamutStoryChapter(
         index = 3,
@@ -728,9 +643,6 @@ private fun BahamutChapterSelectScreen(
         isChapter2Cleared = StoryChapterProgressTracker.isChapter2Cleared(context)
     }
 
-    // Cập nhật danh sách chương động theo tiến độ người chơi:
-    // - Chap 1 luôn mở khóa
-    // - Chap 2 mở khóa ngay sau khi hoàn thành Tutorial hoặc Chap 1
     val chapters = remember(formationSnapshot.tutorialRewardClaimed, isChapter1Cleared, isChapter2Cleared) {
         BAHAMUT_CHAPTERS.map { ch ->
             when (ch.index) {
@@ -926,7 +838,7 @@ private fun BahamutChapterSelectScreen(
                             }
                             if (!chapter.isUnlocked) {
                                 toastText = if (chapter.index == 2) {
-                                    "Hoàn thành Tutorial hoặc Chương 1 để mở Chương 2!"
+                                    "Hoàn thành Tutorial để mở Chương 2!"
                                 } else {
                                     "${chapter.codeLabel}: ${chapter.title} — Chưa mở!"
                                 }
@@ -1047,8 +959,8 @@ private fun BahamutChapterSelectScreen(
                             ) {
                                 val stageSummary = when {
                                     !selectedChapter.isUnlocked -> "Chưa mở khóa"
-                                    selectedChapter.index == 1 -> "Tutorial + 1-1..1-20"
-                                    selectedChapter.index == 2 -> if (isChapter2Cleared) "2-1..2-20 • ĐÃ XONG" else "2-1..2-20 (Mở SHOP)"
+                                    selectedChapter.index == 1 -> "Tutorial • 1.1 Mở đầu"
+                                    selectedChapter.index == 2 -> if (isChapter2Cleared) "ĐÃ XONG • SHOP MỞ" else "Đang cập nhật"
                                     else -> "Sắp ra mắt"
                                 }
                                 Text(
@@ -1399,9 +1311,9 @@ private fun ChapterStagePreviewOverlay(
                         )
                     }
                     val stageRangeTitle = if (chapter.index == 1) {
-                        "${chapter.title} (Tutorial • 1-1 → 1-20)"
+                        "${chapter.title} (Tutorial • 1.1)"
                     } else {
-                        "${chapter.title} (2-1 → 2-20)"
+                        chapter.title
                     }
                     StoryOutlinedText(
                         text = stageRangeTitle,
@@ -1452,96 +1364,111 @@ private fun ChapterStagePreviewOverlay(
                 }
             }
 
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(chapter.stages) { st ->
-                    val isCleared = st.code in clearedStages ||
-                        (chapter.index == 2 && isChapter2Cleared)
-                    val cardBrush = when {
-                        st.isTutorial -> Brush.verticalGradient(
-                            listOf(TbcPalette.GoldTop, TbcPalette.GoldMid, TbcPalette.GoldBot)
-                        )
-                        st.isBoss -> Brush.verticalGradient(
-                            listOf(Color(0xFFFF7961), Color(0xFFB71C1C))
-                        )
-                        else -> Brush.verticalGradient(
-                            listOf(TbcPalette.CreamTop, TbcPalette.CreamBot)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .width(156.dp)
-                            .height(102.dp)
-                            .clip(cardShape)
-                            .background(cardBrush)
-                            .border(
-                                width = if (isCleared) 2.8.dp else 2.4.dp,
-                                color = if (isCleared) Color(0xFF00E676) else TbcPalette.Ink,
-                                shape = cardShape
+            if (chapter.stages.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(84.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Các màn chơi của chương này đang được phát triển.",
+                        color = TbcPalette.CreamTop.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(chapter.stages) { st ->
+                        val isCleared = st.code in clearedStages
+                        val cardBrush = when {
+                            st.isTutorial -> Brush.verticalGradient(
+                                listOf(TbcPalette.GoldTop, TbcPalette.GoldMid, TbcPalette.GoldBot)
                             )
-                            .clickable { onSelectStage(st) }
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (isCleared) "✓ ${st.code}" else st.code,
-                                    color = when {
-                                        st.isTutorial -> TbcPalette.Ink
-                                        st.isBoss -> TbcPalette.GoldTop
-                                        else -> TbcPalette.OrangeHot
-                                    },
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Black
+                            st.isBoss -> Brush.verticalGradient(
+                                listOf(Color(0xFFFF7961), Color(0xFFB71C1C))
+                            )
+                            else -> Brush.verticalGradient(
+                                listOf(TbcPalette.CreamTop, TbcPalette.CreamBot)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(176.dp)
+                                .height(102.dp)
+                                .clip(cardShape)
+                                .background(cardBrush)
+                                .border(
+                                    width = if (isCleared) 2.8.dp else 2.4.dp,
+                                    color = if (isCleared) Color(0xFF00E676) else TbcPalette.Ink,
+                                    shape = cardShape
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(
-                                            when {
-                                                st.isTutorial -> TbcPalette.WoodDark
-                                                st.isBoss -> Color(0x881A0F07)
-                                                else -> Color(0x221A0F07)
-                                            }
-                                        )
-                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .clickable { onSelectStage(st) }
+                                .padding(horizontal = 14.dp, vertical = 9.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = st.energyLabel,
+                                        text = if (isCleared) "✓ ${st.code}" else st.code,
                                         color = when {
-                                            st.isTutorial -> TbcPalette.GoldTop
-                                            st.isBoss -> Color.White
-                                            else -> TbcPalette.WoodMid
+                                            st.isTutorial -> TbcPalette.Ink
+                                            st.isBoss -> TbcPalette.GoldTop
+                                            else -> TbcPalette.OrangeHot
                                         },
-                                        fontSize = 9.sp,
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Black
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(
+                                                when {
+                                                    st.isTutorial -> TbcPalette.WoodDark
+                                                    st.isBoss -> Color(0x881A0F07)
+                                                    else -> Color(0x221A0F07)
+                                                }
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = st.energyLabel,
+                                            color = when {
+                                                st.isTutorial -> TbcPalette.GoldTop
+                                                st.isBoss -> Color.White
+                                                else -> TbcPalette.WoodMid
+                                            },
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
                                 }
-                            }
 
-                            Text(
-                                text = st.name,
-                                color = when {
-                                    st.isTutorial -> TbcPalette.Ink
-                                    st.isBoss -> Color.White
-                                    else -> TbcPalette.Ink
-                                },
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                                Text(
+                                    text = st.name,
+                                    color = when {
+                                        st.isTutorial -> TbcPalette.Ink
+                                        st.isBoss -> Color.White
+                                        else -> TbcPalette.Ink
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
