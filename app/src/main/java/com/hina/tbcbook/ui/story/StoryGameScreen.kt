@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -59,12 +60,16 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+
+private const val ASSASSIN_BEAR_ENEMY_ID = 24
+private const val ASSASSIN_BEAR_MAGNIFICATION = 1200L // 120,000%
 
 @Composable
 fun StoryGameScreen(
@@ -185,6 +190,11 @@ fun StoryGameScreen(
     var showExitConfirmDialog by remember(battleAttemptSeed) { mutableStateOf(false) }
     var showBossIntroBanner by remember(battleAttemptSeed) { mutableStateOf(false) }
 
+    // Trạng thái 30s cuối & Sudden Death (Assassin Bear 120.000% ở 00:00)
+    var isTimeout30sCountdownActive by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var isTimeoutSuddenDeathTriggered by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var suddenDeathBannerElapsedSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+
     // Trạng thái Tutorial
     var tutorialState by remember(battleAttemptSeed) {
         mutableStateOf(TutorialRuntimeState(step = TutorialStep.STEP_1_INTRO_DELAY))
@@ -214,12 +224,14 @@ fun StoryGameScreen(
     var baseDustElapsedSec by remember(battleAttemptSeed) { mutableFloatStateOf(BASE_DUST_DURATION_SEC) }
 
     LaunchedEffect(battleAttemptSeed) {
+        storyAudio.stopTimeout30sSfx()
+        storyAudio.stopTimeoutSuddenDeathAudio()
         battleMusic.startBattleBgm()
         showBossIntroBanner = false
     }
 
     LaunchedEffect(isPaused, outcome) {
-        if (outcome == BattleOutcome.ONGOING) {
+        if (outcome == BattleOutcome.ONGOING && !isTimeoutSuddenDeathTriggered) {
             battleMusic.setBattleBgmPaused(isPaused)
         }
     }
@@ -365,6 +377,7 @@ fun StoryGameScreen(
         if (animLoader == null) return@LaunchedEffect
         val idsToLoad = buildSet {
             add(0)
+            add(ASSASSIN_BEAR_ENEMY_ID) // Nạp sẵn sprite Assassin Bear cho mốc 00:00
             add(stageRoster.bossStats.unitId)
             stageRoster.mobPool.forEach { add(it.unitId) }
         }
@@ -500,6 +513,11 @@ fun StoryGameScreen(
         isRedBookOverlayOpen = false
         isBasePlacementMode = false
         isHoldingBaseDrop = false
+        isTimeout30sCountdownActive = false
+        isTimeoutSuddenDeathTriggered = false
+        suddenDeathBannerElapsedSec = 0f
+        storyAudio.stopTimeout30sSfx()
+        storyAudio.stopTimeoutSuddenDeathAudio()
         skillState = StorySkillRuntimeState()
         cooldownRemainingMap.clear()
         summonedUnits.clear()
@@ -615,7 +633,7 @@ fun StoryGameScreen(
     }
 
     fun handleBaseIconPressed() {
-        if (outcome != BattleOutcome.ONGOING || isPaused || anyBookOverlayOpen) return
+        if (outcome != BattleOutcome.ONGOING || isPaused || anyBookOverlayOpen || isTimeoutSuddenDeathTriggered) return
 
         if (isBaseDestroyed || baseCurrentHp <= 0) {
             combatSfx.playCooldownLockedSfx()
@@ -939,8 +957,11 @@ fun StoryGameScreen(
             }
         }
 
-        fun applyDamageToPlayer(dmg: Int) {
-            if (dmg <= 0 || playerHp <= 0 || playerState == UnitCombatState.KNOCKBACK || playerState == UnitCombatState.DYING) {
+        fun applyDamageToPlayer(dmg: Int, bypassKnockbackInvuln: Boolean = false) {
+            if (dmg <= 0 || playerHp <= 0 || playerState == UnitCombatState.DYING) {
+                return
+            }
+            if (!bypassKnockbackInvuln && playerState == UnitCombatState.KNOCKBACK) {
                 return
             }
             combatSfx.playRandomHitSfx()
@@ -962,6 +983,8 @@ fun StoryGameScreen(
                 isRedBookOverlayOpen = false
                 isBasePlacementMode = false
                 isHoldingBaseDrop = false
+                isTimeout30sCountdownActive = false
+                storyAudio.stopTimeout30sSfx()
                 skillState = skillState.copy(isOverlayOpen = false, activeRemainingSec = 0f, activeBalance = 0f)
                 outcome = BattleOutcome.PLAYER_DYING_CINEMATIC
                 battleMusic.stopBattleBgm()
@@ -980,10 +1003,11 @@ fun StoryGameScreen(
             }
         }
 
-        fun applyDamageToAllyCat(index: Int, dmg: Int) {
+        fun applyDamageToAllyCat(index: Int, dmg: Int, bypassKnockbackInvuln: Boolean = false) {
             if (index !in summonedUnits.indices || dmg <= 0) return
             val ally = summonedUnits[index]
-            if (ally.currentHp <= 0 || ally.state == UnitCombatState.KNOCKBACK) return
+            if (ally.currentHp <= 0) return
+            if (!bypassKnockbackInvuln && ally.state == UnitCombatState.KNOCKBACK) return
 
             val effectiveDmg = if (tutorialState.step == TutorialStep.STEP_3_FIGHT_3_DOGES) {
                 1
@@ -1052,6 +1076,8 @@ fun StoryGameScreen(
                     isRedBookOverlayOpen = false
                     isBasePlacementMode = false
                     isHoldingBaseDrop = false
+                    isTimeout30sCountdownActive = false
+                    storyAudio.stopTimeout30sSfx()
                     skillState = skillState.copy(isOverlayOpen = false)
                     battleMusic.stopBattleBgm()
                 }
@@ -1086,6 +1112,10 @@ fun StoryGameScreen(
                 if (lastNanos != 0L && !isPausedState) {
                     val rawDt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     elapsedVisualSec += rawDt
+
+                    if (isTimeoutSuddenDeathTriggered) {
+                        suddenDeathBannerElapsedSec += rawDt
+                    }
 
                     val speedFactor = when {
                         outcome == BattleOutcome.BOSS_DYING_CINEMATIC -> BOSS_DEATH_SLOWMO_FACTOR
@@ -1681,7 +1711,7 @@ fun StoryGameScreen(
                             }
                         }
 
-                        if (isRealCombatActive) {
+                        if (isRealCombatActive && !isTimeoutSuddenDeathTriggered) {
                             npSpawnTimerSec -= simDt
                             if (npSpawnTimerSec <= 0f) {
                                 npSpawnTimerSec = NP_SPAWN_INTERVAL_SEC
@@ -1725,16 +1755,74 @@ fun StoryGameScreen(
                             }
                         }
 
-                        if (isRealCombatActive) {
+                        // Đếm ngược 05:00 -> 30 giây cuối -> 00:00 (IT IS HERE! + Assassin Bear 120.000%)
+                        if (isRealCombatActive && !isTimeoutSuddenDeathTriggered) {
                             val nextTime = (remainingMatchTimeSec - simDt).coerceAtLeast(0f)
                             remainingMatchTimeSec = nextTime
+
+                            if (nextTime in 0.001f..30.0f && !isTimeout30sCountdownActive) {
+                                isTimeout30sCountdownActive = true
+                                storyAudio.startTimeout30sSfx()
+                            }
+
                             if (nextTime <= 0f) {
-                                outcome = BattleOutcome.DEFEAT_TIMEOUT
-                                battleMusic.playLoseMusic()
+                                isTimeout30sCountdownActive = false
+                                isTimeoutSuddenDeathTriggered = true
+                                suddenDeathBannerElapsedSec = 0f
+
+                                storyAudio.stopTimeout30sSfx()
+                                battleMusic.stopBattleBgm()
+                                storyAudio.triggerTimeoutSuddenDeathAudio()
+
+                                isRedBookOverlayOpen = false
+                                isBasePlacementMode = false
+                                isHoldingBaseDrop = false
+                                skillState = skillState.copy(
+                                    isOverlayOpen = false,
+                                    overlayRemainingSec = 0f,
+                                    draftBalance = 0f
+                                )
+
+                                val baseAssassin = StoryUnitStatsResolver.resolveEnemyStats(
+                                    effectiveEnemies,
+                                    ASSASSIN_BEAR_ENEMY_ID
+                                )
+                                val buffedAssassin = baseAssassin.copy(
+                                    displayName = "Assassin Bear",
+                                    maxHp = (baseAssassin.maxHp.toLong() * ASSASSIN_BEAR_MAGNIFICATION)
+                                        .coerceAtMost(Int.MAX_VALUE.toLong())
+                                        .toInt()
+                                        .coerceAtLeast(120_000_000),
+                                    moveSpeed = baseAssassin.moveSpeed.coerceAtLeast(75),
+                                    hits = baseAssassin.hits.map { h ->
+                                        h.copy(
+                                            baseDamage = (h.baseDamage.toLong() * ASSASSIN_BEAR_MAGNIFICATION)
+                                                .coerceAtMost(Int.MAX_VALUE.toLong())
+                                                .toInt()
+                                                .coerceAtLeast(99_999_999)
+                                        )
+                                    },
+                                    tbaFrames = 1,
+                                    attackTypeMask = 2
+                                )
+                                val assassinSpawnX = (cameraWorldX + visibleWorldWidth + 140f)
+                                    .coerceIn(WORLD_CENTER_X + 260f, WORLD_MAX_X + 180f)
+                                activeEnemies.add(
+                                    ActiveEnemyUnit(
+                                        instanceId = nextInstanceId++,
+                                        stats = buffedAssassin,
+                                        isBoss = false,
+                                        worldX = assassinSpawnX,
+                                        currentHp = buffedAssassin.maxHp,
+                                        remainingKbs = 1,
+                                        state = UnitCombatState.WALK,
+                                        isSuddenDeathAssassin = true
+                                    )
+                                )
                             }
                         }
 
-                        if (tutorialState.isCostRegenActive) {
+                        if (tutorialState.isCostRegenActive && !isTimeoutSuddenDeathTriggered) {
                             currentWalletCostFloat = (currentWalletCostFloat + COST_REGEN_PER_SEC * simDt)
                                 .coerceIn(0f, MAX_WALLET_COST.toFloat())
                         }
@@ -1753,7 +1841,7 @@ fun StoryGameScreen(
                             }
                         }
 
-                        if (isRealCombatActive && stageRoster.mobPool.isNotEmpty()) {
+                        if (isRealCombatActive && !isTimeoutSuddenDeathTriggered && stageRoster.mobPool.isNotEmpty()) {
                             mobSpawnTimerSec -= simDt
                             if (mobSpawnTimerSec <= 0f) {
                                 val mobStats = stageRoster.mobPool[mobCycleIndex % stageRoster.mobPool.size]
@@ -1807,8 +1895,13 @@ fun StoryGameScreen(
                                 val nextDarken = (playerKoDarkenProgress + rawDt / 0.65f).coerceIn(0f, 1f)
                                 playerKoDarkenProgress = nextDarken
                                 if (nextDarken >= 1f) {
-                                    outcome = BattleOutcome.DEFEAT_HP
-                                    battleMusic.playLoseMusic()
+                                    if (isTimeoutSuddenDeathTriggered) {
+                                        outcome = BattleOutcome.DEFEAT_TIMEOUT
+                                        // Giữ nguyên tiếng InHere chạy xuyên qua màn hình LOST!
+                                    } else {
+                                        outcome = BattleOutcome.DEFEAT_HP
+                                        battleMusic.playLoseMusic()
+                                    }
                                 }
                             }
                         }
@@ -2052,7 +2145,7 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 5. Cập nhật Boss & Quái trong Tutorial
+                    // 5. Cập nhật Boss, Quái & Assassin Bear (00:00)
                     if (activeEnemies.isNotEmpty()) {
                         for (i in activeEnemies.indices.reversed()) {
                             if (i !in activeEnemies.indices) continue
@@ -2071,6 +2164,10 @@ fun StoryGameScreen(
                                     if (wasBoss &&
                                         (outcome == BattleOutcome.ONGOING || outcome == BattleOutcome.BOSS_DYING_CINEMATIC)
                                     ) {
+                                        isTimeout30sCountdownActive = false
+                                        isTimeoutSuddenDeathTriggered = false
+                                        storyAudio.stopTimeout30sSfx()
+                                        storyAudio.stopTimeoutSuddenDeathAudio()
                                         outcome = BattleOutcome.VICTORY
                                         battleMusic.playWinMusic()
                                     }
@@ -2134,7 +2231,9 @@ fun StoryGameScreen(
                                     worldToPixelScale = worldToPixelScale
                                 )
                             }
-                            val baseInRange = isBasePlaced &&
+                            // Assassin Bear (00:00) bỏ qua cọc Base, lao thẳng vào càn quét đồng minh & người chơi
+                            val baseInRange = !enemy.isSuddenDeathAssassin &&
+                                isBasePlaced &&
                                 !isBaseDestroyed &&
                                 baseCurrentHp > 0 &&
                                 isTargetInAttackRange(
@@ -2158,7 +2257,11 @@ fun StoryGameScreen(
                                         fired = fired + hitIdx
                                         val candidateKeys = buildList {
                                             if (playerHp > 0) add(-1)
-                                            if (isBasePlaced && !isBaseDestroyed && baseCurrentHp > 0) {
+                                            if (!enemy.isSuddenDeathAssassin &&
+                                                isBasePlaced &&
+                                                !isBaseDestroyed &&
+                                                baseCurrentHp > 0
+                                            ) {
                                                 add(-3)
                                             }
                                             summonedUnits.indices.forEach { idx ->
@@ -2182,9 +2285,16 @@ fun StoryGameScreen(
                                         )
                                         for (key in hitTargets.sortedDescending()) {
                                             when (key) {
-                                                -1 -> applyDamageToPlayer(hit.baseDamage)
+                                                -1 -> applyDamageToPlayer(
+                                                    dmg = hit.baseDamage,
+                                                    bypassKnockbackInvuln = enemy.isSuddenDeathAssassin
+                                                )
                                                 -3 -> applyDamageToBase(hit.baseDamage)
-                                                else -> applyDamageToAllyCat(key, hit.baseDamage)
+                                                else -> applyDamageToAllyCat(
+                                                    index = key,
+                                                    dmg = hit.baseDamage,
+                                                    bypassKnockbackInvuln = enemy.isSuddenDeathAssassin
+                                                )
                                             }
                                         }
                                     }
@@ -2223,10 +2333,13 @@ fun StoryGameScreen(
                                 )
                             } else {
                                 val speedPxPerSec = enemy.stats.moveSpeed * 15f
-                                val minAllowedEnemyX = if (enemy.isBoss && playerHp > 0) {
-                                    (playerWorldX + bodyBlockGapWorld).coerceAtLeast(WORLD_MIN_X)
-                                } else {
-                                    WORLD_MIN_X - 40f
+                                val minAllowedEnemyX = when {
+                                    enemy.isSuddenDeathAssassin && playerHp > 0 ->
+                                        (playerWorldX + 28f).coerceAtLeast(WORLD_MIN_X)
+                                    enemy.isBoss && playerHp > 0 ->
+                                        (playerWorldX + bodyBlockGapWorld).coerceAtLeast(WORLD_MIN_X)
+                                    else ->
+                                        WORLD_MIN_X - 40f
                                 }
                                 val nextX = (enemy.worldX - speedPxPerSec * simDt).coerceAtLeast(minAllowedEnemyX)
                                 activeEnemies[i] = enemy.copy(
@@ -2269,7 +2382,7 @@ fun StoryGameScreen(
                                 .coerceIn(0f, (WORLD_WIDTH_UNITS - camVisibleWidth).coerceAtLeast(0f))
                             val camLerp = (6.8f * rawDt).coerceIn(0f, 1f)
                             cameraWorldX += (desiredCamX - cameraWorldX) * camLerp
-                        } else if (outcome == BattleOutcome.PLAYER_DYING_CINEMATIC || outcome == BattleOutcome.DEFEAT_HP) {
+                        } else if (outcome == BattleOutcome.PLAYER_DYING_CINEMATIC || outcome == BattleOutcome.DEFEAT_HP || outcome == BattleOutcome.DEFEAT_TIMEOUT) {
                             val zoomLerp = (5.0f * rawDt).coerceIn(0f, 1f)
                             cameraZoom += (1.0f - cameraZoom) * zoomLerp
 
@@ -2926,14 +3039,18 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Boss & Quái trong Tutorial
+            // Vẽ Boss, Quái & Assassin Bear
             for (enemy in activeEnemies) {
                 val eBundle = enemyBundles[enemy.stats.unitId] ?: continue
                 val eMetrics = enemyMetricsMap[enemy.stats.unitId] ?: continue
                 val eScreenX = (enemy.worldX - cameraWorldX) * scale
                 if (eScreenX < -420f * cameraZoom || eScreenX > size.width + 420f * cameraZoom) continue
 
-                val enemyScale = if (enemy.isBoss) spriteScale * 1.12f else spriteScale
+                val enemyScale = when {
+                    enemy.isSuddenDeathAssassin -> spriteScale * 1.18f
+                    enemy.isBoss -> spriteScale * 1.12f
+                    else -> spriteScale
+                }
                 val enemyFlipLeft = true
 
                 if (enemy.state == UnitCombatState.DYING) {
@@ -3244,6 +3361,16 @@ fun StoryGameScreen(
             )
         }
 
+        // Đếm ngược 30 giây cuối & cảnh báo "IT IS HERE!" lúc 00:00
+        StoryTimeoutSuddenDeathOverlay(
+            isCountdownActive = isTimeout30sCountdownActive && outcome == BattleOutcome.ONGOING && !isPaused,
+            remainingSeconds = remainingMatchTimeSec,
+            isSuddenDeathTriggered = isTimeoutSuddenDeathTriggered &&
+                (outcome == BattleOutcome.ONGOING || outcome == BattleOutcome.PLAYER_DYING_CINEMATIC),
+            suddenDeathElapsedSec = suddenDeathBannerElapsedSec,
+            elapsedVisualSec = elapsedVisualSec
+        )
+
         // Cảnh báo Boss ở pha thực chiến cuối Tutorial
         StoryBossWarningOverlay(
             visible = showBossIntroBanner && outcome == BattleOutcome.ONGOING && !isPaused && !isBasePlacementMode,
@@ -3253,7 +3380,7 @@ fun StoryGameScreen(
 
         // Nút Base bên phải giữa màn hình
         AnimatedVisibility(
-            visible = showMiddleRightBaseButton,
+            visible = showMiddleRightBaseButton && !isTimeoutSuddenDeathTriggered,
             enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.88f),
             exit = fadeOut(tween(220)),
             modifier = Modifier
@@ -3281,7 +3408,7 @@ fun StoryGameScreen(
 
         // 3. Hàng dưới cùng: [Sách Xanh Lam] + [5 Slot Mèo Ở Giữa] + [Sách Đỏ]
         AnimatedVisibility(
-            visible = showBottomBar,
+            visible = showBottomBar && !isTimeoutSuddenDeathTriggered,
             enter = fadeIn(tween(240)),
             exit = fadeOut(tween(260)),
             modifier = Modifier
@@ -3690,6 +3817,8 @@ fun StoryGameScreen(
                 }
             },
             onDoorClosedFinished = {
+                storyAudio.stopTimeout30sSfx()
+                storyAudio.stopTimeoutSuddenDeathAudio()
                 battleMusic.stopBattleBgm()
                 battleMusic.stopOutcomeMusic()
                 onExitToStoryMode()
@@ -3736,6 +3865,8 @@ fun StoryGameScreen(
                     storyAudio.playStoryTapSfx()
                     showExitConfirmDialog = false
                     isPaused = false
+                    storyAudio.stopTimeout30sSfx()
+                    storyAudio.stopTimeoutSuddenDeathAudio()
                     battleMusic.stopBattleBgm()
                     onExitToStoryMode()
                 }
@@ -3794,24 +3925,139 @@ fun StoryGameScreen(
             )
         }
 
-        // 9. Giao diện Thất bại LOST
+        // 9. Giao diện Thất bại LOST (giữ nguyên âm thanh InHere xuyên qua nếu thua do hết giờ)
         if (outcome == BattleOutcome.DEFEAT_HP || outcome == BattleOutcome.DEFEAT_TIMEOUT) {
             BattleCatsLostOverlay(
                 reasonText = if (outcome == BattleOutcome.DEFEAT_TIMEOUT) {
-                    "HẾT THỜI GIAN 05:00 • CHƯA HẠ GỤC ĐƯỢC ${stageRoster.bossStats.displayName.uppercase(Locale.US)}"
+                    "HẾT THỜI GIAN 05:00 • ASSASSIN BEAR ĐÃ XUẤT HIỆN!"
                 } else {
                     "${resolvedPlayerName.uppercase(Locale.US)} ĐÃ BỊ ĐÁNH BẠI TRƯỚC ${stageRoster.bossStats.displayName.uppercase(Locale.US)}"
                 },
                 onRestart = {
                     storyAudio.playStoryTapSfx()
+                    storyAudio.stopTimeout30sSfx()
+                    storyAudio.stopTimeoutSuddenDeathAudio()
+                    battleMusic.stopOutcomeMusic()
                     battleAttemptSeed++
                 },
                 onBackToStageSelect = {
                     storyAudio.playStoryTapSfx()
+                    storyAudio.stopTimeout30sSfx()
+                    storyAudio.stopTimeoutSuddenDeathAudio()
                     battleMusic.stopOutcomeMusic()
                     onExitToStoryMode()
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun StoryTimeoutSuddenDeathOverlay(
+    isCountdownActive: Boolean,
+    remainingSeconds: Float,
+    isSuddenDeathTriggered: Boolean,
+    suddenDeathElapsedSec: Float,
+    elapsedVisualSec: Float
+) {
+    if (!isCountdownActive && !isSuddenDeathTriggered) return
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isCountdownActive) {
+            val secInt = ceil(remainingSeconds).toInt().coerceIn(1, 30)
+            val frac = (remainingSeconds - floor(remainingSeconds)).coerceIn(0f, 1f)
+            val pulseScale = 1.0f + (1f - frac).pow(2.4f) * (if (secInt <= 10) 0.24f else 0.14f)
+            val shakeX = if (secInt <= 10) {
+                sin(elapsedVisualSec * 44f) * 3.5f
+            } else {
+                0f
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 66.dp)
+                    .graphicsLayer {
+                        scaleX = pulseScale
+                        scaleY = pulseScale
+                        translationX = shakeX
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                TbcOutlinedText(
+                    text = "$secInt",
+                    fontSize = if (secInt <= 10) 56.sp else 46.sp,
+                    fillColor = if (secInt <= 10) Color(0xFFFF1744) else Color(0xFFFF5252),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 5.dp
+                )
+                TbcOutlinedText(
+                    text = "SẮP HẾT GIỜ!",
+                    fontSize = 12.sp,
+                    fillColor = Color(0xFFFFEA00),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 2.6.dp
+                )
+            }
+        }
+
+        if (isSuddenDeathTriggered && suddenDeathElapsedSec <= 3.6f) {
+            val t = suddenDeathElapsedSec.coerceAtLeast(0f)
+            val slamScale = when {
+                t < 0.18f -> 2.35f - (t / 0.18f) * 1.35f
+                t < 2.8f -> 1.0f + sin(t * 28f) * 0.03f
+                else -> (1.0f - ((t - 2.8f) / 0.8f) * 0.12f).coerceAtLeast(0.85f)
+            }
+            val bannerAlpha = when {
+                t < 2.7f -> 1f
+                else -> (1f - ((t - 2.7f) / 0.9f)).coerceIn(0f, 1f)
+            }
+            val shakeOffsetX = if (t < 0.55f) {
+                cos(t * 75f) * (1f - t / 0.55f) * 14f
+            } else {
+                0f
+            }
+            val shakeOffsetY = if (t < 0.55f) {
+                sin(t * 68f) * (1f - t / 0.55f) * 9f
+            } else {
+                0f
+            }
+
+            // Chớp đỏ kịch tính ngay khoảnh khắc 00:00
+            if (t < 0.35f) {
+                val flashAlpha = ((1f - t / 0.35f) * 0.38f).coerceIn(0f, 0.4f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFFF1744).copy(alpha = flashAlpha))
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = slamScale
+                        scaleY = slamScale
+                        translationX = shakeOffsetX
+                        translationY = shakeOffsetY
+                        alpha = bannerAlpha
+                    }
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                TbcOutlinedText(
+                    text = "IT IS HERE!",
+                    fontSize = 52.sp,
+                    fillColor = Color(0xFFFF1744),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 6.dp,
+                    letterSpacing = 2.sp
+                )
+            }
         }
     }
 }
