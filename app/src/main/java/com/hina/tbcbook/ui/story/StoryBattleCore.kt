@@ -251,3 +251,81 @@ internal fun loadBasicBattleBackground(context: Context): ImageBitmap? {
 
     return null
 }
+
+internal data class NpBattleUpgradeResult(
+    val updatedSquad: List<StoryUnitStats>,
+    val updatedSummonedUnits: List<SummonedStoryUnit>,
+    val npSpent: Int,
+    val remainingNp: Int,
+    val didFormEvolve: Boolean,
+    val evolvedToFormIndex: Int
+)
+
+internal fun resolveEvolutionStatusLabel(stats: StoryUnitStats): String {
+    val maxForms = stats.maxAvailableFormCount
+    return when {
+        stats.level < FORM_2_UNLOCK_LEVEL && maxForms >= 2 ->
+            "Lv.10 → Form 2 (${stats.formNameAt(1)})"
+        stats.level < FORM_3_UNLOCK_LEVEL && maxForms >= 3 ->
+            "Lv.30 → Form 3 (${stats.formNameAt(2)})"
+        stats.level < FORM_4_UNLOCK_LEVEL && maxForms >= 4 ->
+            "Lv.60 → Form 4 (${stats.formNameAt(3)})"
+        else ->
+            "Form ${stats.formIndex + 1} MAX (Nâng thêm chỉ tăng chỉ số)"
+    }
+}
+
+internal fun computeNpSpendForStep(
+    currentStats: StoryUnitStats,
+    step: NpUpgradeStep,
+    availableNp: Int
+): Int {
+    if (availableNp <= 0 || currentStats.level >= MAX_BATTLE_CAT_LEVEL) return 0
+    val remainingLevelsToCap = (MAX_BATTLE_CAT_LEVEL - currentStats.level).coerceAtLeast(0)
+    return minOf(step.amount, availableNp, remainingLevelsToCap).coerceAtLeast(0)
+}
+
+internal fun applyNpUpgradeToBattleSlot(
+    squadStats: List<StoryUnitStats>,
+    slotIndex: Int,
+    step: NpUpgradeStep,
+    availableNp: Int,
+    summonedUnits: List<SummonedStoryUnit>
+): NpBattleUpgradeResult? {
+    val current = squadStats.getOrNull(slotIndex) ?: return null
+    val npSpent = computeNpSpendForStep(current, step, availableNp)
+    if (npSpent <= 0) return null
+
+    // Quy tắc: 1 NP = +1 Level ngay trong trận
+    val upgraded = current.atBattleLevel(current.level + npSpent)
+    val didEvolve = upgraded.formIndex > current.formIndex
+
+    val nextSquad = squadStats.mapIndexed { idx, item ->
+        if (idx == slotIndex) upgraded else item
+    }
+
+    // Đồng bộ ngay các đồng minh cùng unitId đang có mặt trên sân (đổi form + giữ nguyên tỷ lệ % HP)
+    val nextSummoned = summonedUnits.map { unit ->
+        if (unit.stats.unitId == upgraded.unitId && unit.state != UnitCombatState.DYING) {
+            val hpRatio = (unit.currentHp.toFloat() / unit.stats.maxHp.coerceAtLeast(1).toFloat())
+                .coerceIn(0.05f, 1f)
+            val scaledCurrentHp = (upgraded.maxHp * hpRatio).roundToInt().coerceIn(1, upgraded.maxHp)
+            unit.copy(
+                stats = upgraded,
+                currentHp = scaledCurrentHp,
+                remainingKbs = unit.remainingKbs.coerceAtMost(upgraded.knockbacks)
+            )
+        } else {
+            unit
+        }
+    }
+
+    return NpBattleUpgradeResult(
+        updatedSquad = nextSquad,
+        updatedSummonedUnits = nextSummoned,
+        npSpent = npSpent,
+        remainingNp = (availableNp - npSpent).coerceAtLeast(0),
+        didFormEvolve = didEvolve,
+        evolvedToFormIndex = upgraded.formIndex
+    )
+}
