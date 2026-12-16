@@ -70,6 +70,16 @@ data class StoryAllyStepResult(
 )
 
 /**
+ * Kết quả khi đồng minh ngoài slot nhận sát thương
+ */
+data class AllyDamageResult(
+    val state: StoryAllyRuntimeState,
+    val appliedDamage: Int,
+    val triggeredKnockback: Boolean,
+    val triggeredDeath: Boolean
+)
+
+/**
  * Lõi điều khiển hành vi & animation đồng minh ngoài slot (tái sử dụng cho mọi màn chơi & tutorial)
  */
 object StoryAllyBehaviorEngine {
@@ -84,7 +94,7 @@ object StoryAllyBehaviorEngine {
     private const val CHASE_ARRIVAL_TOLERANCE_UNITS = 22f
 
     // Tỷ lệ quy đổi moveSpeed sang đơn vị thế giới / giây
-    private const val MOVE_SPEED_TO_WORLD_UNITS_PER_SEC = 26f
+    private const val MOVE_SPEED_TO_WORLD_UNITS_PER_SEC = 16f
 
     /**
      * Khởi tạo trạng thái ban đầu cho đồng minh ngoài slot
@@ -115,6 +125,75 @@ object StoryAllyBehaviorEngine {
     }
 
     /**
+     * Áp dụng sát thương, kích hoạt Knockback hoặc K.O cho đồng minh ngoài slot
+     */
+    fun applyDamage(
+        current: StoryAllyRuntimeState,
+        rawDamage: Int
+    ): AllyDamageResult {
+        if (rawDamage <= 0 ||
+            current.currentHp <= 0 ||
+            current.combatState == UnitCombatState.KNOCKBACK ||
+            current.combatState == UnitCombatState.DYING
+        ) {
+            return AllyDamageResult(
+                state = current,
+                appliedDamage = 0,
+                triggeredKnockback = false,
+                triggeredDeath = false
+            )
+        }
+
+        val nextHp = (current.currentHp - rawDamage).coerceAtLeast(0)
+        if (nextHp <= 0) {
+            return AllyDamageResult(
+                state = current.copy(
+                    currentHp = 0,
+                    combatState = UnitCombatState.DYING,
+                    animFrame = 0f,
+                    firedHitIndices = emptySet(),
+                    knockbackTimerFrames = 0f,
+                    hitFlashFrames = 5f,
+                    wanderTargetX = null
+                ),
+                appliedDamage = rawDamage,
+                triggeredKnockback = false,
+                triggeredDeath = true
+            )
+        }
+
+        val totalKbs = current.stats.knockbacks.coerceAtLeast(1)
+        val thresholdHp = ((current.remainingKbs - 1).toFloat() / totalKbs.toFloat()) * current.stats.maxHp
+        return if (current.remainingKbs > 1 && nextHp <= thresholdHp) {
+            AllyDamageResult(
+                state = current.copy(
+                    currentHp = nextHp,
+                    remainingKbs = current.remainingKbs - 1,
+                    combatState = UnitCombatState.KNOCKBACK,
+                    knockbackTimerFrames = KNOCKBACK_DURATION_FRAMES,
+                    animFrame = 0f,
+                    firedHitIndices = emptySet(),
+                    hitFlashFrames = 5f,
+                    wanderTargetX = null
+                ),
+                appliedDamage = rawDamage,
+                triggeredKnockback = true,
+                triggeredDeath = false
+            )
+        } else {
+            AllyDamageResult(
+                state = current.copy(
+                    currentHp = nextHp,
+                    hitFlashFrames = 5f
+                ),
+                appliedDamage = rawDamage,
+                triggeredKnockback = false,
+                triggeredDeath = false
+            )
+        }
+    }
+
+    /**
      * Cập nhật 1 frame vật lý, AI và hoạt ảnh cho đồng minh ngoài slot
      */
     fun step(
@@ -124,8 +203,10 @@ object StoryAllyBehaviorEngine {
         protagonistFacingRight: Boolean,
         isProtagonistMoving: Boolean,
         protagonistMoveSpeed: Int,
-        cameraCenterX: Float,
-        viewportAspectRatio: Float,
+        visibleLeftX: Float,
+        visibleRightX: Float,
+        worldToPixelScale: Float,
+        maxAllowedWorldX: Float,
         enemies: List<ActiveEnemyUnit>,
         attackAnimDurationFrames: Float,
         damageMultiplier: Float = 1f,
@@ -136,12 +217,8 @@ object StoryAllyBehaviorEngine {
         }
 
         val dtFrames = dtSec * 30f
-        val safeAspect = viewportAspectRatio.coerceIn(1.2f, 2.8f)
-        val visibleWorldWidth = TBC_VIEW_HEIGHT_UNITS * safeAspect
-        val visibleLeftX = cameraCenterX - visibleWorldWidth * 0.5f
-        val visibleRightX = cameraCenterX + visibleWorldWidth * 0.5f
-        val worldToPixelScale = 1f // 1 world unit ngang = 1px chuẩn TBC ở chiều cao 540
-
+        val safeMaxX = maxAllowedWorldX.coerceIn(WORLD_MIN_X, WORLD_MAX_X)
+        val safeScale = worldToPixelScale.coerceAtLeast(0.5f)
         val nextHitFlash = (current.hitFlashFrames - dtFrames).coerceAtLeast(0f)
 
         // Xử lý trạng thái bị đánh bật (Knockback)
@@ -149,7 +226,7 @@ object StoryAllyBehaviorEngine {
             val nextKbFrames = current.knockbackTimerFrames - dtFrames
             val pushDir = if (current.facingRight) -1f else 1f
             val nextX = (current.worldX + pushDir * KNOCKBACK_SPEED_UNITS_PER_SEC * dtSec)
-                .coerceIn(WORLD_MIN_X, WORLD_MAX_X)
+                .coerceIn(WORLD_MIN_X, safeMaxX)
             return if (nextKbFrames <= 0f) {
                 StoryAllyStepResult(
                     state = current.copy(
@@ -200,8 +277,14 @@ object StoryAllyBehaviorEngine {
         // =========================================================================
         if (isTouchingOffscreen || current.aiMode == AllyAiMode.CHASE_HERO) {
             val behindSign = if (protagonistFacingRight) -1f else 1f
-            val escortAnchorX = (protagonistX + behindSign * escortOffsetUnits)
-                .coerceIn(WORLD_MIN_X, WORLD_MAX_X)
+            val rawAnchorX = protagonistX + behindSign * escortOffsetUnits
+            val escortAnchorX = when {
+                rawAnchorX < WORLD_MIN_X + 24f ->
+                    (protagonistX + escortOffsetUnits).coerceIn(WORLD_MIN_X, safeMaxX)
+                rawAnchorX > safeMaxX ->
+                    (protagonistX - escortOffsetUnits).coerceIn(WORLD_MIN_X, safeMaxX)
+                else -> rawAnchorX.coerceIn(WORLD_MIN_X, safeMaxX)
+            }
             val deltaToAnchor = escortAnchorX - current.worldX
             val distToAnchor = abs(deltaToAnchor)
 
@@ -231,7 +314,7 @@ object StoryAllyBehaviorEngine {
             val chaseSpeed = maxOf(baseSpeedUnitsPerSec, heroSpeedUnitsPerSec * 1.18f)
             val stepMove = (chaseSpeed * dtSec).coerceAtMost(distToAnchor)
             val moveSign = if (deltaToAnchor >= 0f) 1f else -1f
-            val nextX = (current.worldX + moveSign * stepMove).coerceIn(WORLD_MIN_X, WORLD_MAX_X)
+            val nextX = (current.worldX + moveSign * stepMove).coerceIn(WORLD_MIN_X, safeMaxX)
             val nextAnim = if (current.combatState == UnitCombatState.WALK) {
                 current.animFrame + dtFrames
             } else {
@@ -299,7 +382,7 @@ object StoryAllyBehaviorEngine {
                 targetX = targetEnemy.worldX,
                 facingRight = faceEnemyRight,
                 stats = current.stats,
-                worldToPixelScale = worldToPixelScale
+                worldToPixelScale = safeScale
             )
 
             val nextTba = (current.tbaTimerFrames - dtFrames).coerceAtLeast(0f)
@@ -319,7 +402,7 @@ object StoryAllyBehaviorEngine {
                             facingRight = faceEnemyRight,
                             stats = current.stats,
                             hit = hit,
-                            worldToPixelScale = worldToPixelScale,
+                            worldToPixelScale = safeScale,
                             candidateIndices = visibleAliveEnemyIndices,
                             targetXProvider = { idx -> enemies[idx].worldX }
                         )
@@ -409,16 +492,17 @@ object StoryAllyBehaviorEngine {
             }
 
             // Chưa tới range mặc định -> tiến tới dừng ở rìa attackRange của bản thân
+            val rangeWorldUnits = (current.stats.attackRange / safeScale) * 0.90f
             val desiredStopX = if (faceEnemyRight) {
-                targetEnemy.worldX - (current.stats.attackRange * 0.90f)
+                targetEnemy.worldX - rangeWorldUnits
             } else {
-                targetEnemy.worldX + (current.stats.attackRange * 0.90f)
-            }.coerceIn(WORLD_MIN_X, WORLD_MAX_X)
+                targetEnemy.worldX + rangeWorldUnits
+            }.coerceIn(WORLD_MIN_X, safeMaxX)
 
             val deltaToStop = desiredStopX - current.worldX
             val stepMove = (baseSpeedUnitsPerSec * dtSec).coerceAtMost(abs(deltaToStop))
             val moveSign = if (deltaToStop >= 0f) 1f else -1f
-            val nextX = (current.worldX + moveSign * stepMove).coerceIn(WORLD_MIN_X, WORLD_MAX_X)
+            val nextX = (current.worldX + moveSign * stepMove).coerceIn(WORLD_MIN_X, safeMaxX)
             val nextWalkFrame = if (current.combatState == UnitCombatState.WALK) {
                 current.animFrame + dtFrames
             } else {
@@ -445,18 +529,15 @@ object StoryAllyBehaviorEngine {
         // ƯU TIÊN 3 (BƯỚC 1): ĐI DẠO NGẪU NHIÊN QUANH VỊ TRÍ HIỆN TRÊN MÀN HÌNH
         // =========================================================================
         val safeScreenLeft = (visibleLeftX + WANDER_SCREEN_PADDING_UNITS)
-            .coerceIn(WORLD_MIN_X, WORLD_MAX_X)
+            .coerceIn(WORLD_MIN_X, safeMaxX)
         val safeScreenRight = (visibleRightX - WANDER_SCREEN_PADDING_UNITS)
-            .coerceIn(safeScreenLeft, WORLD_MAX_X)
+            .coerceIn(safeScreenLeft, safeMaxX)
 
-        // Nếu nhân vật chính đang di chuyển, giữ nguyên điểm đến hiện tại nếu còn nằm trong màn hình
-        // (hoặc đứng chờ cho tới khi chạm mép khuất màn hình mới kích hoạt Bước 2)
         val activeTargetX = current.wanderTargetX?.takeIf { target ->
             target in safeScreenLeft..safeScreenRight
         }
 
         if (activeTargetX == null) {
-            // Đang nghỉ ngơi tại chỗ giữa các lượt đi dạo
             val nextWait = current.idleWaitSec - dtSec
             val nextIdleFrame = if (current.combatState == UnitCombatState.IDLE) {
                 current.animFrame + dtFrames
@@ -500,7 +581,6 @@ object StoryAllyBehaviorEngine {
                 hitEvents = emptyList()
             )
         } else {
-            // Đang bước đi tới điểm đi dạo ngẫu nhiên trong màn hình
             val delta = activeTargetX - current.worldX
             val dist = abs(delta)
             if (dist <= 10f) {
@@ -521,7 +601,7 @@ object StoryAllyBehaviorEngine {
             val wanderSpeed = baseSpeedUnitsPerSec * 0.76f
             val stepMove = (wanderSpeed * dtSec).coerceAtMost(dist)
             val moveSign = if (delta >= 0f) 1f else -1f
-            val nextX = (current.worldX + moveSign * stepMove).coerceIn(WORLD_MIN_X, WORLD_MAX_X)
+            val nextX = (current.worldX + moveSign * stepMove).coerceIn(WORLD_MIN_X, safeMaxX)
             val nextWalkFrame = if (current.combatState == UnitCombatState.WALK) {
                 current.animFrame + dtFrames
             } else {
