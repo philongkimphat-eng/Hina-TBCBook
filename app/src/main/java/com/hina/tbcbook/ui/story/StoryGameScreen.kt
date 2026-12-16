@@ -132,8 +132,13 @@ fun StoryGameScreen(
         )
     }
 
-    val normalCatSlots = remember(catGroups) {
-        StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
+    // Mỗi trận mới luôn reset về Level 1 (Form 1) vì quyền năng NP chỉ tồn tại tạm thời trong trận
+    val normalCatSlots = remember(context, catGroups, session.isTutorial, battleAttemptSeed) {
+        if (session.isTutorial) {
+            StoryUnitStatsResolver.resolveFirstFiveNormalCats(catGroups)
+        } else {
+            StoryProgressionManager.resolveActiveBattleSquad(context, catGroups)
+        }
     }
 
     val stageRoster = remember(session, effectiveEnemies) {
@@ -332,20 +337,26 @@ fun StoryGameScreen(
         }
     }
 
-    val normalCatBundles = remember { mutableStateMapOf<Int, UnitAnimBundle>() }
+    // Tải sẵn toàn bộ Form (Form 1 -> Form 4) cho từng đồng minh trong đội hình
+    val normalCatBundlesByForm = remember { mutableStateMapOf<Pair<Int, Int>, UnitAnimBundle>() }
     LaunchedEffect(animLoader, normalCatSlots) {
-        normalCatBundles.clear()
+        normalCatBundlesByForm.clear()
         if (animLoader == null) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
-            val map = mutableMapOf<Int, UnitAnimBundle>()
+            val map = mutableMapOf<Pair<Int, Int>, UnitAnimBundle>()
             for (slot in normalCatSlots) {
-                val bundle = animLoader.loadCatAnim(slot.unitId, slot.formIndex)
-                    ?: animLoader.loadCatAnim(slot.unitId, 0)
-                if (bundle != null) map[slot.unitId] = bundle
+                val formCount = slot.maxAvailableFormCount.coerceAtLeast(1)
+                for (fIdx in 0 until formCount) {
+                    val bundle = animLoader.loadCatAnim(slot.unitId, fIdx)
+                        ?: animLoader.loadCatAnim(slot.unitId, 0)
+                    if (bundle != null) {
+                        map[slot.unitId to fIdx] = bundle
+                    }
+                }
             }
             map
         }
-        normalCatBundles.putAll(loaded)
+        normalCatBundlesByForm.putAll(loaded)
     }
 
     val enemyBundles = remember { mutableStateMapOf<Int, UnitAnimBundle>() }
@@ -380,7 +391,7 @@ fun StoryGameScreen(
     var eva02Form1Icon by remember(iconLoader, animLoader, eva02Stats.unitId) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    val normalCatIcons = remember { mutableStateMapOf<Int, ImageBitmap>() }
+    val normalCatIconsByForm = remember { mutableStateMapOf<Pair<Int, Int>, ImageBitmap>() }
     LaunchedEffect(
         iconLoader,
         animLoader,
@@ -390,7 +401,7 @@ fun StoryGameScreen(
         eva02Stats.unitId,
         normalCatSlots
     ) {
-        normalCatIcons.clear()
+        normalCatIconsByForm.clear()
         val (bIcon, gIcon, eIcon, evaIcon, nIcons) = withContext(Dispatchers.IO) {
             val b = StoryUnitStatsResolver.loadUnitIconBitmap(
                 context = context,
@@ -424,16 +435,21 @@ fun StoryGameScreen(
                 catId = eva02Stats.unitId,
                 formIndex = eva02Stats.formIndex
             )
-            val map = mutableMapOf<Int, ImageBitmap>()
+            val map = mutableMapOf<Pair<Int, Int>, ImageBitmap>()
             for (slot in normalCatSlots) {
-                val ic = StoryUnitStatsResolver.loadUnitIconBitmap(
-                    context = context,
-                    iconLoader = iconLoader,
-                    animLoader = animLoader,
-                    catId = slot.unitId,
-                    formIndex = slot.formIndex
-                )
-                if (ic != null) map[slot.unitId] = ic
+                val formCount = slot.maxAvailableFormCount.coerceAtLeast(1)
+                for (fIdx in 0 until formCount) {
+                    val ic = StoryUnitStatsResolver.loadUnitIconBitmap(
+                        context = context,
+                        iconLoader = iconLoader,
+                        animLoader = animLoader,
+                        catId = slot.unitId,
+                        formIndex = fIdx
+                    ) ?: if (fIdx > 0) map[slot.unitId to 0] else null
+                    if (ic != null) {
+                        map[slot.unitId to fIdx] = ic
+                    }
+                }
             }
             Quintuple(b, g, e, eva, map)
         }
@@ -441,7 +457,7 @@ fun StoryGameScreen(
         guide089Form2Icon = gIcon
         bossIcon = eIcon
         eva02Form1Icon = evaIcon
-        normalCatIcons.putAll(nIcons)
+        normalCatIconsByForm.putAll(nIcons)
     }
 
     var touchMoveDirection by remember(battleAttemptSeed) { mutableIntStateOf(0) }
@@ -1965,7 +1981,8 @@ fun StoryGameScreen(
                             }
 
                             if (unit.state == UnitCombatState.ATTACK) {
-                                val uBundle = normalCatBundles[unit.stats.unitId]
+                                val uBundle = normalCatBundlesByForm[unit.stats.unitId to unit.stats.formIndex]
+                                    ?: normalCatBundlesByForm[unit.stats.unitId to 0]
                                 val atkAnim = uBundle?.animations?.get(AnimType.ATTACK)
                                 val totalAtkFrames = (atkAnim?.totalFrames ?: 24).coerceAtLeast(1)
                                 val nextFrame = unit.animFrame + dtFrames
@@ -2365,8 +2382,8 @@ fun StoryGameScreen(
     val guide089Metrics = remember(guide089Bundle?.key) {
         guide089Bundle?.let { UnitAnimRenderer.measureCanonicalMetrics(it) }
     }
-    val normalCatMetricsMap = remember(normalCatBundles.size) {
-        normalCatBundles.mapValues { (_, b) -> UnitAnimRenderer.measureCanonicalMetrics(b) }
+    val normalCatMetricsByForm = remember(normalCatBundlesByForm.size) {
+        normalCatBundlesByForm.mapValues { (_, b) -> UnitAnimRenderer.measureCanonicalMetrics(b) }
     }
     val enemyMetricsMap = remember(enemyBundles.size) {
         enemyBundles.mapValues { (_, b) -> UnitAnimRenderer.measureCanonicalMetrics(b) }
@@ -2804,10 +2821,12 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ các Normal Cat đồng minh
+            // Vẽ các Normal Cat đồng minh theo đúng Form hiện tại
             for (unit in summonedUnits) {
-                val uBundle = normalCatBundles[unit.stats.unitId] ?: continue
-                val uMetrics = normalCatMetricsMap[unit.stats.unitId] ?: continue
+                val formKey = unit.stats.unitId to unit.stats.formIndex
+                val fallbackKey = unit.stats.unitId to 0
+                val uBundle = normalCatBundlesByForm[formKey] ?: normalCatBundlesByForm[fallbackKey] ?: continue
+                val uMetrics = normalCatMetricsByForm[formKey] ?: normalCatMetricsByForm[fallbackKey] ?: continue
                 val uScreenX = (unit.worldX - cameraWorldX) * scale
                 if (uScreenX < -280f * cameraZoom || uScreenX > size.width + 280f * cameraZoom) continue
 
@@ -3320,10 +3339,13 @@ fun StoryGameScreen(
                             canSummonFromBase &&
                             currentCostInt >= leveledStats.summonCost
 
+                        val currentSlotIcon = normalCatIconsByForm[leveledStats.unitId to leveledStats.formIndex]
+                            ?: normalCatIconsByForm[leveledStats.unitId to 0]
+
                         Box {
                             NormalCatSummonSlot(
                                 stats = leveledStats,
-                                icon = normalCatIcons[leveledStats.unitId],
+                                icon = currentSlotIcon,
                                 remainingCooldownSec = effectiveRemainingSec,
                                 canAfford = canAfford,
                                 onLockedTap = {
@@ -3415,10 +3437,17 @@ fun StoryGameScreen(
                                     .background(Color(0xCC1B1008))
                                     .padding(horizontal = 4.dp, vertical = 1.dp)
                             ) {
+                                val formBadgeColor = when {
+                                    currentLv >= MAX_BATTLE_CAT_LEVEL -> Color(0xFFFFEA00)
+                                    leveledStats.formIndex >= 3 -> Color(0xFFFF80AB)
+                                    leveledStats.formIndex == 2 -> Color(0xFF00E5FF)
+                                    leveledStats.formIndex == 1 -> Color(0xFFFFD54F)
+                                    else -> Color(0xFF80D8FF)
+                                }
                                 TbcOutlinedText(
-                                    text = "Lv.$currentLv",
-                                    fontSize = 8.5.sp,
-                                    fillColor = if (currentLv >= MAX_BATTLE_CAT_LEVEL) Color(0xFFFFEA00) else Color(0xFF80D8FF),
+                                    text = "Lv.$currentLv F${leveledStats.formIndex + 1}",
+                                    fontSize = 8.sp,
+                                    fillColor = formBadgeColor,
                                     outlineColor = TbcPalette.Ink,
                                     strokeWidthDp = 1.8.dp
                                 )
@@ -3545,12 +3574,30 @@ fun StoryGameScreen(
             )
         }
 
-        // 4B. Bảng nâng cấp Sách Đỏ
+        // 4B. Bảng nâng cấp Sách Đỏ (1 NP = +1 Level trong trận, tự đổi Form tại Lv.10 / Lv.30 / Lv.60)
         if (isRedBookOverlayOpen && outcome == BattleOutcome.ONGOING && !isPaused) {
+            val activeFormIconsByCatId = remember(
+                normalCatSlots,
+                catBattleLevels.toMap(),
+                normalCatIconsByForm.size
+            ) {
+                buildMap {
+                    for (slot in normalCatSlots) {
+                        val lv = (catBattleLevels[slot.unitId] ?: 1).coerceIn(1, MAX_BATTLE_CAT_LEVEL)
+                        val formIdx = resolveFormIndexForBattleLevel(lv, slot.maxAvailableFormCount)
+                        val bmp = normalCatIconsByForm[slot.unitId to formIdx]
+                            ?: normalCatIconsByForm[slot.unitId to 0]
+                        if (bmp != null) {
+                            put(slot.unitId, bmp)
+                        }
+                    }
+                }
+            }
+
             RedBookUpgradeOverlay(
                 baseCatSlots = normalCatSlots,
                 catLevels = catBattleLevels,
-                catIcons = normalCatIcons,
+                catIcons = activeFormIconsByCatId,
                 npIcon = skillAssets?.npIconBitmap,
                 currentNp = currentMatchNp,
                 selectedStep = selectedNpStep,
@@ -3562,9 +3609,45 @@ fun StoryGameScreen(
                     val oldLv = (catBattleLevels[catId] ?: 1).coerceIn(1, MAX_BATTLE_CAT_LEVEL)
                     val actualGain = minOf(levelsToAdd, MAX_BATTLE_CAT_LEVEL - oldLv, currentMatchNp)
                     if (actualGain > 0) {
+                        val newLv = oldLv + actualGain
                         currentMatchNp -= actualGain
-                        catBattleLevels[catId] = oldLv + actualGain
+                        catBattleLevels[catId] = newLv
                         combatSfx.playSkillApplySfx { storyAudio.playStoryTapSfx() }
+
+                        val baseSlot = normalCatSlots.firstOrNull { it.unitId == catId }
+                        if (baseSlot != null) {
+                            val oldStats = baseSlot.atBattleLevel(oldLv)
+                            val upgradedStats = baseSlot.atBattleLevel(newLv)
+
+                            // Đồng bộ các đồng minh cùng unitId đang có mặt trên sân sang Form & chỉ số mới
+                            for (idx in summonedUnits.indices) {
+                                val u = summonedUnits[idx]
+                                if (u.stats.unitId == catId && u.state != UnitCombatState.DYING) {
+                                    val hpRatio = (u.currentHp.toFloat() / u.stats.maxHp.coerceAtLeast(1).toFloat())
+                                        .coerceIn(0.05f, 1f)
+                                    val scaledHp = (upgradedStats.maxHp * hpRatio)
+                                        .roundToInt()
+                                        .coerceIn(1, upgradedStats.maxHp)
+                                    summonedUnits[idx] = u.copy(
+                                        stats = upgradedStats,
+                                        currentHp = scaledHp,
+                                        remainingKbs = u.remainingKbs.coerceAtMost(upgradedStats.knockbacks)
+                                    )
+                                }
+                            }
+
+                            if (upgradedStats.formIndex > oldStats.formIndex) {
+                                floatingTexts.add(
+                                    FloatingCombatText(
+                                        id = nextInstanceId++,
+                                        text = "FORM ${upgradedStats.formIndex + 1}: ${upgradedStats.displayName.uppercase(Locale.US)}!",
+                                        worldX = playerWorldX,
+                                        offsetY = -140f,
+                                        colorArgb = android.graphics.Color.rgb(0, 229, 255)
+                                    )
+                                )
+                            }
+                        }
 
                         if (tutorialState.step == TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK) {
                             isRedBookOverlayOpen = false
