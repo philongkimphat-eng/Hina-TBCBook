@@ -420,3 +420,347 @@ internal fun NakedBaseActionButton(
         }
     }
 }
+
+@Composable
+fun BattleCatSlotCard(
+    stats: StoryUnitStats,
+    iconBitmap: ImageBitmap?,
+    currentCostInt: Int,
+    cooldownRemainingSec: Float,
+    isBasePlaced: Boolean,
+    isBaseDestroyed: Boolean,
+    isDeadLocked: Boolean,
+    onSummonClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isCoolingDown = cooldownRemainingSec > 0f
+    val canAfford = currentCostInt >= stats.summonCost
+    val isEnabled = isBasePlaced && !isBaseDestroyed && !isDeadLocked && !isCoolingDown && canAfford
+    val cdFraction = if (isCoolingDown && stats.cooldownSeconds > 0f) {
+        (cooldownRemainingSec / stats.cooldownSeconds).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val darkFilter = remember {
+        ColorFilter.colorMatrix(
+            ColorMatrix().apply { setToScale(0.42f, 0.42f, 0.42f, 1f) }
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .size(width = 78.dp, height = 64.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = if (isEnabled) {
+                        listOf(Color(0xFF4E342E), Color(0xFF261611))
+                    } else {
+                        listOf(Color(0xFF262220), Color(0xFF141110))
+                    }
+                )
+            )
+            .border(
+                width = 2.dp,
+                color = when {
+                    stats.formIndex >= 3 -> Color(0xFFFF4081)
+                    stats.formIndex == 2 -> Color(0xFF00E5FF)
+                    stats.formIndex == 1 -> TbcPalette.GoldTop
+                    isEnabled -> TbcPalette.GoldMid
+                    else -> Color(0xFF5D4037)
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onSummonClick
+            )
+            .padding(4.dp)
+    ) {
+        if (iconBitmap != null) {
+            Image(
+                bitmap = iconBitmap,
+                contentDescription = stats.displayName,
+                contentScale = ContentScale.Fit,
+                colorFilter = if (!isEnabled) darkFilter else null,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxSize()
+                    .padding(bottom = 10.dp)
+            )
+        }
+
+        // Nhãn Level & Form ở góc trên trái
+        TbcOutlinedText(
+            text = "Lv.${stats.level} F${stats.formIndex + 1}",
+            fontSize = 8.5.sp,
+            fillColor = when (stats.formIndex) {
+                0 -> Color.White
+                1 -> TbcPalette.GoldTop
+                2 -> Color(0xFF00E5FF)
+                else -> Color(0xFFFF80AB)
+            },
+            outlineColor = TbcPalette.Ink,
+            strokeWidthDp = 1.8.dp,
+            modifier = Modifier.align(Alignment.TopStart)
+        )
+
+        // Giá triệu hồi góc dưới phải
+        TbcOutlinedText(
+            text = "${stats.summonCost}¢",
+            fontSize = 10.5.sp,
+            fillColor = if (canAfford) Color(0xFFFFEA00) else Color(0xFFFF6E6E),
+            outlineColor = TbcPalette.Ink,
+            strokeWidthDp = 2.dp,
+            modifier = Modifier.align(Alignment.BottomEnd)
+        )
+
+        // Thanh hồi chiêu
+        if (isCoolingDown) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(2.5.dp))
+                    .background(Color(0xCC000000))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(1f - cdFraction)
+                        .background(Color(0xFF00E5FF))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun RedBookUpgradeOverlay(
+    squadStats: List<StoryUnitStats>,
+    iconsByFormKey: Map<String, ImageBitmap>,
+    currentMatchNp: Int,
+    selectedStep: NpUpgradeStep,
+    onSelectStep: (NpUpgradeStep) -> Unit,
+    onUpgradeSlot: (Int) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xB8090404))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.90f)
+                .fillMaxHeight(0.86f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF3E1216), Color(0xFF1F080A))
+                    )
+                )
+                .border(2.5.dp, TbcPalette.GoldTop, RoundedCornerShape(16.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Header Sách Đỏ + Bộ chọn mức NP (+1 / +5 / +10 / ALL)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    TbcOutlinedText(
+                        text = "SÁCH ĐỎ — NÂNG CẤP TRONG TRẬN",
+                        fontSize = 14.sp,
+                        fillColor = TbcPalette.GoldTop,
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.4.dp
+                    )
+                    TbcOutlinedText(
+                        text = "1 NP = +1 LV (Reset về Lv.1 khi sang trận mới)",
+                        fontSize = 9.5.sp,
+                        fillColor = Color(0xFFFFCDD2),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 1.8.dp
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TbcOutlinedText(
+                        text = "NP: $currentMatchNp",
+                        fontSize = 13.5.sp,
+                        fillColor = Color(0xFFFF80AB),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.4.dp
+                    )
+
+                    NpUpgradeStep.entries.forEach { step ->
+                        val active = step == selectedStep
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (active) TbcPalette.GoldTop else Color(0xFF4A181D))
+                                .border(1.5.dp, TbcPalette.Ink, RoundedCornerShape(7.dp))
+                                .clickable { onSelectStep(step) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            TbcOutlinedText(
+                                text = step.label,
+                                fontSize = 10.sp,
+                                fillColor = if (active) Color.White else Color(0xFFFFCDD2),
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 1.8.dp
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xFFB71C1C))
+                            .border(1.5.dp, TbcPalette.GoldTop, RoundedCornerShape(7.dp))
+                            .clickable(onClick = onClose)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        TbcOutlinedText(
+                            text = "ĐÓNG",
+                            fontSize = 10.sp,
+                            fillColor = Color.White,
+                            outlineColor = TbcPalette.Ink,
+                            strokeWidthDp = 1.8.dp
+                        )
+                    }
+                }
+            }
+
+            // Danh sách 5 slot đồng minh
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                squadStats.forEachIndexed { index, unit ->
+                    val npToSpend = computeNpSpendForStep(unit, selectedStep, currentMatchNp)
+                    val previewStats = if (npToSpend > 0) {
+                        unit.atBattleLevel(unit.level + npToSpend)
+                    } else {
+                        unit
+                    }
+                    val willEvolve = previewStats.formIndex > unit.formIndex
+                    val displayUnit = if (willEvolve) previewStats else unit
+                    val iconBmp = iconsByFormKey["${displayUnit.unitId}_${displayUnit.formIndex}"]
+                        ?: iconsByFormKey["${unit.unitId}_0"]
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xCC2B0D10))
+                            .border(
+                                width = 1.5.dp,
+                                color = if (willEvolve) Color(0xFF00E5FF) else Color(0xFF7B242C),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (iconBmp != null) {
+                            Image(
+                                bitmap = iconBmp,
+                                contentDescription = displayUnit.displayName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(width = 52.dp, height = 42.dp)
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TbcOutlinedText(
+                                    text = "${unit.displayName} (Lv.${unit.level} • Form ${unit.formIndex + 1}/${unit.maxAvailableFormCount})",
+                                    fontSize = 11.5.sp,
+                                    fillColor = Color.White,
+                                    outlineColor = TbcPalette.Ink,
+                                    strokeWidthDp = 2.dp
+                                )
+                                if (willEvolve) {
+                                    TbcOutlinedText(
+                                        text = "→ Form ${previewStats.formIndex + 1}: ${previewStats.displayName}!",
+                                        fontSize = 10.sp,
+                                        fillColor = Color(0xFF00E5FF),
+                                        outlineColor = TbcPalette.Ink,
+                                        strokeWidthDp = 1.8.dp
+                                    )
+                                }
+                            }
+
+                            TbcOutlinedText(
+                                text = "HP ${unit.maxHp} → ${previewStats.maxHp} | DMG ${unit.primaryDamage} → ${previewStats.primaryDamage} | Cost ${previewStats.summonCost}¢",
+                                fontSize = 9.5.sp,
+                                fillColor = Color(0xFFFFE082),
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 1.6.dp
+                            )
+
+                            TbcOutlinedText(
+                                text = resolveEvolutionStatusLabel(unit),
+                                fontSize = 9.sp,
+                                fillColor = Color(0xFFB2EBF2),
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 1.5.dp
+                            )
+                        }
+
+                        val canUpgrade = npToSpend > 0
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (canUpgrade) Color(0xFF2E7D32) else Color(0xFF424242)
+                                )
+                                .border(1.5.dp, TbcPalette.Ink, RoundedCornerShape(8.dp))
+                                .clickable(enabled = canUpgrade) { onUpgradeSlot(index) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TbcOutlinedText(
+                                text = if (unit.level >= MAX_BATTLE_CAT_LEVEL) {
+                                    "MAX LV"
+                                } else if (canUpgrade) {
+                                    "+$npToSpend LV ($npToSpend NP)"
+                                } else {
+                                    "CẦN NP"
+                                },
+                                fontSize = 10.sp,
+                                fillColor = Color.White,
+                                outlineColor = TbcPalette.Ink,
+                                strokeWidthDp = 1.8.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
