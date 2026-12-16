@@ -25,7 +25,18 @@ class StoryAudioManager(private val context: Context) {
             "battle/story/voice",
             "voice/story",
             "story/voices",
-            "battle/story/voices"
+            "battle/story/voices",
+            "story/sfx",
+            "sfx"
+        )
+        private val TIMEOUT_EXTRA_DIRS = listOf(
+            "story/sfx",
+            "story/bgm",
+            "story/voice",
+            "battle/story/sfx",
+            "battle/bgm",
+            "sfx",
+            "bgm"
         )
     }
 
@@ -41,6 +52,16 @@ class StoryAudioManager(private val context: Context) {
     private var isAlertReady: Boolean = false
     private var tutorialEndCueAssetPath: String? = null
 
+    // 3 tài nguyên âm thanh cho sự kiện hết giờ (30s -> 00:00 -> InHere + Voice)
+    private var timeout30sAssetPath: String? = null
+    private var timeoutInHereAssetPath: String? = null
+    private var timeoutVoiceAssetPath: String? = null
+
+    private var timeout30sPlayer: MediaPlayer? = null
+    private var isTimeout30sStartedThisRun: Boolean = false
+    private var inHerePlayer: MediaPlayer? = null
+    private var timeoutVoicePlayer: MediaPlayer? = null
+
     private var voicePlayer: MediaPlayer? = null
     private var endCuePlayer: MediaPlayer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -48,6 +69,10 @@ class StoryAudioManager(private val context: Context) {
     var isMuted: Boolean = false
         set(value) {
             field = value
+            val vol = if (value) 0f else 1f
+            runCatching { timeout30sPlayer?.setVolume(vol, vol) }
+            runCatching { inHerePlayer?.setVolume(vol, vol) }
+            runCatching { timeoutVoicePlayer?.setVolume(vol, vol) }
             if (value) stopVoice()
         }
 
@@ -104,11 +129,62 @@ class StoryAudioManager(private val context: Context) {
                 }
             }
 
+            val allTimeoutDiscovered = LinkedHashSet<String>()
+            for (dir in TIMEOUT_EXTRA_DIRS) {
+                runCatching {
+                    context.assets.list(dir)
+                        ?.filter { name ->
+                            name.substringAfterLast('.', "").lowercase(Locale.US) in AUDIO_EXTS
+                        }
+                        ?.sorted()
+                        ?.forEach { allTimeoutDiscovered.add("$dir/$it") }
+                }
+            }
+            val timeoutPoolFiles = allTimeoutDiscovered.toList()
+
+            // Dò 3 tệp âm thanh sự kiện hết giờ (30s, InHere, Voice)
+            timeout30sAssetPath = findMatchingTutorialAsset(
+                allFiles = timeoutPoolFiles,
+                explicitBaseNames = listOf(
+                    "timeout_30s", "30_second", "30_seconds", "30second", "30seconds",
+                    "30sec", "30s", "countdown_30", "timer_30"
+                ),
+                keywords = listOf("30_sec", "30sec", "30_s", "thirty", "countdown"),
+                fallbackIndexed = null
+            )
+
+            timeoutInHereAssetPath = findMatchingTutorialAsset(
+                allFiles = timeoutPoolFiles,
+                explicitBaseNames = listOf(
+                    "timeout_inhere", "inhere", "in_here", "it_is_here", "itishere", "overtime_inhere"
+                ),
+                keywords = listOf("inhere", "in_here", "it_is_here", "itishere"),
+                fallbackIndexed = null
+            )
+
+            timeoutVoiceAssetPath = findMatchingTutorialAsset(
+                allFiles = timeoutPoolFiles,
+                explicitBaseNames = listOf(
+                    "timeout_voice", "inhere_voice", "assassin_voice", "timeup_voice",
+                    "overtime_voice", "voice_timeout", "voice_inhere"
+                ),
+                keywords = listOf("timeout_voice", "inhere_voice", "assassin_voice", "timeover", "time_over", "timeup", "time_up"),
+                fallbackIndexed = null
+            )
+
+            // Loại trừ các tệp timeout/inhere để không bị nhận nhầm làm tiếng bấm nút
+            fun isTimeoutFile(path: String): Boolean {
+                val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
+                return base.contains("inhere") || base.contains("in_here") ||
+                    base.contains("30sec") || base.contains("30_sec") || base.contains("timeout")
+            }
+
             // 1. Nạp SFX bấm nút chung của Story (dùng cho cả Textbox và Chatbox)
             val tapCandidates = LinkedHashSet<String>()
             storyDiscovered.filterNot { path ->
                 val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
-                base.contains("summon") || base.contains("deploy") || base.contains("spawn") ||
+                isTimeoutFile(path) ||
+                    base.contains("summon") || base.contains("deploy") || base.contains("spawn") ||
                     base.contains("tutorial") || base.contains("tut_")
             }.forEach { tapCandidates.add(it) }
 
@@ -134,10 +210,12 @@ class StoryAudioManager(private val context: Context) {
             val summonCandidates = LinkedHashSet<String>()
             storyDiscovered.filter { path ->
                 val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
-                base.contains("summon") || base.contains("deploy") || base.contains("spawn") || base.contains("cat")
+                !isTimeoutFile(path) && (
+                    base.contains("summon") || base.contains("deploy") || base.contains("spawn") || base.contains("cat")
+                    )
             }.forEach { summonCandidates.add(it) }
 
-            storyDiscovered.filter { it != loadedTapPath }.forEach { summonCandidates.add(it) }
+            storyDiscovered.filter { it != loadedTapPath && !isTimeoutFile(it) }.forEach { summonCandidates.add(it) }
 
             val extraSummonPaths = listOf(
                 "sfx/story_summon", "sfx/cat_summon", "sfx/deploy", "sfx/spawn",
@@ -155,14 +233,14 @@ class StoryAudioManager(private val context: Context) {
                 }
             }
 
-            // 3. Nạp 3 SFX mới của Tutorial (ưu tiên tên chuẩn, sau đó quét từ khóa / thứ tự tut_1..3)
+            // 3. Nạp 3 SFX của Tutorial
             val tutorialIndexed = allDiscovered.filter { path ->
                 val base = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.US)
-                base.startsWith("tutorial_") || base.startsWith("tut_")
+                !isTimeoutFile(path) && (base.startsWith("tutorial_") || base.startsWith("tut_"))
             }.sorted()
 
             val powerPath = findMatchingTutorialAsset(
-                allFiles = allDiscovered,
+                allFiles = allDiscovered.filterNot(::isTimeoutFile),
                 explicitBaseNames = listOf(
                     "tutorial_power_grant", "tutorial_power", "tut_power", "power_grant", "tutorial_1", "tut_1"
                 ),
@@ -174,7 +252,7 @@ class StoryAudioManager(private val context: Context) {
             }
 
             val alertPath = findMatchingTutorialAsset(
-                allFiles = allDiscovered,
+                allFiles = allDiscovered.filterNot(::isTimeoutFile),
                 explicitBaseNames = listOf(
                     "tutorial_alert", "tut_alert", "tutorial_shock", "tut_shock", "tutorial_2", "tut_2"
                 ),
@@ -186,7 +264,7 @@ class StoryAudioManager(private val context: Context) {
             }
 
             tutorialEndCueAssetPath = findMatchingTutorialAsset(
-                allFiles = allDiscovered,
+                allFiles = allDiscovered.filterNot(::isTimeoutFile),
                 explicitBaseNames = listOf(
                     "tutorial_end_cue", "tutorial_end", "tut_end", "tutorial_sleep", "tut_sleep", "tutorial_3", "tut_3"
                 ),
@@ -266,6 +344,154 @@ class StoryAudioManager(private val context: Context) {
         } else {
             playStoryTapSfx()
         }
+    }
+
+    // =========================================================================
+    // ÂM THANH ĐẾM NGƯỢC 30S CUỐI & SỰ KIỆN HẾT GIỜ (INHERE + VOICE)
+    // =========================================================================
+
+    /**
+     * Phát SFX 30 giây cuối đúng 1 lần duy nhất từ 00:30 đến 00:00.
+     */
+    fun startTimeout30sSfx() {
+        if (isTimeout30sStartedThisRun) return
+        isTimeout30sStartedThisRun = true
+        stopTimeout30sPlayerOnly()
+
+        val path = timeout30sAssetPath ?: return
+        val ext = path.substringAfterLast('.', "ogg")
+        val cached = ensureCachedAudio(path, "timeout_30s.$ext") ?: return
+
+        runCatching {
+            val vol = if (isMuted) 0f else 1.0f
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(cached.absolutePath)
+                isLooping = false
+                setVolume(vol, vol)
+                setOnCompletionListener { player ->
+                    runCatching { player.release() }
+                    if (timeout30sPlayer === player) timeout30sPlayer = null
+                }
+                prepare()
+                start()
+            }
+            timeout30sPlayer = mp
+        }
+    }
+
+    fun setTimeout30sPaused(paused: Boolean) {
+        runCatching {
+            val mp = timeout30sPlayer ?: return
+            if (paused && mp.isPlaying) {
+                mp.pause()
+            } else if (!paused && !mp.isPlaying) {
+                mp.start()
+            }
+        }
+    }
+
+    private fun stopTimeout30sPlayerOnly() {
+        runCatching {
+            timeout30sPlayer?.stop()
+            timeout30sPlayer?.release()
+        }
+        timeout30sPlayer = null
+    }
+
+    /**
+     * Kích hoạt khi đồng hồ chạm 00:00:
+     * - Dừng SFX 30s (nếu còn).
+     * - Phát âm thanh InHere lặp liên tục cho đến khi người chơi bấm Restart hoặc Quay về menu.
+     * - Phát giọng nói (timeout_voice) đồng thời.
+     */
+    fun triggerTimeoutSuddenDeathAudio() {
+        stopTimeout30sPlayerOnly()
+
+        if (inHerePlayer == null) {
+            val inHerePath = timeoutInHereAssetPath
+            if (inHerePath != null) {
+                val ext = inHerePath.substringAfterLast('.', "ogg")
+                val cached = ensureCachedAudio(inHerePath, "timeout_inhere.$ext")
+                if (cached != null) {
+                    runCatching {
+                        val vol = if (isMuted) 0f else 1.0f
+                        val mp = MediaPlayer().apply {
+                            setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_GAME)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                    .build()
+                            )
+                            setDataSource(cached.absolutePath)
+                            isLooping = true
+                            setVolume(vol, vol)
+                            prepare()
+                            start()
+                        }
+                        inHerePlayer = mp
+                    }
+                }
+            }
+        }
+
+        val vPath = timeoutVoiceAssetPath
+        if (vPath != null) {
+            stopTimeoutVoiceOnly()
+            val ext = vPath.substringAfterLast('.', "ogg")
+            val cached = ensureCachedAudio(vPath, "timeout_voice.$ext")
+            if (cached != null) {
+                runCatching {
+                    val vol = if (isMuted) 0f else 1.0f
+                    val mp = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_GAME)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        setDataSource(cached.absolutePath)
+                        isLooping = false
+                        setVolume(vol, vol)
+                        setOnCompletionListener { player ->
+                            runCatching { player.release() }
+                            if (timeoutVoicePlayer === player) timeoutVoicePlayer = null
+                        }
+                        prepare()
+                        start()
+                    }
+                    timeoutVoicePlayer = mp
+                }
+            }
+        }
+    }
+
+    private fun stopTimeoutVoiceOnly() {
+        runCatching {
+            timeoutVoicePlayer?.stop()
+            timeoutVoicePlayer?.release()
+        }
+        timeoutVoicePlayer = null
+    }
+
+    /**
+     * Chỉ gọi khi người chơi bấm Restart, Quay về menu, hoặc thoát màn hình chiến đấu.
+     * Không gọi khi người chơi vừa bị hạ gục để âm thanh InHere vẫn chạy trên màn hình thua.
+     */
+    fun resetAllTimeoutAudio() {
+        isTimeout30sStartedThisRun = false
+        stopTimeout30sPlayerOnly()
+        stopTimeoutVoiceOnly()
+        runCatching {
+            inHerePlayer?.stop()
+            inHerePlayer?.release()
+        }
+        inHerePlayer = null
     }
 
     /**
@@ -379,6 +605,7 @@ class StoryAudioManager(private val context: Context) {
 
     fun release() {
         mainHandler.removeCallbacksAndMessages(null)
+        resetAllTimeoutAudio()
         stopVoice()
         stopEndCue()
         runCatching { soundPool?.release() }
