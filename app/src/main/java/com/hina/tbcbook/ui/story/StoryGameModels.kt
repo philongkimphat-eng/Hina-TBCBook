@@ -266,7 +266,8 @@ data class ActiveEnemyUnit(
     val firedHitIndices: Set<Int> = emptySet(),
     val knockbackTimerFrames: Float = 0f,
     val hitFlashFrames: Float = 0f,
-    val dyingElapsedSec: Float = 0f
+    val dyingElapsedSec: Float = 0f,
+    val isSuddenDeathAssassin: Boolean = false
 )
 
 data class StoryStageRoster(
@@ -497,7 +498,10 @@ class StoryBattleMusicPlayer(private val context: Context) {
         ),
         scanDirs = listOf("battle/bgm", "bgm"),
         includeKeywords = listOf("battle", "stage", "bgm", "theme"),
-        excludeKeywords = listOf("win", "victory", "lose", "defeat", "lost", "hit_", "tap", "summon")
+        excludeKeywords = listOf(
+            "win", "victory", "lose", "defeat", "lost", "hit_", "tap", "summon",
+            "inhere", "in_here", "30sec", "30_sec", "timeout"
+        )
     )
 
     private val winAssetPath: String? = findAssetPath(
@@ -519,7 +523,7 @@ class StoryBattleMusicPlayer(private val context: Context) {
         ),
         scanDirs = listOf("battle/sfx", "battle/bgm"),
         includeKeywords = listOf("stage_win", "victory", "win"),
-        excludeKeywords = listOf("hit_", "tap", "summon")
+        excludeKeywords = listOf("hit_", "tap", "summon", "inhere", "in_here", "30sec", "timeout")
     )
 
     private val loseAssetPath: String? = findAssetPath(
@@ -543,7 +547,7 @@ class StoryBattleMusicPlayer(private val context: Context) {
         ),
         scanDirs = listOf("battle/sfx", "battle/bgm"),
         includeKeywords = listOf("stage_lose", "defeat", "lost", "lose"),
-        excludeKeywords = listOf("hit_", "tap", "summon")
+        excludeKeywords = listOf("hit_", "tap", "summon", "inhere", "in_here", "30sec", "timeout")
     )
 
     fun startBattleBgm() {
@@ -904,6 +908,19 @@ object StoryUnitStatsResolver {
             attackRange = 200,
             knockbacks = 5,
             tbaFrames = 24,
+            attackTypeMask = 2
+        ),
+        24 to StoryUnitStats(
+            unitId = 24,
+            formIndex = 0,
+            isEnemy = true,
+            displayName = "Assassin Bear",
+            maxHp = 100000,
+            moveSpeed = 65,
+            hits = listOf(AttackHit(baseDamage = 99999, hitFrame = 2)),
+            attackRange = 120,
+            knockbacks = 1,
+            tbaFrames = 1,
             attackTypeMask = 2
         )
     )
