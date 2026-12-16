@@ -68,7 +68,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
-private const val ASSASSIN_BEAR_ENEMY_ID = 24
 private const val ASSASSIN_BEAR_MAGNIFICATION = 1200L // 120,000%
 
 @Composable
