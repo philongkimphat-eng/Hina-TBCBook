@@ -412,15 +412,21 @@ fun StoryGameScreen(
         normalCatSlots
     ) {
         normalCatIconsByForm.clear()
-        val loadedIcons = withContext(Dispatchers.IO) {
-            val b = StoryUnitStatsResolver.loadUnitIconBitmap(
+        var b: ImageBitmap? = null
+        var g: ImageBitmap? = null
+        var e: ImageBitmap? = null
+        var eva: ImageBitmap? = null
+        val map = mutableMapOf<Pair<Int, Int>, ImageBitmap>()
+
+        withContext(Dispatchers.IO) {
+            b = StoryUnitStatsResolver.loadUnitIconBitmap(
                 context = context,
                 iconLoader = iconLoader,
                 animLoader = animLoader,
                 catId = captainHeroStats.unitId,
                 formIndex = captainHeroStats.formIndex
             )
-            val g = StoryUnitStatsResolver.loadUnitIconBitmap(
+            g = StoryUnitStatsResolver.loadUnitIconBitmap(
                 context = context,
                 iconLoader = iconLoader,
                 animLoader = animLoader,
@@ -433,19 +439,18 @@ fun StoryGameScreen(
                 catId = TUTORIAL_GUIDE_CAT_ID,
                 formIndex = 0
             )
-            val e = StoryUnitStatsResolver.loadEnemyIconBitmap(
+            e = StoryUnitStatsResolver.loadEnemyIconBitmap(
                 context = context,
                 animLoader = animLoader,
                 enemyId = stageRoster.bossStats.unitId
             )
-            val eva = StoryUnitStatsResolver.loadUnitIconBitmap(
+            eva = StoryUnitStatsResolver.loadUnitIconBitmap(
                 context = context,
                 iconLoader = iconLoader,
                 animLoader = animLoader,
                 catId = eva02Stats.unitId,
                 formIndex = eva02Stats.formIndex
             )
-            val map = mutableMapOf<Pair<Int, Int>, ImageBitmap>()
             for (slot in normalCatSlots) {
                 val formCount = slot.maxAvailableFormCount.coerceAtLeast(1)
                 for (fIdx in 0 until formCount) {
@@ -461,14 +466,13 @@ fun StoryGameScreen(
                     }
                 }
             }
-            Quintuple(b, g, e, eva, map)
         }
-        captainHeroIcon = loadedIcons.first
-        guide089Form2Icon = loadedIcons.second
-        bossIcon = loadedIcons.third
-        eva02Form1Icon = loadedIcons.fourth
-        normalCatIconsByForm.putAll(loadedIcons.fifth)
-
+        captainHeroIcon = b
+        guide089Form2Icon = g
+        bossIcon = e
+        eva02Form1Icon = eva
+        normalCatIconsByForm.putAll(map)
+    }
     var touchMoveDirection by remember(battleAttemptSeed) { mutableIntStateOf(0) }
 
     val anyBookOverlayOpen = skillState.isOverlayOpen || isRedBookOverlayOpen
