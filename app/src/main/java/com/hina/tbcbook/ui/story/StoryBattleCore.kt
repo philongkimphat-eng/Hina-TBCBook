@@ -33,7 +33,7 @@ internal const val COST_REGEN_PER_SEC = 50f
 internal const val MATCH_TIME_LIMIT_SEC = 300f
 
 internal const val TIMEOUT_WARNING_THRESHOLD_SEC = 30f
-internal const val ASSASSIN_BEAR_ENEMY_ID = 18
+internal const val ASSASSIN_BEAR_ENEMY_ID = 16
 internal const val ASSASSIN_BEAR_BUFF_PERCENT = 120000
 internal const val ASSASSIN_BEAR_SPAWN_RIGHT_X = WORLD_MAX_X + 120f
 
