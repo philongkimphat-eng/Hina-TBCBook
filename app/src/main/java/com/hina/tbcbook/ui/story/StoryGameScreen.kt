@@ -94,7 +94,6 @@ fun StoryGameScreen(
         return
     }
 
-    // ... phần code chiến đấu bên dưới giữ nguyên ...
     val context = LocalContext.current
     val density = LocalDensity.current
     val isTutorialMode = session.isTutorial
@@ -169,6 +168,18 @@ fun StoryGameScreen(
                 catGroups = catGroups,
                 catId = left.catId,
                 formIndex = left.formIndex
+            )
+        } else {
+            null
+        }
+    }
+
+    val tutorialGuideStats = remember(catGroups, isTutorialMode) {
+        if (isTutorialMode) {
+            StoryUnitStatsResolver.resolveCatLevel1Stats(
+                catGroups = catGroups,
+                catId = TUTORIAL_GUIDE_CAT_ID,
+                formIndex = TUTORIAL_GUIDE_FORM_INDEX
             )
         } else {
             null
@@ -351,24 +362,35 @@ fun StoryGameScreen(
     var playerKoReachedEdge by remember(battleAttemptSeed) { mutableStateOf(false) }
     var playerKoDarkenProgress by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
 
-    // Trạng thái chiến đấu của Nhân vật hỗ trợ (Ô trái)
-    var supportHp by remember(battleAttemptSeed, leftSupportHeroStats?.maxHp) {
-        mutableIntStateOf(leftSupportHeroStats?.maxHp ?: 0)
+    // Trạng thái lõi hành vi của Đồng minh ngoài slot (Ô trái & Hướng dẫn viên Nina)
+    var supportAllyState by remember(battleAttemptSeed, leftSupportHeroStats) {
+        mutableStateOf(
+            leftSupportHeroStats?.let { st ->
+                StoryAllyBehaviorEngine.createInitialState(
+                    id = "left_support_hero",
+                    role = AllyBehaviorRole.COMBAT_ALLY,
+                    stats = st,
+                    spawnX = WORLD_CENTER_X - SUPPORT_HERO_ESCORT_OFFSET,
+                    facingRight = true
+                )
+            }
+        )
     }
-    var supportRemainingKbs by remember(battleAttemptSeed, leftSupportHeroStats?.knockbacks) {
-        mutableIntStateOf(leftSupportHeroStats?.knockbacks ?: 0)
-    }
-    var supportState by remember(battleAttemptSeed) { mutableStateOf(UnitCombatState.IDLE) }
-    var supportWorldX by remember(battleAttemptSeed) {
-        mutableFloatStateOf(WORLD_CENTER_X - SUPPORT_HERO_ESCORT_OFFSET)
-    }
-    var supportFacingRight by remember(battleAttemptSeed) { mutableStateOf(true) }
-    var supportAnimFrame by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
-    var supportTbaTimerFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
-    var supportFiredHits by remember(battleAttemptSeed) { mutableStateOf<Set<Int>>(emptySet()) }
-    var supportKbTimerFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
-    var supportHitFlashFrames by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
     var supportDyingElapsedSec by remember(battleAttemptSeed) { mutableFloatStateOf(0f) }
+
+    var guideAllyState by remember(battleAttemptSeed, tutorialGuideStats) {
+        mutableStateOf(
+            tutorialGuideStats?.let { st ->
+                StoryAllyBehaviorEngine.createInitialState(
+                    id = "tutorial_guide_089",
+                    role = AllyBehaviorRole.TUTORIAL_GUIDE,
+                    stats = st,
+                    spawnX = WORLD_CENTER_X + 170f,
+                    facingRight = false
+                )
+            }
+        )
+    }
 
     val cooldownRemainingMap = remember(battleAttemptSeed) { mutableStateMapOf<Int, Float>() }
     val summonedUnits = remember(battleAttemptSeed) { mutableStateListOf<SummonedStoryUnit>() }
@@ -699,15 +721,23 @@ fun StoryGameScreen(
         } else {
             (playerWorldX + 170f).coerceIn(WORLD_MIN_X + 80f, WORLD_MAX_X - 80f)
         }
+        val faceHero = playerWorldX > guideX
         facingRight = guideX >= playerWorldX
         tutorialTypewriterCarry = 0f
+        guideAllyState = guideAllyState?.copy(
+            worldX = guideX,
+            aiMode = AllyAiMode.TUTORIAL_IDLE,
+            combatState = UnitCombatState.IDLE,
+            facingRight = faceHero,
+            wanderTargetX = null
+        )
         tutorialState = tutorialState.copy(
             step = nextStep,
             stepTimerSec = 0f,
             dimScreenActive = dimScreen,
             guideVisible = true,
             guideWorldX = guideX,
-            guideFacingRight = playerWorldX > guideX,
+            guideFacingRight = faceHero,
             guideWalking = false,
             isChatboxVisible = true,
             chatPages = pages,
@@ -927,6 +957,12 @@ fun StoryGameScreen(
                 )
             }
             TutorialStep.STEP_4_EXPLANATION_DIALOGUE -> {
+                guideAllyState = guideAllyState?.copy(
+                    aiMode = AllyAiMode.TUTORIAL_IDLE,
+                    combatState = UnitCombatState.WALK,
+                    facingRight = true,
+                    wanderTargetX = null
+                )
                 tutorialState = st.copy(
                     step = TutorialStep.STEP_4_UNIT089_EXIT,
                     stepTimerSec = 0f,
@@ -1081,35 +1117,25 @@ fun StoryGameScreen(
         }
 
         fun applyDamageToSupportHero(dmg: Int) {
-            val supStats = leftSupportHeroStats ?: return
-            if (dmg <= 0 || supportHp <= 0 || supportState == UnitCombatState.KNOCKBACK || supportState == UnitCombatState.DYING) {
-                return
-            }
+            val currentSup = supportAllyState ?: return
+            val dmgResult = StoryAllyBehaviorEngine.applyDamage(currentSup, dmg)
+            if (dmgResult.appliedDamage <= 0) return
+
             combatSfx.playRandomHitSfx()
-            val nextHp = (supportHp - dmg).coerceAtLeast(0)
-            supportHp = nextHp
-            supportHitFlashFrames = 5f
-            spawnFloating("-$dmg", supportWorldX, -104f, android.graphics.Color.rgb(255, 130, 90))
+            supportAllyState = dmgResult.state
+            spawnFloating(
+                "-${dmgResult.appliedDamage}",
+                currentSup.worldX,
+                -104f,
+                android.graphics.Color.rgb(255, 130, 90)
+            )
 
-            if (nextHp <= 0) {
+            if (dmgResult.triggeredDeath) {
                 combatSfx.playPlayerKoSfx()
-                supportState = UnitCombatState.DYING
-                supportAnimFrame = 0f
-                supportFiredHits = emptySet()
                 supportDyingElapsedSec = 0f
-                spawnFloating("K.O!", supportWorldX, -134f, android.graphics.Color.rgb(255, 82, 82))
-                return
-            }
-
-            val totalKbs = supStats.knockbacks.coerceAtLeast(1)
-            val thresholdHp = ((supportRemainingKbs - 1).toFloat() / totalKbs.toFloat()) * supStats.maxHp
-            if (supportRemainingKbs > 1 && nextHp <= thresholdHp) {
-                supportRemainingKbs -= 1
-                supportState = UnitCombatState.KNOCKBACK
-                supportKbTimerFrames = KNOCKBACK_DURATION_FRAMES
-                supportAnimFrame = 0f
-                supportFiredHits = emptySet()
-                spawnFloating("KB!", supportWorldX, -134f, android.graphics.Color.rgb(255, 224, 90))
+                spawnFloating("K.O!", currentSup.worldX, -134f, android.graphics.Color.rgb(255, 82, 82))
+            } else if (dmgResult.triggeredKnockback) {
+                spawnFloating("KB!", currentSup.worldX, -134f, android.graphics.Color.rgb(255, 224, 90))
             }
         }
 
@@ -1234,7 +1260,16 @@ fun StoryGameScreen(
                     } else {
                         1f
                     }
+                    val effectiveWorldScale = worldToPixelScale * cameraZoom
+                    val visibleWorldWidth = if (viewportWidthPx > 0f && effectiveWorldScale > 0f) {
+                        viewportWidthPx / effectiveWorldScale
+                    } else {
+                        960f
+                    }
+                    val visibleLeftX = cameraWorldX
+                    val visibleRightX = cameraWorldX + visibleWorldWidth
                     val bodyBlockGapWorld = BOSS_BODY_BLOCK_GAP_PX / worldToPixelScale
+                    val moveDir = currentMoveDirState
 
                     if (baseHitFlashFrames > 0f) {
                         baseHitFlashFrames = (baseHitFlashFrames - dtFrames).coerceAtLeast(0f)
@@ -1287,59 +1322,86 @@ fun StoryGameScreen(
                     if (isTutorialMode && outcome == BattleOutcome.ONGOING) {
                         var tut = tutorialState
                         val nextTimer = tut.stepTimerSec + simDt
-                        val nextGuideAnim = tut.guideAnimFrame + dtFrames
 
-                        if (tut.guideVisible) {
-                            tut = tut.copy(guideAnimFrame = nextGuideAnim)
-                        }
-
-                        fun updateGuideCompanionPose(current: TutorialRuntimeState): TutorialRuntimeState {
+                        // Cập nhật Nina (Tutorial Guide) thông qua lõi StoryAllyBehaviorEngine
+                        fun updateGuideViaCore(current: TutorialRuntimeState): TutorialRuntimeState {
                             if (!current.guideVisible) return current
+
+                            val curGuide = guideAllyState ?: tutorialGuideStats?.let { st ->
+                                StoryAllyBehaviorEngine.createInitialState(
+                                    id = "tutorial_guide_089",
+                                    role = AllyBehaviorRole.TUTORIAL_GUIDE,
+                                    stats = st,
+                                    spawnX = current.guideWorldX,
+                                    facingRight = current.guideFacingRight
+                                )
+                            }
+
+                            if (curGuide == null) {
+                                return current.copy(guideAnimFrame = current.guideAnimFrame + dtFrames)
+                            }
+
                             if (current.isChatboxVisible) {
-                                facingRight = current.guideWorldX >= playerWorldX
+                                val faceHero = playerWorldX > curGuide.worldX
+                                facingRight = curGuide.worldX >= playerWorldX
+                                val synced = curGuide.copy(
+                                    aiMode = AllyAiMode.TUTORIAL_IDLE,
+                                    combatState = UnitCombatState.IDLE,
+                                    facingRight = faceHero,
+                                    animFrame = curGuide.animFrame + dtFrames,
+                                    wanderTargetX = null
+                                )
+                                guideAllyState = synced
                                 return current.copy(
+                                    guideWorldX = synced.worldX,
+                                    guideFacingRight = faceHero,
                                     guideWalking = false,
-                                    guideFacingRight = playerWorldX > current.guideWorldX
+                                    guideAnimFrame = synced.animFrame
                                 )
                             }
-                            val behindOffset = if (facingRight) -155f else 155f
-                            val rawTargetX = playerWorldX + behindOffset
-                            val desiredFollowX = when {
-                                rawTargetX < WORLD_MIN_X + 40f -> (playerWorldX + 155f).coerceAtMost(WORLD_MAX_X - 40f)
-                                rawTargetX > WORLD_MAX_X - 40f -> (playerWorldX - 155f).coerceAtLeast(WORLD_MIN_X + 40f)
-                                else -> rawTargetX
-                            }
-                            val dx = desiredFollowX - current.guideWorldX
-                            val absDx = abs(dx)
-                            return if (absDx > 12f) {
-                                val dirSign = if (dx >= 0f) 1f else -1f
-                                val followSpeed = (playerCruiseSpeed * 0.96f).coerceAtLeast(240f)
-                                val rawStep = dirSign * followSpeed * simDt
-                                val stepMove = if (abs(rawStep) > absDx) dx else rawStep
-                                current.copy(
-                                    guideWorldX = current.guideWorldX + stepMove,
-                                    guideFacingRight = dx >= 0f,
-                                    guideWalking = true
-                                )
-                            } else {
-                                current.copy(
-                                    guideWalking = false,
-                                    guideFacingRight = facingRight
-                                )
-                            }
+
+                            val guideAtkFrames = (guide089Bundle?.animations?.get(AnimType.ATTACK)?.totalFrames ?: 24)
+                                .toFloat()
+                                .coerceAtLeast(1f)
+
+                            val stepResult = StoryAllyBehaviorEngine.step(
+                                current = curGuide,
+                                dtSec = simDt,
+                                protagonistX = playerWorldX,
+                                protagonistFacingRight = facingRight,
+                                isProtagonistMoving = moveDir != 0,
+                                protagonistMoveSpeed = captainHeroStats.moveSpeed,
+                                visibleLeftX = visibleLeftX,
+                                visibleRightX = visibleRightX,
+                                worldToPixelScale = worldToPixelScale,
+                                maxAllowedWorldX = WORLD_MAX_X,
+                                enemies = emptyList(),
+                                attackAnimDurationFrames = guideAtkFrames
+                            )
+                            val updated = stepResult.state
+                            guideAllyState = updated
+                            return current.copy(
+                                guideWorldX = updated.worldX,
+                                guideFacingRight = updated.facingRight,
+                                guideWalking = updated.combatState == UnitCombatState.WALK,
+                                guideAnimFrame = updated.animFrame
+                            )
                         }
 
                         when (tut.step) {
                             TutorialStep.STEP_1_INTRO_DELAY -> {
                                 if (nextTimer >= 3.0f) {
-                                    val visibleWorldWidth = if (viewportWidthPx > 0f && worldToPixelScale > 0f) {
-                                        viewportWidthPx / worldToPixelScale
-                                    } else {
-                                        1400f
-                                    }
                                     val offscreenRightX = (cameraWorldX + visibleWorldWidth + 260f)
                                         .coerceIn(playerWorldX + 760f, WORLD_MAX_X - 20f)
                                     facingRight = true
+                                    guideAllyState = guideAllyState?.copy(
+                                        worldX = offscreenRightX,
+                                        aiMode = AllyAiMode.TUTORIAL_IDLE,
+                                        combatState = UnitCombatState.WALK,
+                                        facingRight = false,
+                                        animFrame = 0f,
+                                        wanderTargetX = null
+                                    )
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_1_UNIT089_ENTER,
                                         stepTimerSec = 0f,
@@ -1347,7 +1409,8 @@ fun StoryGameScreen(
                                         guideVisible = true,
                                         guideWorldX = offscreenRightX,
                                         guideFacingRight = false,
-                                        guideWalking = true
+                                        guideWalking = true,
+                                        guideAnimFrame = 0f
                                     )
                                 } else {
                                     tut = tut.copy(stepTimerSec = nextTimer)
@@ -1357,12 +1420,22 @@ fun StoryGameScreen(
                             TutorialStep.STEP_1_UNIT089_ENTER -> {
                                 val targetX = playerWorldX + 170f
                                 val nextX = (tut.guideWorldX - 320f * simDt).coerceAtLeast(targetX)
+                                val nextAnim = tut.guideAnimFrame + dtFrames
                                 facingRight = true
                                 if (nextX <= targetX + 1f) {
+                                    guideAllyState = guideAllyState?.copy(
+                                        worldX = targetX,
+                                        aiMode = AllyAiMode.TUTORIAL_IDLE,
+                                        combatState = UnitCombatState.IDLE,
+                                        facingRight = false,
+                                        animFrame = 0f,
+                                        wanderTargetX = null
+                                    )
                                     tut = tut.copy(
                                         guideWorldX = targetX,
                                         guideWalking = false,
-                                        guideFacingRight = false
+                                        guideFacingRight = false,
+                                        guideAnimFrame = 0f
                                     )
                                     tutorialState = tut
                                     openTutorialChatPages(
@@ -1373,12 +1446,22 @@ fun StoryGameScreen(
                                     )
                                     tut = tutorialState
                                 } else {
-                                    tut = tut.copy(guideWorldX = nextX, stepTimerSec = nextTimer)
+                                    guideAllyState = guideAllyState?.copy(
+                                        worldX = nextX,
+                                        combatState = UnitCombatState.WALK,
+                                        facingRight = false,
+                                        animFrame = nextAnim
+                                    )
+                                    tut = tut.copy(
+                                        guideWorldX = nextX,
+                                        guideAnimFrame = nextAnim,
+                                        stepTimerSec = nextTimer
+                                    )
                                 }
                             }
 
                             TutorialStep.STEP_1_MOVE_PRACTICE -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 15.0f) {
                                     val safeOffsetWorld = (560f / worldToPixelScale).coerceAtLeast(540f)
                                     val dogeX = (playerWorldX + safeOffsetWorld).coerceIn(WORLD_MIN_X + 300f, WORLD_MAX_X - 300f)
@@ -1411,7 +1494,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_2_CAMERA_TO_DOGE -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 3.0f) {
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_2_CAMERA_RETURN,
@@ -1423,7 +1506,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_2_CAMERA_RETURN -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 0.78f) {
                                     tutorialState = tut
                                     openTutorialChatPages(
@@ -1438,11 +1521,11 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_2_DIALOGUE -> {
-                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
+                                tut = updateGuideViaCore(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_2_FIGHT_DOGE -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 val dogeDefeated = activeEnemies.none {
                                     it.currentHp > 0 && it.state != UnitCombatState.DYING
                                 }
@@ -1457,7 +1540,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_2_POST_KILL_DELAY -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 3.0f) {
                                     val baseOffsetWorld = (560f / worldToPixelScale).coerceAtLeast(540f)
                                     val firstDogeX = (playerWorldX + baseOffsetWorld).coerceIn(WORLD_MIN_X + 320f, WORLD_MAX_X - 460f)
@@ -1489,7 +1572,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_3_CAMERA_TO_3_DOGES -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 2.0f) {
                                     tut = tut.copy(
                                         step = TutorialStep.STEP_3_CAMERA_RETURN,
@@ -1501,7 +1584,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_3_CAMERA_RETURN -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 0.78f) {
                                     tutorialState = tut
                                     openTutorialChatPages(
@@ -1519,11 +1602,11 @@ fun StoryGameScreen(
                             TutorialStep.STEP_3_PLACE_BASE,
                             TutorialStep.STEP_3_BASE_PLACED_DIALOGUE,
                             TutorialStep.STEP_3_SUMMON_AXE_CAT -> {
-                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
+                                tut = updateGuideViaCore(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_3_FIGHT_3_DOGES -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 val allThreeDogesDead = activeEnemies.none {
                                     it.currentHp > 0 && it.state != UnitCombatState.DYING
                                 }
@@ -1544,7 +1627,7 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_3_AXE_SUDDEN_DEATH_BEAT -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 0.85f) {
                                     tutorialState = tut
                                     openTutorialChatPages(
@@ -1559,11 +1642,11 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_3_AXE_DEATH_DIALOGUE -> {
-                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
+                                tut = updateGuideViaCore(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_3_IDLE_5S -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 5.0f) {
                                     val npDropX = (playerWorldX + 125f).coerceIn(WORLD_MIN_X + 120f, WORLD_MAX_X - 120f)
                                     droppedNpItems.add(
@@ -1588,11 +1671,11 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_4_NP_DROP_DIALOGUE -> {
-                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
+                                tut = updateGuideViaCore(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_4_COLLECT_NP -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (currentMatchNp >= 1) {
                                     touchMoveDirection = 0
                                     tut = tut.copy(
@@ -1606,11 +1689,11 @@ fun StoryGameScreen(
 
                             TutorialStep.STEP_4_CLICK_RED_BOOK,
                             TutorialStep.STEP_4_UPGRADE_IN_RED_BOOK -> {
-                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
+                                tut = updateGuideViaCore(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_4_RED_BOOK_COOLDOWN_3S -> {
-                                tut = updateGuideCompanionPose(tut)
+                                tut = updateGuideViaCore(tut)
                                 if (nextTimer >= 3.0f) {
                                     touchMoveDirection = 0
                                     tutorialState = tut
@@ -1626,26 +1709,29 @@ fun StoryGameScreen(
                             }
 
                             TutorialStep.STEP_4_EXPLANATION_DIALOGUE -> {
-                                tut = updateGuideCompanionPose(tut).copy(stepTimerSec = nextTimer)
+                                tut = updateGuideViaCore(tut).copy(stepTimerSec = nextTimer)
                             }
 
                             TutorialStep.STEP_4_UNIT089_EXIT -> {
                                 val nextX = tut.guideWorldX + 460f * simDt
-                                val visibleWorldWidth = if (viewportWidthPx > 0f && worldToPixelScale > 0f) {
-                                    viewportWidthPx / worldToPixelScale
-                                } else {
-                                    1400f
-                                }
+                                val nextAnim = tut.guideAnimFrame + dtFrames
                                 val exitLimit = cameraWorldX + visibleWorldWidth + 320f
                                 if (nextX >= exitLimit || nextTimer >= 8.0f) {
                                     tutorialState = tut
                                     enterRealHippoeBattle(skipped = false)
                                     tut = tutorialState
                                 } else {
+                                    guideAllyState = guideAllyState?.copy(
+                                        worldX = nextX,
+                                        combatState = UnitCombatState.WALK,
+                                        facingRight = true,
+                                        animFrame = nextAnim
+                                    )
                                     tut = tut.copy(
                                         guideWorldX = nextX,
                                         guideFacingRight = true,
                                         guideWalking = true,
+                                        guideAnimFrame = nextAnim,
                                         stepTimerSec = nextTimer
                                     )
                                 }
@@ -1801,8 +1887,11 @@ fun StoryGameScreen(
                                     isRealCombatActive
 
                                 val touchedByHero = canCollectNow && playerHp > 0 && abs(playerWorldX - np.worldX) <= 72f
-                                val touchedBySupport = canCollectNow && leftSupportHeroStats != null &&
-                                    supportHp > 0 && abs(supportWorldX - np.worldX) <= 68f
+                                val curSupForNp = supportAllyState
+                                val touchedBySupport = canCollectNow &&
+                                    curSupForNp != null &&
+                                    curSupForNp.isAlive &&
+                                    abs(curSupForNp.worldX - np.worldX) <= 68f
                                 val touchedByCat = canCollectNow && summonedUnits.any { u ->
                                     u.currentHp > 0 && abs(u.worldX - np.worldX) <= 58f
                                 }
@@ -1883,7 +1972,6 @@ fun StoryGameScreen(
                         playerTbaTimerFrames = (playerTbaTimerFrames - dtFrames).coerceAtLeast(0f)
                     }
 
-                    val moveDir = currentMoveDirState
                     when {
                         playerState == UnitCombatState.DYING || outcome == BattleOutcome.PLAYER_DYING_CINEMATIC -> {
                             velocityX = 0f
@@ -2024,144 +2112,52 @@ fun StoryGameScreen(
                         }
                     }
 
-                    // 3B. Cập nhật Nhân vật hỗ trợ (Ô đứng bên trái — nếu đã lắp)
-                    val supStats = leftSupportHeroStats
-                    if (supStats != null && (supportHp > 0 || supportState == UnitCombatState.DYING)) {
-                        if (supportHitFlashFrames > 0f) {
-                            supportHitFlashFrames = (supportHitFlashFrames - dtFrames).coerceAtLeast(0f)
-                        }
-                        if (supportTbaTimerFrames > 0f) {
-                            supportTbaTimerFrames = (supportTbaTimerFrames - dtFrames).coerceAtLeast(0f)
-                        }
-
-                        when {
-                            supportState == UnitCombatState.DYING -> {
-                                supportDyingElapsedSec += simDt
-                                supportWorldX = (supportWorldX - 240f * simDt).coerceAtLeast(WORLD_SPAWN_LEFT_X)
-                                supportAnimFrame += dtFrames
+                    // 3B. Cập nhật Nhân vật hỗ trợ ngoài slot (Ô đứng bên trái) qua lõi StoryAllyBehaviorEngine
+                    val curSup = supportAllyState
+                    if (curSup != null && (curSup.currentHp > 0 || curSup.combatState == UnitCombatState.DYING)) {
+                        if (curSup.combatState == UnitCombatState.DYING) {
+                            supportDyingElapsedSec += simDt
+                            val nextFlash = (curSup.hitFlashFrames - dtFrames).coerceAtLeast(0f)
+                            val nextX = (curSup.worldX - 240f * simDt).coerceAtLeast(WORLD_SPAWN_LEFT_X)
+                            supportAllyState = curSup.copy(
+                                worldX = nextX,
+                                hitFlashFrames = nextFlash,
+                                animFrame = curSup.animFrame + dtFrames
+                            )
+                        } else if (outcome != BattleOutcome.ONGOING) {
+                            val nextFlash = (curSup.hitFlashFrames - dtFrames).coerceAtLeast(0f)
+                            val nextAnim = if (curSup.combatState == UnitCombatState.IDLE) {
+                                curSup.animFrame + dtFrames
+                            } else {
+                                0f
                             }
-
-                            supportState == UnitCombatState.KNOCKBACK -> {
-                                supportWorldX = (supportWorldX - KNOCKBACK_SPEED_UNITS_PER_SEC * simDt)
-                                    .coerceIn(WORLD_MIN_X, maxAllowedPlayerX)
-                                supportAnimFrame += dtFrames
-                                supportKbTimerFrames -= dtFrames
-                                if (supportKbTimerFrames <= 0f && outcome == BattleOutcome.ONGOING) {
-                                    supportState = UnitCombatState.IDLE
-                                    supportAnimFrame = 0f
-                                }
-                            }
-
-                            outcome != BattleOutcome.ONGOING -> {
-                                if (supportState != UnitCombatState.IDLE) {
-                                    supportState = UnitCombatState.IDLE
-                                    supportAnimFrame = 0f
-                                }
-                                supportAnimFrame += dtFrames
-                            }
-
-                            else -> {
-                                val enemiesInSupRange = activeEnemies.indices.filter { idx ->
-                                    val e = activeEnemies[idx]
-                                    e.currentHp > 0 &&
-                                        e.state != UnitCombatState.DYING &&
-                                        isTargetInAttackRange(
-                                            attackerX = supportWorldX,
-                                            targetX = e.worldX,
-                                            facingRight = supportFacingRight,
-                                            stats = supStats,
-                                            worldToPixelScale = worldToPixelScale,
-                                            bidirectional = true
-                                        )
-                                }
-
-                                if (supportState == UnitCombatState.ATTACK) {
-                                    val supAtkAnim = leftSupportBundle?.animations?.get(AnimType.ATTACK)
-                                    val totalSupAtkFrames = (supAtkAnim?.totalFrames ?: 36).coerceAtLeast(1)
-                                    supportAnimFrame += dtFrames
-
-                                    supStats.hits.forEachIndexed { hitIdx, hit ->
-                                        if (hitIdx !in supportFiredHits && supportAnimFrame >= hit.hitFrame) {
-                                            supportFiredHits = supportFiredHits + hitIdx
-                                            val aliveTargets = activeEnemies.indices.filter {
-                                                activeEnemies[it].currentHp > 0 &&
-                                                    activeEnemies[it].state != UnitCombatState.DYING
-                                            }
-                                            val targets = findTargetsForHit(
-                                                attackerX = supportWorldX,
-                                                facingRight = supportFacingRight,
-                                                stats = supStats,
-                                                hit = hit,
-                                                worldToPixelScale = worldToPixelScale,
-                                                candidateIndices = aliveTargets,
-                                                targetXProvider = { idx -> activeEnemies[idx].worldX }
-                                            )
-                                            for (tIdx in targets.sortedDescending()) {
-                                                applyDamageToEnemy(tIdx, hit.baseDamage)
-                                            }
-                                        }
-                                    }
-
-                                    if (supportAnimFrame >= totalSupAtkFrames) {
-                                        supportState = UnitCombatState.IDLE
-                                        supportAnimFrame = 0f
-                                        supportFiredHits = emptySet()
-                                        supportTbaTimerFrames = supStats.tbaFrames.toFloat()
-                                    }
-                                } else if (enemiesInSupRange.isNotEmpty() && moveDir == 0) {
-                                    val nearestIdx = enemiesInSupRange.minByOrNull { idx ->
-                                        abs(activeEnemies[idx].worldX - supportWorldX)
-                                    }
-                                    if (nearestIdx != null) {
-                                        supportFacingRight = activeEnemies[nearestIdx].worldX >= supportWorldX
-                                    }
-
-                                    if (supportTbaTimerFrames <= 0f) {
-                                        supportState = UnitCombatState.ATTACK
-                                        supportAnimFrame = 0f
-                                        supportFiredHits = emptySet()
-                                    } else {
-                                        if (supportState != UnitCombatState.IDLE) {
-                                            supportState = UnitCombatState.IDLE
-                                            supportAnimFrame = 0f
-                                        }
-                                        supportAnimFrame += dtFrames
-                                    }
-                                } else {
-                                    val behindOffset = if (facingRight) -SUPPORT_HERO_ESCORT_OFFSET else SUPPORT_HERO_ESCORT_OFFSET
-                                    val rawDesiredX = playerWorldX + behindOffset
-                                    val desiredX = when {
-                                        rawDesiredX < WORLD_MIN_X + 24f ->
-                                            (playerWorldX + SUPPORT_HERO_ESCORT_OFFSET).coerceAtMost(maxAllowedPlayerX)
-                                        rawDesiredX > maxAllowedPlayerX ->
-                                            (playerWorldX - SUPPORT_HERO_ESCORT_OFFSET).coerceAtLeast(WORLD_MIN_X)
-                                        else -> rawDesiredX
-                                    }
-                                    val dx = desiredX - supportWorldX
-                                    val absDx = abs(dx)
-                                    if (absDx > 16f) {
-                                        supportFacingRight = dx >= 0f
-                                        val followSpeed = maxOf(supStats.moveSpeed * 15f, playerCruiseSpeed * 1.04f)
-                                        val step = (if (dx >= 0f) 1f else -1f) * followSpeed * simDt
-                                        supportWorldX = if (abs(step) >= absDx) {
-                                            desiredX
-                                        } else {
-                                            (supportWorldX + step).coerceIn(WORLD_MIN_X, maxAllowedPlayerX)
-                                        }
-                                        if (supportState != UnitCombatState.WALK) {
-                                            supportState = UnitCombatState.WALK
-                                            supportAnimFrame = 0f
-                                        } else {
-                                            supportAnimFrame += dtFrames
-                                        }
-                                    } else {
-                                        supportFacingRight = facingRight
-                                        if (supportState != UnitCombatState.IDLE) {
-                                            supportState = UnitCombatState.IDLE
-                                            supportAnimFrame = 0f
-                                        }
-                                        supportAnimFrame += dtFrames
-                                    }
+                            supportAllyState = curSup.copy(
+                                combatState = UnitCombatState.IDLE,
+                                hitFlashFrames = nextFlash,
+                                animFrame = nextAnim
+                            )
+                        } else {
+                            val supAtkFrames = (leftSupportBundle?.animations?.get(AnimType.ATTACK)?.totalFrames ?: 36)
+                                .toFloat()
+                                .coerceAtLeast(1f)
+                            val stepResult = StoryAllyBehaviorEngine.step(
+                                current = curSup,
+                                dtSec = simDt,
+                                protagonistX = playerWorldX,
+                                protagonistFacingRight = facingRight,
+                                isProtagonistMoving = moveDir != 0,
+                                protagonistMoveSpeed = captainHeroStats.moveSpeed,
+                                visibleLeftX = visibleLeftX,
+                                visibleRightX = visibleRightX,
+                                worldToPixelScale = worldToPixelScale,
+                                maxAllowedWorldX = maxAllowedPlayerX,
+                                enemies = activeEnemies,
+                                attackAnimDurationFrames = supAtkFrames
+                            )
+                            supportAllyState = stepResult.state
+                            for (hitEvent in stepResult.hitEvents) {
+                                for (tIdx in hitEvent.targetEnemyIndices.sortedDescending()) {
+                                    applyDamageToEnemy(tIdx, hitEvent.rawDamage)
                                 }
                             }
                         }
@@ -2352,6 +2348,7 @@ fun StoryGameScreen(
                             }
 
                             val isStationaryTutorialEnemy = enemy.instanceId in tutorialStationaryEnemyIds
+                            val activeSupportState = supportAllyState?.takeIf { it.isAlive }
 
                             val playerInRange = playerHp > 0 && isTargetInAttackRange(
                                 attackerX = enemy.worldX,
@@ -2360,12 +2357,10 @@ fun StoryGameScreen(
                                 stats = enemy.stats,
                                 worldToPixelScale = worldToPixelScale
                             )
-                            val supportInRange = leftSupportHeroStats != null &&
-                                supportHp > 0 &&
-                                supportState != UnitCombatState.DYING &&
+                            val supportInRange = activeSupportState != null &&
                                 isTargetInAttackRange(
                                     attackerX = enemy.worldX,
-                                    targetX = supportWorldX,
+                                    targetX = activeSupportState.worldX,
                                     facingRight = false,
                                     stats = enemy.stats,
                                     worldToPixelScale = worldToPixelScale
@@ -2403,7 +2398,7 @@ fun StoryGameScreen(
                                         fired = fired + hitIdx
                                         val candidateKeys = buildList {
                                             if (playerHp > 0) add(-1)
-                                            if (leftSupportHeroStats != null && supportHp > 0 && supportState != UnitCombatState.DYING) {
+                                            if (activeSupportState != null) {
                                                 add(-2)
                                             }
                                             if (isBasePlaced && !isBaseDestroyed && baseCurrentHp > 0) {
@@ -2423,7 +2418,7 @@ fun StoryGameScreen(
                                             targetXProvider = { key ->
                                                 when (key) {
                                                     -1 -> playerWorldX
-                                                    -2 -> supportWorldX
+                                                    -2 -> activeSupportState?.worldX ?: playerWorldX
                                                     -3 -> baseWorldX
                                                     else -> summonedUnits[key].worldX
                                                 }
@@ -2503,9 +2498,9 @@ fun StoryGameScreen(
                             cameraZoom += (1.0f - cameraZoom) * zoomLerp
 
                             val worldScale = (viewportHeightPx / TBC_VIEW_HEIGHT_UNITS) * cameraZoom
-                            val visibleWorldWidth = viewportWidthPx / worldScale
-                            val desiredCamX = (tutorialCameraFocusX - visibleWorldWidth * 0.50f)
-                                .coerceIn(0f, (WORLD_WIDTH_UNITS - visibleWorldWidth).coerceAtLeast(0f))
+                            val camVisibleWidth = viewportWidthPx / worldScale
+                            val desiredCamX = (tutorialCameraFocusX - camVisibleWidth * 0.50f)
+                                .coerceIn(0f, (WORLD_WIDTH_UNITS - camVisibleWidth).coerceAtLeast(0f))
                             val camFollow = (6.2f * rawDt).coerceIn(0f, 1f)
                             cameraWorldX += (desiredCamX - cameraWorldX) * camFollow
                         } else if (dyingBoss != null || outcome == BattleOutcome.BOSS_DYING_CINEMATIC || outcome == BattleOutcome.VICTORY) {
@@ -2513,10 +2508,10 @@ fun StoryGameScreen(
                             cameraZoom += (BOSS_DEATH_TARGET_ZOOM - cameraZoom) * zoomLerp
 
                             val effectiveScale = (viewportHeightPx / TBC_VIEW_HEIGHT_UNITS) * cameraZoom
-                            val visibleWorldWidth = viewportWidthPx / effectiveScale
-                            val focusX = dyingBoss?.worldX ?: (cameraWorldX + visibleWorldWidth * 0.5f)
-                            val desiredCamX = (focusX - visibleWorldWidth * 0.5f)
-                                .coerceIn(0f, (WORLD_WIDTH_UNITS - visibleWorldWidth).coerceAtLeast(0f))
+                            val camVisibleWidth = viewportWidthPx / effectiveScale
+                            val focusX = dyingBoss?.worldX ?: (cameraWorldX + camVisibleWidth * 0.5f)
+                            val desiredCamX = (focusX - camVisibleWidth * 0.5f)
+                                .coerceIn(0f, (WORLD_WIDTH_UNITS - camVisibleWidth).coerceAtLeast(0f))
                             val camLerp = (6.8f * rawDt).coerceIn(0f, 1f)
                             cameraWorldX += (desiredCamX - cameraWorldX) * camLerp
                         } else if (outcome == BattleOutcome.PLAYER_DYING_CINEMATIC || outcome == BattleOutcome.DEFEAT_HP) {
@@ -2524,9 +2519,9 @@ fun StoryGameScreen(
                             cameraZoom += (1.0f - cameraZoom) * zoomLerp
 
                             val worldScale = (viewportHeightPx / TBC_VIEW_HEIGHT_UNITS) * cameraZoom
-                            val visibleWorldWidth = viewportWidthPx / worldScale
-                            val desiredCamX = (playerWorldX - visibleWorldWidth * 0.25f)
-                                .coerceIn(0f, (WORLD_WIDTH_UNITS - visibleWorldWidth).coerceAtLeast(0f))
+                            val camVisibleWidth = viewportWidthPx / worldScale
+                            val desiredCamX = (playerWorldX - camVisibleWidth * 0.25f)
+                                .coerceIn(0f, (WORLD_WIDTH_UNITS - camVisibleWidth).coerceAtLeast(0f))
                             val camFollow = (11.0f * rawDt).coerceIn(0f, 1f)
                             cameraWorldX += (desiredCamX - cameraWorldX) * camFollow
                         } else {
@@ -2534,10 +2529,10 @@ fun StoryGameScreen(
                             cameraZoom += (1.0f - cameraZoom) * zoomLerp
 
                             val worldScale = (viewportHeightPx / TBC_VIEW_HEIGHT_UNITS) * cameraZoom
-                            val visibleWorldWidth = viewportWidthPx / worldScale
+                            val camVisibleWidth = viewportWidthPx / worldScale
                             val lookAhead = if (facingRight) 90f else -90f
-                            val desiredCamX = (playerWorldX - visibleWorldWidth * 0.44f + lookAhead)
-                                .coerceIn(0f, (WORLD_WIDTH_UNITS - visibleWorldWidth).coerceAtLeast(0f))
+                            val desiredCamX = (playerWorldX - camVisibleWidth * 0.44f + lookAhead)
+                                .coerceIn(0f, (WORLD_WIDTH_UNITS - camVisibleWidth).coerceAtLeast(0f))
                             val camFollow = (7.5f * rawDt).coerceIn(0f, 1f)
                             cameraWorldX += (desiredCamX - cameraWorldX) * camFollow
                         }
@@ -3050,20 +3045,19 @@ fun StoryGameScreen(
             val gBundle = guide089Bundle
             val gMetrics = guide089Metrics
             if (isTutorialMode && tutorialState.guideVisible && gBundle != null && gMetrics != null) {
-                val gScreenX = (tutorialState.guideWorldX - cameraWorldX) * scale
+                val gWorldX = guideAllyState?.worldX ?: tutorialState.guideWorldX
+                val gScreenX = (gWorldX - cameraWorldX) * scale
                 if (gScreenX > -320f && gScreenX < size.width + 320f) {
-                    val gAnim = if (tutorialState.guideWalking) {
-                        gBundle.animations[AnimType.WALK]
-                            ?: gBundle.animations[AnimType.IDLE]
-                            ?: gBundle.animations.values.firstOrNull()
+                    val gCombatState = guideAllyState?.combatState ?: if (tutorialState.guideWalking) {
+                        UnitCombatState.WALK
                     } else {
-                        gBundle.animations[AnimType.IDLE]
-                            ?: gBundle.animations[AnimType.WALK]
-                            ?: gBundle.animations.values.firstOrNull()
+                        UnitCombatState.IDLE
                     }
+                    val gAnim = resolveBundleAnimation(gBundle, gCombatState)
                     val totalF = (gAnim?.totalFrames ?: 1).coerceAtLeast(1)
-                    val renderFrame = tutorialState.guideAnimFrame % totalF
-                    val gFlipRight = tutorialState.guideFacingRight
+                    val rawFrame = guideAllyState?.animFrame ?: tutorialState.guideAnimFrame
+                    val renderFrame = rawFrame % totalF
+                    val gFlipRight = guideAllyState?.facingRight ?: tutorialState.guideFacingRight
                     val gOriginX = if (gFlipRight) {
                         gScreenX + gMetrics.anchorOffsetX * spriteScale
                     } else {
@@ -3132,32 +3126,32 @@ fun StoryGameScreen(
                 }
             }
 
-            // Vẽ Nhân vật hỗ trợ ở Ô Trái
-            val supStatsDraw = leftSupportHeroStats
+            // Vẽ Nhân vật hỗ trợ ngoài slot ở Ô Trái
+            val supDrawState = supportAllyState
             val sBundle = leftSupportBundle
             val sMetrics = leftSupportMetrics
-            if (supStatsDraw != null && sBundle != null && sMetrics != null &&
-                (supportHp > 0 || (supportState == UnitCombatState.DYING && supportDyingElapsedSec < 1.2f))
+            if (supDrawState != null && sBundle != null && sMetrics != null &&
+                (supDrawState.currentHp > 0 || (supDrawState.combatState == UnitCombatState.DYING && supportDyingElapsedSec < 1.2f))
             ) {
-                val sScreenX = (supportWorldX - cameraWorldX) * scale
-                val sAnim = resolveBundleAnimation(sBundle, supportState)
+                val sScreenX = (supDrawState.worldX - cameraWorldX) * scale
+                val sAnim = resolveBundleAnimation(sBundle, supDrawState.combatState)
                 val totalF = (sAnim?.totalFrames ?: 1).coerceAtLeast(1)
-                val renderFrame = if (supportState == UnitCombatState.ATTACK) {
-                    supportAnimFrame.coerceIn(0f, (totalF - 0.01f).coerceAtLeast(0f))
+                val renderFrame = if (supDrawState.combatState == UnitCombatState.ATTACK) {
+                    supDrawState.animFrame.coerceIn(0f, (totalF - 0.01f).coerceAtLeast(0f))
                 } else {
-                    supportAnimFrame % totalF
+                    supDrawState.animFrame % totalF
                 }
 
-                val kbJumpY = when (supportState) {
+                val kbJumpY = when (supDrawState.combatState) {
                     UnitCombatState.KNOCKBACK -> {
-                        val p = (1f - (supportKbTimerFrames / KNOCKBACK_DURATION_FRAMES)).coerceIn(0f, 1f)
+                        val p = (1f - (supDrawState.knockbackTimerFrames / KNOCKBACK_DURATION_FRAMES)).coerceIn(0f, 1f)
                         sin(p * Math.PI).toFloat() * 38f * scale
                     }
                     UnitCombatState.DYING -> 28f * scale
                     else -> 0f
                 }
 
-                val sOriginX = if (supportFacingRight) {
+                val sOriginX = if (supDrawState.facingRight) {
                     sScreenX + sMetrics.anchorOffsetX * spriteScale
                 } else {
                     sScreenX - sMetrics.anchorOffsetX * spriteScale
@@ -3173,16 +3167,17 @@ fun StoryGameScreen(
                         originX = sOriginX,
                         originY = sOriginY,
                         renderScale = spriteScale,
-                        flipHorizontal = supportFacingRight,
-                        paint = if (supportHitFlashFrames > 0f) flashPaint else unitPaint
+                        flipHorizontal = supDrawState.facingRight,
+                        paint = if (supDrawState.hitFlashFrames > 0f) flashPaint else unitPaint
                     )
                 }
 
-                if (supportHp > 0) {
+                if (supDrawState.currentHp > 0) {
                     val barW = 54f * scale
                     val barH = 5.5f * scale
                     val headY = gY - sMetrics.bodyBounds.height() * spriteScale - kbJumpY - 12f * scale
-                    val hpFrac = (supportHp.toFloat() / supStatsDraw.maxHp.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                    val hpFrac = (supDrawState.currentHp.toFloat() / supDrawState.stats.maxHp.coerceAtLeast(1).toFloat())
+                        .coerceIn(0f, 1f)
                     drawRect(
                         color = Color(0xCC101820),
                         topLeft = Offset(sScreenX - barW * 0.5f - 1.5f, headY - 1.5f),
@@ -3555,7 +3550,7 @@ fun StoryGameScreen(
                 playerEffectiveMaxHp = playerEffectiveMaxHp,
                 isHpBuffed = skillState.activeHpMultiplier > 1f,
                 leftSupportHeroStats = leftSupportHeroStats,
-                supportHp = supportHp,
+                supportHp = supportAllyState?.currentHp ?: 0,
                 currentCostInt = currentCostInt,
                 currentMatchNp = currentMatchNp,
                 npIcon = skillAssets?.npIconBitmap,
