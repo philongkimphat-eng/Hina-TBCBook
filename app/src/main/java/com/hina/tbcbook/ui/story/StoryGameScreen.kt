@@ -3934,4 +3934,139 @@ private fun StoryTimeoutSuddenDeathOverlay(
 
     Box(
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.
+        contentAlignment = Alignment.TopCenter
+    ) {
+        if (isSuddenDeathTriggered) {
+            // Viền đỏ cảnh báo liên tục khi Assassin Bear (120.000%) đã tràn vào sân
+            val edgePulse = 0.24f + 0.14f * sin(elapsedVisualSec * 9f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color(0xFFB71C1C).copy(alpha = edgePulse),
+                            0.22f to Color.Transparent,
+                            0.78f to Color.Transparent,
+                            1.0f to Color(0xFFB71C1C).copy(alpha = edgePulse)
+                        )
+                    )
+            )
+
+            // Chớp đỏ trắng lúc 00:00 vừa điểm
+            if (suddenDeathElapsedSec < 0.30f) {
+                val flashAlpha = ((1f - suddenDeathElapsedSec / 0.30f).coerceIn(0f, 1f)) * 0.52f
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFFF1744).copy(alpha = flashAlpha))
+                )
+            }
+
+            // Băng rôn cảnh báo "IT IS HERE!" rung lắc mạnh trong 3.6 giây đầu
+            val bannerDurationSec = 3.6f
+            if (suddenDeathElapsedSec < bannerDurationSec) {
+                val slamProgress = (suddenDeathElapsedSec / 0.20f).coerceIn(0f, 1f)
+                val fadeProgress = ((suddenDeathElapsedSec - 2.85f) / 0.75f).coerceIn(0f, 1f)
+                val bannerAlpha = (1f - fadeProgress).coerceIn(0f, 1f)
+                val bannerScale = 1f + (1f - slamProgress) * 1.15f + 0.04f * sin(suddenDeathElapsedSec * 28f)
+                val shakeX = sin(suddenDeathElapsedSec * 58f) * 7f * bannerAlpha
+                val shakeY = cos(suddenDeathElapsedSec * 46f) * 4f * bannerAlpha
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .padding(top = 84.dp)
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = bannerAlpha
+                            scaleX = bannerScale
+                            scaleY = bannerScale
+                            translationX = shakeX
+                            translationY = shakeY
+                        }
+                        .background(
+                            Brush.horizontalGradient(
+                                0.0f to Color.Transparent,
+                                0.16f to Color(0xE6280408),
+                                0.50f to Color(0xF24A070D),
+                                0.84f to Color(0xE6280408),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                        .padding(vertical = 10.dp, horizontal = 16.dp)
+                ) {
+                    TbcOutlinedText(
+                        text = "IT IS HERE!",
+                        fontSize = 34.sp,
+                        fillColor = Color(0xFFFF1744),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 4.2.dp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    TbcOutlinedText(
+                        text = "ASSASSIN BEAR (120.000%) ĐÃ XUẤT HIỆN!",
+                        fontSize = 12.sp,
+                        fillColor = Color(0xFFFFEA00),
+                        outlineColor = TbcPalette.Ink,
+                        strokeWidthDp = 2.6.dp
+                    )
+                }
+            }
+        } else if (isCountdownActive) {
+            val displaySec = ceil(remainingSeconds.coerceAtLeast(0.01f)).toInt().coerceIn(1, 30)
+            val secTickPulse = (remainingSeconds - floor(remainingSeconds)).coerceIn(0f, 1f)
+            val isCritical10s = displaySec <= 10
+
+            if (isCritical10s) {
+                val warnAlpha = 0.10f + 0.12f * secTickPulse
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0xFFD50000).copy(alpha = warnAlpha),
+                                0.18f to Color.Transparent,
+                                0.82f to Color.Transparent,
+                                1.0f to Color(0xFFD50000).copy(alpha = warnAlpha)
+                            )
+                        )
+                )
+            }
+
+            val pulseScale = 1f + secTickPulse * (if (isCritical10s) 0.16f else 0.09f)
+            val numberColor = if (isCritical10s && secTickPulse > 0.45f) {
+                Color(0xFFFFEA00)
+            } else {
+                Color(0xFFFF1744)
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .padding(top = 64.dp)
+                    .graphicsLayer {
+                        scaleX = pulseScale
+                        scaleY = pulseScale
+                    }
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xCC1C0609))
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                TbcOutlinedText(
+                    text = "CẢNH BÁO HẾT GIỜ",
+                    fontSize = 10.sp,
+                    fillColor = Color(0xFFFF8A80),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 2.0.dp
+                )
+                TbcOutlinedText(
+                    text = String.format(Locale.US, "00:%02d", displaySec),
+                    fontSize = 24.sp,
+                    fillColor = numberColor,
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 3.2.dp
+                )
+            }
+        }
+    }
+}
