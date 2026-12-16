@@ -95,7 +95,7 @@ internal fun resolveAssassinBearSuddenDeathStats(
             attackRange = base.attackRange.coerceAtLeast(115),
             tbaFrames = base.tbaFrames.coerceIn(1, 4),
             knockbacks = 1,
-            isAreaAttack = true,
+            attackTypeMask = 2,
             hits = buffedHits
         )
     }
@@ -104,16 +104,15 @@ internal fun resolveAssassinBearSuddenDeathStats(
         unitId = ASSASSIN_BEAR_ENEMY_ID,
         formIndex = 0,
         displayName = "Assassin Bear",
+        isEnemy = true,
         maxHp = 120_000_000,
+        knockbacks = 1,
         moveSpeed = 65,
         attackRange = 120,
         tbaFrames = 1,
-        knockbacks = 1,
+        attackTypeMask = 2,
         summonCost = 0,
         cooldownSeconds = 0f,
-        isAreaAttack = true,
-        isLongDistance = false,
-        isOmniStrike = false,
         hits = listOf(AttackHit(baseDamage = 99_999_999, hitFrame = 2))
     )
 }
