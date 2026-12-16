@@ -897,14 +897,14 @@ object StoryUnitStatsResolver {
             tbaFrames = 20,
             attackTypeMask = 2
         ),
-        18 to StoryUnitStats(
-            unitId = 18,
+        16 to StoryUnitStats(
+            unitId = 16,
             formIndex = 0,
             isEnemy = true,
             displayName = "Assassin Bear",
             maxHp = 100000,
-            moveSpeed = 65,
-            hits = listOf(AttackHit(baseDamage = 99999, hitFrame = 2)),
+            moveSpeed = 200,
+            hits = listOf(AttackHit(baseDamage = 99999, hitFrame = 6)),
             attackRange = 120,
             knockbacks = 1,
             tbaFrames = 1,
