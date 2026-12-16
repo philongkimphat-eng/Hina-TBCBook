@@ -3972,8 +3972,8 @@ private fun StoryTimeoutSuddenDeathOverlay(
                 val shakeX = sin(suddenDeathElapsedSec * 58f) * 7f * bannerAlpha
                 val shakeY = cos(suddenDeathElapsedSec * 46f) * 4f * bannerAlpha
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .padding(top = 84.dp)
                         .fillMaxWidth()
@@ -3993,22 +3993,14 @@ private fun StoryTimeoutSuddenDeathOverlay(
                                 1.0f to Color.Transparent
                             )
                         )
-                        .padding(vertical = 10.dp, horizontal = 16.dp)
+                        .padding(vertical = 12.dp, horizontal = 16.dp)
                 ) {
                     TbcOutlinedText(
                         text = "IT IS HERE!",
-                        fontSize = 34.sp,
+                        fontSize = 36.sp,
                         fillColor = Color(0xFFFF1744),
                         outlineColor = TbcPalette.Ink,
                         strokeWidthDp = 4.2.dp
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    TbcOutlinedText(
-                        text = "ASSASSIN BEAR (120.000%) ĐÃ XUẤT HIỆN!",
-                        fontSize = 12.sp,
-                        fillColor = Color(0xFFFFEA00),
-                        outlineColor = TbcPalette.Ink,
-                        strokeWidthDp = 2.6.dp
                     )
                 }
             }
