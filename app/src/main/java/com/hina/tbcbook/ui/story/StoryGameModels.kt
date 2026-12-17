@@ -68,7 +68,8 @@ data class StoryBattleSession(
     val stageCode: String,
     val stageTitle: String,
     val isTutorial: Boolean,
-    val isChapter2Final: Boolean = false
+    val isChapter2Final: Boolean = false,
+    val isCreatorMode: Boolean = false
 )
 
 enum class UnitCombatState {
@@ -267,7 +268,9 @@ data class ActiveEnemyUnit(
     val knockbackTimerFrames: Float = 0f,
     val hitFlashFrames: Float = 0f,
     val dyingElapsedSec: Float = 0f,
-    val isSuddenDeathAssassin: Boolean = false
+    val isSuddenDeathAssassin: Boolean = false,
+    val isLocked: Boolean = false,
+    val spawnRiseProgress: Float = 1f
 )
 
 data class StoryStageRoster(
