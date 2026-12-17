@@ -40,7 +40,7 @@ import kotlin.math.ceil
 /**
  * Thanh HUD góc trên của chế độ Story (dùng chung cho mọi chương):
  * - Góc trái: Đội trưởng, đồng minh hỗ trợ, thanh HP, ví Cost và số NP hiện có.
- * - Chính giữa: Nút Tạm dừng & đồng hồ đếm ngược (chuyển đỏ rực khi 00:00).
+ * - Chính giữa: Nút Tạm dừng & đồng hồ đếm ngược (hoặc --/-- kèm nút CUSTOM ở Creator Mode).
  * - Góc phải: Tên Boss, thanh HP Boss và icon Boss.
  */
 @Composable
@@ -61,6 +61,9 @@ fun StoryBattleTopHud(
     bossMaxHp: Int,
     bossIcon: ImageBitmap?,
     onPauseClick: () -> Unit,
+    isCreatorMode: Boolean = false,
+    isCustomMenuOpen: Boolean = false,
+    onCustomClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxWidth()) {
@@ -199,7 +202,7 @@ fun StoryBattleTopHud(
             }
         }
 
-        // Cụm nút Pause + Thời gian ở giữa
+        // Cụm nút Pause + Thời gian (hoặc --/-- kèm nút CUSTOM ở Creator Mode) ở giữa
         Column(
             modifier = Modifier.align(Alignment.TopCenter),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -207,24 +210,39 @@ fun StoryBattleTopHud(
         ) {
             PauseBarsButton(onClick = onPauseClick)
 
-            val totalSecInt = ceil(remainingMatchTimeSec).toInt().coerceAtLeast(0)
-            val mins = totalSecInt / 60
-            val secs = totalSecInt % 60
-            val timerText = String.format(Locale.US, "%02d:%02d", mins, secs)
-            val isTimedOut = remainingMatchTimeSec <= 0f
-            val isLowTime = totalSecInt <= 30
+            if (isCreatorMode) {
+                TbcOutlinedText(
+                    text = "--/--",
+                    fontSize = 13.5.sp,
+                    fillColor = Color(0xFFB2EBF2),
+                    outlineColor = TbcPalette.Ink,
+                    strokeWidthDp = 2.6.dp
+                )
 
-            TbcOutlinedText(
-                text = timerText,
-                fontSize = if (isTimedOut) 15.5.sp else 13.5.sp,
-                fillColor = when {
-                    isTimedOut -> Color(0xFFFF1744)
-                    isLowTime -> Color(0xFFFF5252)
-                    else -> Color.White
-                },
-                outlineColor = if (isTimedOut) Color(0xFF280000) else TbcPalette.Ink,
-                strokeWidthDp = if (isTimedOut) 3.4.dp else 2.6.dp
-            )
+                CreatorCustomHudButton(
+                    isActive = isCustomMenuOpen,
+                    onClick = onCustomClick
+                )
+            } else {
+                val totalSecInt = ceil(remainingMatchTimeSec).toInt().coerceAtLeast(0)
+                val mins = totalSecInt / 60
+                val secs = totalSecInt % 60
+                val timerText = String.format(Locale.US, "%02d:%02d", mins, secs)
+                val isTimedOut = remainingMatchTimeSec <= 0f
+                val isLowTime = totalSecInt <= 30
+
+                TbcOutlinedText(
+                    text = timerText,
+                    fontSize = if (isTimedOut) 15.5.sp else 13.5.sp,
+                    fillColor = when {
+                        isTimedOut -> Color(0xFFFF1744)
+                        isLowTime -> Color(0xFFFF5252)
+                        else -> Color.White
+                    },
+                    outlineColor = if (isTimedOut) Color(0xFF280000) else TbcPalette.Ink,
+                    strokeWidthDp = if (isTimedOut) 3.4.dp else 2.6.dp
+                )
+            }
         }
 
         // Cụm thông tin Boss bên phải
@@ -325,8 +343,11 @@ fun StoryBattleTopHud(
 fun StoryTimeoutSuddenDeathOverlay(
     remainingMatchTimeSec: Float,
     isActiveBattle: Boolean,
+    isCreatorMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    if (isCreatorMode) return
+
     val isWarningPhase = isActiveBattle &&
         remainingMatchTimeSec > 0f &&
         remainingMatchTimeSec <= TIMEOUT_WARNING_THRESHOLD_SEC
@@ -905,5 +926,42 @@ fun RedBookUpgradeOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CreatorCustomHudButton(
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .padding(top = 1.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = if (isActive) {
+                        listOf(TbcPalette.GoldTop, TbcPalette.GoldMid)
+                    } else {
+                        listOf(Color(0xFF00ACC1), Color(0xFF006064))
+                    }
+                )
+            )
+            .border(
+                width = 2.dp,
+                color = if (isActive) Color.White else TbcPalette.Ink,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 3.5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        TbcOutlinedText(
+            text = "CUSTOM",
+            fontSize = 10.sp,
+            fillColor = Color.White,
+            outlineColor = TbcPalette.Ink,
+            strokeWidthDp = 2.0.dp
+        )
     }
 }
