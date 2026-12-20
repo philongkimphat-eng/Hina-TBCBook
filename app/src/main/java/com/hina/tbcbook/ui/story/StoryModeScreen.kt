@@ -146,11 +146,11 @@ private enum class StoryCampaignEntry(
         badgeText = "SẴN SÀNG",
         isReady = true
     ),
-    LOCKED_SLOT_2(
-        title = "Chưa mở",
-        subtitle = "Nội dung đang được khóa",
-        badgeText = "CHƯA MỞ",
-        isReady = false
+    CREATOR_MODE(
+        title = "Creator Mode",
+        subtitle = "Sân tập tự do & đặt enemy",
+        badgeText = "SANDBOX",
+        isReady = true
     ),
     LOCKED_SLOT_3(
         title = "Chưa mở",
@@ -344,7 +344,8 @@ fun StoryModeScreen(
     onLaunchStage: (BahamutStoryChapter, StoryStageNode) -> Unit,
     onBack: () -> Unit,
     onHome: () -> Unit,
-    onOpenFormation: () -> Unit = {}
+    onOpenFormation: () -> Unit = {},
+    onOpenCreatorMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inChapterSelect by remember { mutableStateOf(startInChapterSelect) }
@@ -571,12 +572,18 @@ fun StoryModeScreen(
                                 },
                             onClick = {
                                 LobbyMediaManager.playButtonClick(context)
-                                if (selectedEntry == StoryCampaignEntry.BAHAMUT_ADVENTURE) {
-                                    doorController.navigate {
-                                        inChapterSelect = true
+                                when (selectedEntry) {
+                                    StoryCampaignEntry.BAHAMUT_ADVENTURE -> {
+                                        doorController.navigate {
+                                            inChapterSelect = true
+                                        }
                                     }
-                                } else {
-                                    toastText = "Mục này hiện chưa mở!"
+                                    StoryCampaignEntry.CREATOR_MODE -> {
+                                        onOpenCreatorMode()
+                                    }
+                                    else -> {
+                                        toastText = "Mục này hiện chưa mở!"
+                                    }
                                 }
                             }
                         )
@@ -1926,7 +1933,42 @@ private fun StoryPreviewScreen16x9(
                     .background(Color(0xFF160C06))
                     .border(2.dp, TbcPalette.Ink, RoundedCornerShape(10.dp))
             ) {
-                if (bitmap != null) {
+                if (entry == StoryCampaignEntry.CREATOR_MODE) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF1A2636),
+                                        Color(0xFF101926),
+                                        Color(0xFF0A0F18)
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp)
+                        ) {
+                            StoryOutlinedText(
+                                text = "CREATOR MODE",
+                                fontSize = 20.sp,
+                                fillColor = Color(0xFF00E5FF),
+                                strokeWidthDp = 3.2.dp
+                            )
+                            Text(
+                                text = "Chọn bất kỳ enemy • Chỉnh % HP / % ATK • Khóa vị trí LOCK",
+                                color = Color(0xFFCFD8DC),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else if (bitmap != null) {
                     Image(
                         bitmap = bitmap,
                         contentDescription = entry.title,
@@ -2008,10 +2050,17 @@ private fun StoryPreviewScreen16x9(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF69F0AE))
+                            .background(
+                                if (entry == StoryCampaignEntry.CREATOR_MODE) Color(0xFF00E5FF)
+                                else Color(0xFF69F0AE)
+                            )
                     )
                     Text(
-                        text = "TRUYỆN: ${entry.title.uppercase()}",
+                        text = if (entry == StoryCampaignEntry.CREATOR_MODE) {
+                            "CHẾ ĐỘ: ${entry.title.uppercase()}"
+                        } else {
+                            "TRUYỆN: ${entry.title.uppercase()}"
+                        },
                         color = TbcPalette.GoldTop,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Black,
