@@ -593,6 +593,21 @@ private fun HinaTbcBookRoot(
                     onOpenFormation = {
                         returnToStoryModeAfterFormation = true
                         stage = AppStage.FORMATION
+                    },
+                    onOpenCreatorMode = {
+                        val session = StoryBattleSession(
+                            chapterCode = "CUSTOM",
+                            chapterTitle = "Creator Mode",
+                            stageCode = "SANDBOX",
+                            stageTitle = "Sân tập tự do",
+                            isTutorial = false,
+                            isCreatorMode = true
+                        )
+                        doorController.navigate(isTargetLoading = { isCoreLoading }) {
+                            activeGameSession = session
+                            returnToChapterSelect = false
+                            stage = AppStage.STORY_GAME
+                        }
                     }
                 )
             }
@@ -649,7 +664,7 @@ private fun HinaTbcBookRoot(
                             doorController.navigate {
                                 lobbyVisitTrigger++
                                 storyModeRefreshTrigger++
-                                returnToChapterSelect = true
+                                returnToChapterSelect = !session.isCreatorMode
                                 stage = AppStage.STORY_MODE
                             }
                         }
