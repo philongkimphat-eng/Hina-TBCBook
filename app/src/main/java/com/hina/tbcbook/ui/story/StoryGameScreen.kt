@@ -52,6 +52,7 @@ import com.hina.tbcbook.core.stats.CatGroup
 import com.hina.tbcbook.core.stats.EnemyUnit
 import com.hina.tbcbook.ui.common.TbcOutlinedText
 import com.hina.tbcbook.ui.common.TbcPalette
+import com.hina.tbcbook.ui.creator.CreatorEnemyPickerOverlay
 import com.hina.tbcbook.ui.creator.CreatorEnemyPlacementOverlay
 import com.hina.tbcbook.ui.creator.CreatorEnemySpawnConfig
 import com.hina.tbcbook.ui.creator.formatCreatorEnemyId
@@ -262,6 +263,7 @@ fun StoryGameScreen(
     var isCreatorCustomMenuOpen by remember(battleAttemptSeed) { mutableStateOf(false) }
     var pendingCreatorSpawnConfig by remember(battleAttemptSeed) { mutableStateOf<CreatorEnemySpawnConfig?>(null) }
     var isCreatorPlacementMode by remember(battleAttemptSeed) { mutableStateOf(false) }
+    var lastCreatorSpawnConfig by remember(battleAttemptSeed) { mutableStateOf<CreatorEnemySpawnConfig?>(null) }
     val creatorEnemyDusts = remember(battleAttemptSeed) { mutableStateListOf<CreatorSpawnDust>() }
     val creatorLoadingIds = remember(battleAttemptSeed) { mutableStateMapOf<Int, Boolean>() }
 
@@ -542,7 +544,11 @@ fun StoryGameScreen(
         activeEnemies.clear()
         tutorialStationaryEnemyIds.clear()
 
-        val savedBaseHp = StoryPlayerPrefs.getBaseCurrentHp(context)
+        val savedBaseHp = if (isCreatorMode) {
+            StoryPlayerPrefs.BASE_MAX_HP
+        } else {
+            StoryPlayerPrefs.getBaseCurrentHp(context)
+        }
         baseCurrentHp = savedBaseHp
         isBaseDestroyed = savedBaseHp <= 0
         baseHitFlashFrames = 0f
@@ -662,22 +668,7 @@ fun StoryGameScreen(
                     return@launch
                 }
 
-                val hpMult = config.hpMagnificationPct.coerceAtLeast(1) / 100.0
-                val atkMult = config.atkMagnificationPct.coerceAtLeast(1) / 100.0
-                val scaledHp = (baseStats.maxHp.toDouble() * hpMult)
-                    .roundToInt()
-                    .coerceIn(1, Int.MAX_VALUE)
-                val scaledHits = baseStats.hits.map { hit ->
-                    val scaledDmg = (hit.baseDamage.toDouble() * atkMult)
-                        .roundToInt()
-                        .coerceIn(0, Int.MAX_VALUE)
-                    hit.copy(baseDamage = scaledDmg)
-                }
-
-                val finalStats = baseStats.copy(
-                    maxHp = scaledHp,
-                    hits = scaledHits
-                )
+                val finalStats = config.applyMagnification(baseStats)
 
                 activeEnemies.add(
                     ActiveEnemyUnit(
@@ -685,7 +676,7 @@ fun StoryGameScreen(
                         stats = finalStats,
                         isBoss = false,
                         worldX = clampedX,
-                        currentHp = scaledHp,
+                        currentHp = finalStats.maxHp,
                         remainingKbs = finalStats.knockbacks,
                         state = UnitCombatState.IDLE,
                         isLocked = config.isLocked,
@@ -1074,7 +1065,7 @@ fun StoryGameScreen(
             baseHitFlashFrames = 5f
             spawnFloating("-$dmg", baseWorldX, -138f, android.graphics.Color.rgb(255, 110, 75))
 
-            if (tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
+            if (!isCreatorMode && tutorialState.step == TutorialStep.TUTORIAL_REAL_BATTLE) {
                 StoryPlayerPrefs.setBaseCurrentHp(context, nextHp)
             }
 
@@ -3552,6 +3543,7 @@ fun StoryGameScreen(
                     isRedBookOverlayOpen = false
                     skillState = skillState.copy(isOverlayOpen = false)
                     isCreatorPlacementMode = false
+                    pendingCreatorSpawnConfig = null
                     isCreatorCustomMenuOpen = !isCreatorCustomMenuOpen
                 },
                 onPauseClick = {
@@ -4024,12 +4016,24 @@ fun StoryGameScreen(
 
         // 5b. Bảng chọn Custom Enemy (từ Đợt 1)
         if (isCreatorMode && isCreatorCustomMenuOpen && outcome == BattleOutcome.ONGOING && !isPaused) {
-            // Gắn Composable menu Custom bạn đã tạo ở Đợt 1 vào đây:
-            // - Khi bấm ĐÓNG: isCreatorCustomMenuOpen = false
-            // - Khi bấm [ĐẶT] với config:
-            //       pendingCreatorSpawnConfig = config
-            //       isCreatorCustomMenuOpen = false
-            //       isCreatorPlacementMode = true
+            CreatorEnemyPickerOverlay(
+                enemyUnits = effectiveEnemies,
+                iconLoader = iconLoader,
+                animLoader = animLoader,
+                initialConfig = lastCreatorSpawnConfig,
+                onDismiss = {
+                    storyAudio.playStoryTapSfx()
+                    isCreatorCustomMenuOpen = false
+                },
+                onPlaceEnemy = { config ->
+                    val normalized = config.normalized()
+                    storyAudio.playStoryTapSfx()
+                    lastCreatorSpawnConfig = normalized
+                    pendingCreatorSpawnConfig = normalized
+                    isCreatorCustomMenuOpen = false
+                    isCreatorPlacementMode = true
+                }
+            )
         }
 
         // 5c. Lớp phủ kéo thả đặt Enemy toàn sân
